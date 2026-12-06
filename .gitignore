@@ -44,3 +44,8 @@ __pycache__/
 # [EN] Generated icon sets (ICO/SVG) and previews; local-only, never committed.
 # [TR] Üretilen simge setleri (ICO/SVG) ve önizlemeler; yalnızca yerel, asla commit edilmez.
 /ICOs/
+
+# 9. PLANNING / PLANNING
+# [EN] Work plans and task tracking; local-only, never committed.
+# [TR] Çalışma planları ve görev takibi; yalnızca yerel, asla commit edilmez.
+/Planning/
