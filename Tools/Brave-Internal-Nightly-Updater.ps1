@@ -321,20 +321,33 @@ function Test-BravePublisher {
     return ($CompanyName -match '(?i)Brave\s+Software')
 }
 
+function Get-WindowsPathParent {
+    # Parent directory of a Windows-style path by string position, not by
+    # [IO.Path]: on a Linux CI runner the backslash is an ordinary character
+    # and the .NET APIs would return the whole string unchanged.
+    param([string]$Path)
+
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
+    $trimmed = $Path.TrimEnd('\')
+    $idx = $trimmed.LastIndexOf('\')
+    if ($idx -lt 0) { return $null }
+    return $trimmed.Substring(0, $idx)
+}
+
 function Test-SameWindowsPath {
+    # Windows-path equality by string comparison with forward slashes folded
+    # to backslashes. [IO.Path]::GetFullPath is deliberately avoided: its
+    # separator handling follows the host OS, and the updater must make the
+    # same decision on a Linux CI runner as it does on Windows.
     param(
         [string]$Left,
         [string]$Right
     )
 
     if ([string]::IsNullOrWhiteSpace($Left) -or [string]::IsNullOrWhiteSpace($Right)) { return $false }
-    try {
-        $normalizedLeft = [IO.Path]::GetFullPath($Left).TrimEnd('\')
-        $normalizedRight = [IO.Path]::GetFullPath($Right).TrimEnd('\')
-        return [string]::Equals($normalizedLeft, $normalizedRight, [StringComparison]::OrdinalIgnoreCase)
-    } catch {
-        return $false
-    }
+    $normalizedLeft = ($Left.Trim() -replace '/', '\').TrimEnd('\')
+    $normalizedRight = ($Right.Trim() -replace '/', '\').TrimEnd('\')
+    return [string]::Equals($normalizedLeft, $normalizedRight, [StringComparison]::OrdinalIgnoreCase)
 }
 
 function Get-PeArchitecture {
@@ -834,7 +847,7 @@ function Get-NightlyInstaller {
         Stop-Nightly (T 'LOCALAPPDATA was not found; the cache location cannot be determined.' 'LOCALAPPDATA bulunamadı; önbellek konumu belirlenemiyor.') $script:ExitEnvironment
     }
 
-    $script:CacheRoot = Join-Path $localAppData 'BraveInternalNightlyUpdater\Cache'
+    $script:CacheRoot = $localAppData.TrimEnd('\') + '\BraveInternalNightlyUpdater\Cache'
     try {
         if (-not (Test-Path -LiteralPath $script:CacheRoot)) {
             $null = New-Item -ItemType Directory -Path $script:CacheRoot -Force
@@ -1117,7 +1130,9 @@ function Get-BraveNightlyProfilePath {
     $defaultPath = $null
     $localAppData = Get-NightlyLocalAppData
     if ($localAppData) {
-        $defaultPath = Join-Path $localAppData 'BraveSoftware\Brave-Browser-Nightly\User Data'
+        # Backslash-joined by hand: Join-Path would use the host separator,
+        # and this string must match a Windows profile path on any runner.
+        $defaultPath = $localAppData.TrimEnd('\') + '\BraveSoftware\Brave-Browser-Nightly\User Data'
     }
 
     $customPaths = @()
@@ -1163,7 +1178,7 @@ function Get-BraveNightlyBackupPath {
     $localAppData = Get-NightlyLocalAppData
     if (-not $localAppData) { return $null }
 
-    $backupRoot = Join-Path $localAppData 'BraveInternalNightlyUpdater\Full-Backup'
+    $backupRoot = $localAppData.TrimEnd('\') + '\BraveInternalNightlyUpdater\Full-Backup'
     $baseName = 'UserData_' + $Timestamp.ToString('yyyyMMdd_HHmmss')
     $candidate = Join-Path $backupRoot $baseName
     $suffix = 1
@@ -1273,7 +1288,7 @@ function Get-NightlyCriticalFileNames {
 function Get-NightlyCriticalBackupRoot {
     $localAppData = Get-NightlyLocalAppData
     if (-not $localAppData) { return $null }
-    return (Join-Path $localAppData 'BraveInternalNightlyUpdater\Temp-Backup')
+    return ($localAppData.TrimEnd('\') + '\BraveInternalNightlyUpdater\Temp-Backup')
 }
 
 function Copy-NightlyCriticalFiles {
@@ -1477,8 +1492,8 @@ function Resolve-BraveNightlyInstallation {
 function Get-BraveNightlyProcesses {
     param([string]$ExePath)
 
-    $installDir = [IO.Path]::GetDirectoryName($ExePath)
-    $installPrefix = $installDir.TrimEnd('\') + '\'
+    $installDir = Get-WindowsPathParent $ExePath
+    $installPrefix = if ($installDir) { $installDir.TrimEnd('\') + '\' } else { $null }
     $found = @()
 
     try {
@@ -1494,7 +1509,7 @@ function Get-BraveNightlyProcesses {
                 $found += $process
                 continue
             }
-            if ($path.StartsWith($installPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            if ($installPrefix -and $path.StartsWith($installPrefix, [StringComparison]::OrdinalIgnoreCase)) {
                 $found += $process
             }
         }
@@ -1507,7 +1522,7 @@ function Get-BraveNightlyProcesses {
                 $found += $process
                 continue
             }
-            if ($path.StartsWith($installPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            if ($installPrefix -and $path.StartsWith($installPrefix, [StringComparison]::OrdinalIgnoreCase)) {
                 $found += $process
             }
         }

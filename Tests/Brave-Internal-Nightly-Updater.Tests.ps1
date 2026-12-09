@@ -21,6 +21,7 @@ BeforeAll {
         'ConvertTo-BraveVersion', 'ConvertTo-NightlyVersionParts', 'Compare-NightlyVersion',
         'Get-NightlyAction', 'Get-NightlyVersionFromText', 'Get-NightlyVersionPrefix',
         'Test-BraveNightlyProductName', 'Test-BravePublisher', 'Test-SameWindowsPath',
+        'Get-WindowsPathParent',
         'Get-PeArchitecture', 'Get-Sha256FromDigest', 'ConvertFrom-Sha256Sidecar',
         'Test-NightlyInstallerUrl', 'ConvertTo-BraveThumbprint', 'Get-ExecutableFromDisplayIcon',
         'Get-NightlyInstallScope', 'Select-NightlyInstallerAsset', 'Test-NightlyConsentAnswer',
