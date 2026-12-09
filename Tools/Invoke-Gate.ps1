@@ -7,7 +7,7 @@
 #   Commits    - Tools/Check-Mojibake.ps1 -Commits on HEAD (message/author)
 #   Pester     - ./Tests suite (latest Pester)
 #   Hygiene    - actionlint over .github/workflows (required)
-# LinkCheck  - lychee over './**/*.md' (required; fetches URLs over the network)
+# LinkCheck  - lychee over tracked '*.md' files (required; fetches URLs over the network)
 # Usage: powershell -NoProfile -File Tools/Invoke-Gate.ps1 [-List]
 # -List prints the check names without running them (for parity tests).
 # Exits 0 when every check passes, 1 otherwise.
@@ -99,7 +99,10 @@ Invoke-GateStep 'LinkCheck' {
     }
     Push-Location -LiteralPath $script:Root
     try {
-        & lychee --no-progress --max-retries 2 --exclude '^https://www\.iso\.org/standard/(77520|86308|86612)\.html$' './**/*.md'
+        $markdown = @(git ls-files -- '*.md')
+        if ($LASTEXITCODE -ne 0) { throw "git ls-files failed" }
+        if ($markdown.Count -eq 0) { throw "no tracked markdown files" }
+        & lychee --no-progress --max-retries 2 --exclude '^https://www\.iso\.org/standard/(77520|86308|86612)\.html$' @markdown
         if ($LASTEXITCODE -ne 0) { throw "lychee found broken links" }
     } finally {
         Pop-Location

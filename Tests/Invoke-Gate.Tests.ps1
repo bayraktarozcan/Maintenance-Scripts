@@ -106,4 +106,10 @@ Describe 'Invoke-Gate' {
         $gateText | Should -Not -Match 'Never makes network calls'
         $gateText | Should -Match 'fetches URLs'
     }
+
+    It 'Restricts LinkCheck to tracked markdown files' {
+        $gateText = [System.IO.File]::ReadAllText($script:GatePath)
+        $gateText | Should -Match "git ls-files -- '\*\.md'"
+        $gateText | Should -Not -Match "'\./\*\*/\*\.md'"
+    }
 }
