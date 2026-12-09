@@ -44,6 +44,9 @@ BeforeAll {
         & git -C $dir init -q -b main
         & git -C $dir config user.email 'tests@example.com'
         & git -C $dir config user.name 'Pester'
+        # Scratch fixtures never publish: signing would tie the check to the
+        # host GPG agent instead of the commit message it measures.
+        & git -C $dir config commit.gpgsign false
         return $dir
     }
 

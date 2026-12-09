@@ -16,6 +16,9 @@ BeforeAll {
     $null = & git init -q $script:Fixture
     $null = & git -C $script:Fixture config user.email 'fixture@example.invalid'
     $null = & git -C $script:Fixture config user.name 'Fixture'
+    # Scratch fixtures never publish: signing would tie the check to the
+    # host GPG agent instead of the endings it measures.
+    $null = & git -C $script:Fixture config commit.gpgsign false
     Set-Content -LiteralPath (Join-Path $script:Fixture '.gitattributes') -Value '*.ps1 text eol=crlf' -Encoding ASCII
     [IO.File]::WriteAllText((Join-Path $script:Fixture 'clean.ps1'), "line1`r`nline2`r`n", (New-Object Text.UTF8Encoding($false)))
     $null = & git -C $script:Fixture add .gitattributes clean.ps1
