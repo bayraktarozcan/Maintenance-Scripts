@@ -50,6 +50,11 @@ validate:
 quality:
   <<: *ps_base
   stage: quality
+  before_script:
+    # The Pester suite scans the tracked tree with git and verifies every
+    # timestamp against the project's declared zone; the pwsh image ships
+    # with neither tool.
+    - apt-get update >/dev/null && apt-get install -y --no-install-recommends git tzdata >/dev/null
   script:
     - pwsh -NoProfile -Command "Install-Module Pester -Force -SkipPublisherCheck -Scope CurrentUser"
     - |
