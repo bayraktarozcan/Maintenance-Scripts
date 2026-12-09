@@ -57,7 +57,8 @@ quality:
         $cfg = New-PesterConfiguration
         $cfg.Run.Path = "./Tests"
         $cfg.Output.Verbosity = "Detailed"
-        Invoke-Pester -Configuration $cfg
+        $result = Invoke-Pester -Configuration $cfg -PassThru
+        if ($result.FailedCount -gt 0 -or $result.FailedBlocksCount -gt 0) { exit 1 }
       '
   rules:
     - if: '$CI_COMMIT_BRANCH == "main"'
@@ -103,11 +104,16 @@ linkcheck:
       base="https://github.com/lycheeverse/lychee/releases/download/${tag}/${asset}"
       curl -fsSL "$base" -o "/tmp/${asset}"
       curl -fsSL "${base}.sha256" -o "/tmp/${asset}.sha256"
-      cd /tmp
-      sha256sum -c "${asset}.sha256"
-      tar -xzf "$asset"
-      cp "lychee-${target}/lychee" /usr/local/bin/lychee
-      chmod 0755 /usr/local/bin/lychee
+      # The subshell keeps the project directory as the working directory:
+      # a bare cd /tmp leaked here once and made lychee lint the lychee
+      # distribution's own markdown instead of this repository's.
+      (
+        cd /tmp
+        sha256sum -c "${asset}.sha256"
+        tar -xzf "$asset"
+        cp "lychee-${target}/lychee" /usr/local/bin/lychee
+        chmod 0755 /usr/local/bin/lychee
+      )
       lychee --version
     - lychee --no-progress --max-retries 2 --exclude '^https://www\.iso\.org/standard/(77520|86308|86612)\.html$' './**/*.md'
   rules:
