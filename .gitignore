@@ -54,3 +54,9 @@ __pycache__/
 # [EN] Per-machine language choice; local-only, never committed.
 # [TR] Makineye özel dil seçimi; yalnızca yerel, asla commit edilmez.
 /Scripts/Config.ini
+
+# 11. JETBRAINS BETİKLERİ / JETBRAINS SCRIPTS
+# [EN] Local-only JetBrains cache scripts; excluded until they are productized.
+# [TR] Yalnızca yerel JetBrains önbellek betikleri; ürünleşene kadar hariç tutulur.
+/Scripts/Clear-JetBrainsCaches.ps1
+/Tests/Clear-JetBrainsCaches.Tests.ps1
