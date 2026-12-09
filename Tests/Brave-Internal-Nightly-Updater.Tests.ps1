@@ -483,6 +483,9 @@ Describe 'Brave-Internal-Nightly-Updater profile path detection' {
         $script:UserDataRoot = 'C:\Users\Test\AppData\Local\BraveSoftware\Brave-Browser-Nightly\User Data'
         $script:Processes = @()
         Mock Get-NightlyLocalAppData { return 'C:\Users\Test\AppData\Local' }
+        # Get-CimInstance exists only on Windows; the stub keeps the mock
+        # resolvable on the Linux CI runners.
+        function Get-CimInstance { param([string]$ClassName, [string]$Filter) $script:Processes }
         Mock Get-CimInstance { return $script:Processes }
     }
 
