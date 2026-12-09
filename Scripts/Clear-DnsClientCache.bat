@@ -12,6 +12,13 @@ if defined PW7 if not errorlevel 1 set "PSEXE=%PW7%"
 if "%PSEXE%"=="powershell" where pwsh.exe >nul 2>&1
 if "%PSEXE%"=="powershell" if not errorlevel 1 pwsh -NoProfile -Command "exit 0" >nul 2>&1
 if "%PSEXE%"=="powershell" if not errorlevel 1 set "PSEXE=pwsh"
+rem Language: English by default; Scripts\Config.ini with Language=TR switches it.
+set "PROJLANG=EN"
+set "LANGFILE=%TEMP%\lang_%RANDOM%.txt"
+"%PSEXE%" -NoProfile -Command ". (Join-Path '%~dp0' 'Get-ProjectText.ps1'); Get-ProjectLanguage" > "%LANGFILE%" 2>nul
+set /p PROJLANG=<"%LANGFILE%"
+del "%LANGFILE%" >nul 2>&1
+if /i not "%PROJLANG%"=="TR" set "PROJLANG=EN"
 set "TSFILE=%TEMP%\ts_%RANDOM%.txt"
 "%PSEXE%" -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss" > "%TSFILE%"
 set /p TS=<"%TSFILE%"
@@ -26,8 +33,17 @@ set "LOG=%LOGDIR%\Clear-DnsClientCache_%TS%.txt"
 set "INDEX=%LOGDIR%\index.txt"
 if not exist "%INDEX%" >>"%INDEX%" echo Script: Clear-DnsClientCache - Dir: %LOGDIR% - Created: %TS%
 >>"%INDEX%" echo %TS% %LOG%
-echo Index: %INDEX%
->>"%LOG%" echo Index: %INDEX%
+rem Visible text: English first; the Turkish line applies when PROJLANG=TR.
+set "MSG_INDEX=Index:"
+if /i "%PROJLANG%"=="TR" set "MSG_INDEX=Dizin:"
+set "MSG_DONE=Clear-DnsClientCache step finished."
+if /i "%PROJLANG%"=="TR" set "MSG_DONE=Clear-DnsClientCache adımı tamamlandı."
+set "MSG_EXITCODE=Exit code:"
+if /i "%PROJLANG%"=="TR" set "MSG_EXITCODE=Çıkış kodu:"
+set "MSG_LOG=Log:"
+if /i "%PROJLANG%"=="TR" set "MSG_LOG=Günlük:"
+echo %MSG_INDEX% %INDEX%
+>>"%LOG%" echo %MSG_INDEX% %INDEX%
 set "OUT=%TEMP%\dns_out.tmp"
 echo.
 echo. >> "%LOG%"
@@ -37,16 +53,16 @@ echo ^> Clear-DnsClientCache
 set "EXITCODE=%ERRORLEVEL%"
 type "%OUT%"
 type "%OUT%" >> "%LOG%" 2>&1
-echo Clear-DnsClientCache step finished.
->>"%LOG%" echo Clear-DnsClientCache step finished.
+echo %MSG_DONE%
+>>"%LOG%" echo %MSG_DONE%
 echo.
 echo. >> "%LOG%"
 del "%OUT%" >nul 2>&1
-echo Exit code: %EXITCODE%
->>"%LOG%" echo Exit code: %EXITCODE%
+echo %MSG_EXITCODE% %EXITCODE%
+>>"%LOG%" echo %MSG_EXITCODE% %EXITCODE%
 echo.
-echo Log: %LOG%
->>"%LOG%" echo Log: %LOG%
+echo %MSG_LOG% %LOG%
+>>"%LOG%" echo %MSG_LOG% %LOG%
 echo.
 >>"%LOG%" echo.
 if not defined NOPAUSE pause

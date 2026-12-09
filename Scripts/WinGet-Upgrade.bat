@@ -10,6 +10,13 @@ if defined PW7 if not errorlevel 1 set "PSEXE=%PW7%"
 if "%PSEXE%"=="powershell" where pwsh.exe >nul 2>&1
 if "%PSEXE%"=="powershell" if not errorlevel 1 pwsh -NoProfile -Command "exit 0" >nul 2>&1
 if "%PSEXE%"=="powershell" if not errorlevel 1 set "PSEXE=pwsh"
+rem Language: English by default; Scripts\Config.ini with Language=TR switches it.
+set "PROJLANG=EN"
+set "LANGFILE=%TEMP%\lang_%RANDOM%.txt"
+"%PSEXE%" -NoProfile -Command ". (Join-Path '%~dp0' 'Get-ProjectText.ps1'); Get-ProjectLanguage" > "%LANGFILE%" 2>nul
+set /p PROJLANG=<"%LANGFILE%"
+del "%LANGFILE%" >nul 2>&1
+if /i not "%PROJLANG%"=="TR" set "PROJLANG=EN"
 set "TSFILE=%TEMP%\ts_%RANDOM%.txt"
 "%PSEXE%" -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss" > "%TSFILE%"
 set /p TS=<"%TSFILE%"
@@ -24,15 +31,36 @@ set "LOG=%LOGDIR%\WinGet-Upgrade_%TS%.txt"
 set "INDEX=%LOGDIR%\index.txt"
 if not exist "%INDEX%" >>"%INDEX%" echo Script: WinGet-Upgrade - Dir: %LOGDIR% - Created: %TS%
 >>"%INDEX%" echo %TS% %LOG%
-echo Index: %INDEX%
->>"%LOG%" echo Index: %INDEX%
+rem Visible text: English first; the Turkish line applies when PROJLANG=TR.
+set "MSG_INDEX=Index:"
+if /i "%PROJLANG%"=="TR" set "MSG_INDEX=Dizin:"
+set "MSG_SOURCE=Downloading: winget source metadata..."
+if /i "%PROJLANG%"=="TR" set "MSG_SOURCE=İndiriliyor: winget kaynak bilgileri..."
+set "MSG_CHECK=Checking for available winget packages..."
+if /i "%PROJLANG%"=="TR" set "MSG_CHECK=Kullanılabilir winget paketleri denetleniyor..."
+set "MSG_RESULT_UPDATED=Updates applied"
+if /i "%PROJLANG%"=="TR" set "MSG_RESULT_UPDATED=Güncellemeler uygulandı"
+set "MSG_RESULT_INCOMPLETE=winget upgrade did not complete"
+if /i "%PROJLANG%"=="TR" set "MSG_RESULT_INCOMPLETE=winget upgrade tamamlanmadı"
+set "MSG_RESULT_NONE=No updates available"
+if /i "%PROJLANG%"=="TR" set "MSG_RESULT_NONE=Kullanılabilir güncelleme yok"
+set "MSG_STEP1_EXIT=Step 1 exit code:"
+if /i "%PROJLANG%"=="TR" set "MSG_STEP1_EXIT=1. adım çıkış kodu:"
+set "MSG_STEP2_EXIT=Step 2 exit code:"
+if /i "%PROJLANG%"=="TR" set "MSG_STEP2_EXIT=2. adım çıkış kodu:"
+set "MSG_EXITCODE=Exit code:"
+if /i "%PROJLANG%"=="TR" set "MSG_EXITCODE=Çıkış kodu:"
+set "MSG_LOG=Log:"
+if /i "%PROJLANG%"=="TR" set "MSG_LOG=Günlük:"
+echo %MSG_INDEX% %INDEX%
+>>"%LOG%" echo %MSG_INDEX% %INDEX%
 set "OUT=%TEMP%\wug_out.tmp"
 echo.
 echo. >> "%LOG%"
 echo ^> (1/2) winget source update
 >>"%LOG%" echo ^> (1/2) winget source update
-echo Downloading: winget source metadata...
->>"%LOG%" echo Downloading: winget source metadata...
+echo %MSG_SOURCE%
+>>"%LOG%" echo %MSG_SOURCE%
 winget source update > "%OUT%" 2>&1
 set "S1_RC=%ERRORLEVEL%"
 if not "%S1_RC%"=="0" set "EXITCODE=1"
@@ -44,8 +72,8 @@ echo.
 echo. >> "%LOG%"
 echo ^> (2/2) winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements
 >>"%LOG%" echo ^> (2/2) winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements
-echo Checking for available winget packages...
->>"%LOG%" echo Checking for available winget packages...
+echo %MSG_CHECK%
+>>"%LOG%" echo %MSG_CHECK%
 winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements > "%OUT%" 2>&1
 set "S2_RC=%ERRORLEVEL%"
 if not "%S2_RC%"=="0" set "EXITCODE=1"
@@ -55,20 +83,24 @@ set "WUG_RESULT=Updates applied"
 if not "%S2_RC%"=="0" set "WUG_RESULT=winget upgrade did not complete"
 findstr /i /c:"No installed package found" /c:"No available upgrade" /c:"No applicable update" /c:"No new version available" "%OUT%" >nul 2>&1
 if not errorlevel 1 set "WUG_RESULT=No updates available"
-echo %WUG_RESULT%
->>"%LOG%" echo %WUG_RESULT%
+set "WUG_DISPLAY=%WUG_RESULT%"
+if /i "%PROJLANG%"=="TR" if "%WUG_RESULT%"=="Updates applied" set "WUG_DISPLAY=%MSG_RESULT_UPDATED%"
+if /i "%PROJLANG%"=="TR" if "%WUG_RESULT%"=="winget upgrade did not complete" set "WUG_DISPLAY=%MSG_RESULT_INCOMPLETE%"
+if /i "%PROJLANG%"=="TR" if "%WUG_RESULT%"=="No updates available" set "WUG_DISPLAY=%MSG_RESULT_NONE%"
+echo %WUG_DISPLAY%
+>>"%LOG%" echo %WUG_DISPLAY%
 echo.
 echo. >> "%LOG%"
 del "%OUT%" >nul 2>&1
-echo Step 1 exit code: %S1_RC%
->>"%LOG%" echo Step 1 exit code: %S1_RC%
-echo Step 2 exit code: %S2_RC%
->>"%LOG%" echo Step 2 exit code: %S2_RC%
-echo Exit code: %EXITCODE%
->>"%LOG%" echo Exit code: %EXITCODE%
+echo %MSG_STEP1_EXIT% %S1_RC%
+>>"%LOG%" echo %MSG_STEP1_EXIT% %S1_RC%
+echo %MSG_STEP2_EXIT% %S2_RC%
+>>"%LOG%" echo %MSG_STEP2_EXIT% %S2_RC%
+echo %MSG_EXITCODE% %EXITCODE%
+>>"%LOG%" echo %MSG_EXITCODE% %EXITCODE%
 echo.
-echo Log: %LOG%
->>"%LOG%" echo Log: %LOG%
+echo %MSG_LOG% %LOG%
+>>"%LOG%" echo %MSG_LOG% %LOG%
 echo.
 >>"%LOG%" echo.
 pause

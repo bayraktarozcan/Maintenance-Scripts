@@ -9,6 +9,14 @@ if defined PW7 if not errorlevel 1 set "PSEXE=%PW7%"
 if "%PSEXE%"=="powershell" where pwsh.exe >nul 2>&1
 if "%PSEXE%"=="powershell" if not errorlevel 1 pwsh -NoProfile -Command "exit 0" >nul 2>&1
 if "%PSEXE%"=="powershell" if not errorlevel 1 set "PSEXE=pwsh"
+rem Language: English by default; Scripts\Config.ini with Language=TR switches it.
+set "PROJLANG=EN"
+set "LANGFILE=%TEMP%\lang_%RANDOM%.txt"
+"%PSEXE%" -NoProfile -Command ". (Join-Path '%~dp0' 'Get-ProjectText.ps1'); Get-ProjectLanguage" > "%LANGFILE%" 2>nul
+set /p PROJLANG=<"%LANGFILE%"
+del "%LANGFILE%" >nul 2>&1
+if /i not "%PROJLANG%"=="TR" set "PROJLANG=EN"
+call :SetMessages
 set "TSFILE=%TEMP%\ts_%RANDOM%.txt"
 "%PSEXE%" -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss" > "%TSFILE%"
 set /p TS=<"%TSFILE%"
@@ -23,8 +31,8 @@ set "LOG=%LOGDIR%\Repair-Windows_%TS%.txt"
 set "INDEX=%LOGDIR%\index.txt"
 if not exist "%INDEX%" >>"%INDEX%" echo Script: Repair-Windows - Dir: %LOGDIR% - Created: %TS%
 >>"%INDEX%" echo %TS% %LOG%
-echo Index: %INDEX%
->>"%LOG%" echo Index: %INDEX%
+echo %MSG_INDEX% %INDEX%
+>>"%LOG%" echo %MSG_INDEX% %INDEX%
 set "OUT=%TEMP%\rw_sc_%RANDOM%_%RANDOM%.tmp"
 set /a FAILCOUNT=0
 set /a REVIEWCOUNT=0
@@ -33,21 +41,21 @@ set /a REBOOTCOUNT=0
 set "EXITCODE=0"
 
 echo.
-echo Component store cleanup mode:
+echo %MSG_MODE_HEADER%
 >>"%LOG%" echo.
->>"%LOG%" echo Component store cleanup mode:
-echo   [1] Standard - DISM /StartComponentCleanup - keeps update uninstall capability
->>"%LOG%" echo   [1] Standard - DISM /StartComponentCleanup - keeps update uninstall capability
-echo   [2] ResetBase - adds /ResetBase - existing update packages can no longer be uninstalled
->>"%LOG%" echo   [2] ResetBase - adds /ResetBase - existing update packages can no longer be uninstalled
+>>"%LOG%" echo %MSG_MODE_HEADER%
+echo %MSG_MODE1%
+>>"%LOG%" echo %MSG_MODE1%
+echo %MSG_MODE2%
+>>"%LOG%" echo %MSG_MODE2%
 echo.
 >>"%LOG%" echo.
 call :AskCleanupMode
-echo Selected mode: %CLEANUP_DESC%
->>"%LOG%" echo Selected mode: %CLEANUP_DESC%
+echo %MSG_SELECTED% %CLEANUP_DESC%
+>>"%LOG%" echo %MSG_SELECTED% %CLEANUP_DESC%
 if "%CLEANUP_MODE%"=="resetbase" (
-    echo WARNING: existing update packages can no longer be uninstalled.
-    >>"%LOG%" echo WARNING: existing update packages can no longer be uninstalled.
+    echo %MSG_WARNING%
+    >>"%LOG%" echo %MSG_WARNING%
 )
 call :StartTimer TOTAL_START
 
@@ -62,8 +70,8 @@ call :StopTimer "%S1_START%" S1_MS "%TIME%"
 del "%S1_START%" >nul 2>&1
 type "%OUT%"
 type "%OUT%" >> "%LOG%" 2>&1
-echo ^< [%END_HUMAN%] (1/9) rc=%S1_RC% elapsed=%S1_MS% ms
->>"%LOG%" echo ^< [%END_HUMAN%] (1/9) rc=%S1_RC% elapsed=%S1_MS% ms
+echo ^< [%END_HUMAN%] (1/9) rc=%S1_RC% %MSG_ELAPSED%=%S1_MS% ms
+>>"%LOG%" echo ^< [%END_HUMAN%] (1/9) rc=%S1_RC% %MSG_ELAPSED%=%S1_MS% ms
 echo.
 echo. >> "%LOG%"
 
@@ -78,8 +86,8 @@ call :StopTimer "%S2_START%" S2_MS "%TIME%"
 del "%S2_START%" >nul 2>&1
 type "%OUT%"
 type "%OUT%" >> "%LOG%" 2>&1
-echo ^< [%END_HUMAN%] (2/9) rc=%S2_RC% elapsed=%S2_MS% ms
->>"%LOG%" echo ^< [%END_HUMAN%] (2/9) rc=%S2_RC% elapsed=%S2_MS% ms
+echo ^< [%END_HUMAN%] (2/9) rc=%S2_RC% %MSG_ELAPSED%=%S2_MS% ms
+>>"%LOG%" echo ^< [%END_HUMAN%] (2/9) rc=%S2_RC% %MSG_ELAPSED%=%S2_MS% ms
 echo.
 echo. >> "%LOG%"
 
@@ -96,10 +104,10 @@ call :NetState wuauserv
 set "S3_STATE=%SVC_STATE%"
 type "%OUT%"
 type "%OUT%" >> "%LOG%" 2>&1
-echo   Service state: %SVC_STATE%
->>"%LOG%" echo   Service state: %SVC_STATE%
-echo ^< [%END_HUMAN%] (3/9) rc=%S3_RC% elapsed=%S3_MS% ms
->>"%LOG%" echo ^< [%END_HUMAN%] (3/9) rc=%S3_RC% elapsed=%S3_MS% ms
+echo   %MSG_SERVICE_STATE% %SVC_DISPLAY%
+>>"%LOG%" echo   %MSG_SERVICE_STATE% %SVC_DISPLAY%
+echo ^< [%END_HUMAN%] (3/9) rc=%S3_RC% %MSG_ELAPSED%=%S3_MS% ms
+>>"%LOG%" echo ^< [%END_HUMAN%] (3/9) rc=%S3_RC% %MSG_ELAPSED%=%S3_MS% ms
 echo.
 echo. >> "%LOG%"
 
@@ -116,10 +124,10 @@ call :NetState bits
 set "S4_STATE=%SVC_STATE%"
 type "%OUT%"
 type "%OUT%" >> "%LOG%" 2>&1
-echo   Service state: %SVC_STATE%
->>"%LOG%" echo   Service state: %SVC_STATE%
-echo ^< [%END_HUMAN%] (4/9) rc=%S4_RC% elapsed=%S4_MS% ms
->>"%LOG%" echo ^< [%END_HUMAN%] (4/9) rc=%S4_RC% elapsed=%S4_MS% ms
+echo   %MSG_SERVICE_STATE% %SVC_DISPLAY%
+>>"%LOG%" echo   %MSG_SERVICE_STATE% %SVC_DISPLAY%
+echo ^< [%END_HUMAN%] (4/9) rc=%S4_RC% %MSG_ELAPSED%=%S4_MS% ms
+>>"%LOG%" echo ^< [%END_HUMAN%] (4/9) rc=%S4_RC% %MSG_ELAPSED%=%S4_MS% ms
 echo.
 echo. >> "%LOG%"
 
@@ -134,8 +142,8 @@ call :StopTimer "%S5_START%" S5_MS "%TIME%"
 del "%S5_START%" >nul 2>&1
 type "%OUT%"
 type "%OUT%" >> "%LOG%" 2>&1
-echo ^< [%END_HUMAN%] (5/9) rc=%S5_RC% elapsed=%S5_MS% ms
->>"%LOG%" echo ^< [%END_HUMAN%] (5/9) rc=%S5_RC% elapsed=%S5_MS% ms
+echo ^< [%END_HUMAN%] (5/9) rc=%S5_RC% %MSG_ELAPSED%=%S5_MS% ms
+>>"%LOG%" echo ^< [%END_HUMAN%] (5/9) rc=%S5_RC% %MSG_ELAPSED%=%S5_MS% ms
 echo.
 echo. >> "%LOG%"
 
@@ -152,10 +160,10 @@ type "%OUT%"
 type "%OUT%" >> "%LOG%" 2>&1
 call :CheckCleanup
 set "S6_CLEANUP=%CLEANUP_STATE%"
-echo   Cleanup recommended: %CLEANUP_STATE%
->>"%LOG%" echo   Cleanup recommended: %CLEANUP_STATE%
-echo ^< [%END_HUMAN%] (6/9) rc=%S6_RC% elapsed=%S6_MS% ms
->>"%LOG%" echo ^< [%END_HUMAN%] (6/9) rc=%S6_RC% elapsed=%S6_MS% ms
+echo   %MSG_CLEANUP_RECOMMENDED% %CLEANUP_DISPLAY%
+>>"%LOG%" echo   %MSG_CLEANUP_RECOMMENDED% %CLEANUP_DISPLAY%
+echo ^< [%END_HUMAN%] (6/9) rc=%S6_RC% %MSG_ELAPSED%=%S6_MS% ms
+>>"%LOG%" echo ^< [%END_HUMAN%] (6/9) rc=%S6_RC% %MSG_ELAPSED%=%S6_MS% ms
 echo.
 echo. >> "%LOG%"
 
@@ -170,8 +178,8 @@ call :StopTimer "%S7_START%" S7_MS "%TIME%"
 del "%S7_START%" >nul 2>&1
 type "%OUT%"
 type "%OUT%" >> "%LOG%" 2>&1
-echo ^< [%END_HUMAN%] (7/9) rc=%S7_RC% elapsed=%S7_MS% ms
->>"%LOG%" echo ^< [%END_HUMAN%] (7/9) rc=%S7_RC% elapsed=%S7_MS% ms
+echo ^< [%END_HUMAN%] (7/9) rc=%S7_RC% %MSG_ELAPSED%=%S7_MS% ms
+>>"%LOG%" echo ^< [%END_HUMAN%] (7/9) rc=%S7_RC% %MSG_ELAPSED%=%S7_MS% ms
 echo.
 echo. >> "%LOG%"
 
@@ -186,8 +194,8 @@ call :StopTimer "%S8_START%" S8_MS "%TIME%"
 del "%S8_START%" >nul 2>&1
 type "%OUT%"
 call :AppendOut
-echo ^< [%END_HUMAN%] (8/9) rc=%S8_RC% elapsed=%S8_MS% ms
->>"%LOG%" echo ^< [%END_HUMAN%] (8/9) rc=%S8_RC% elapsed=%S8_MS% ms
+echo ^< [%END_HUMAN%] (8/9) rc=%S8_RC% %MSG_ELAPSED%=%S8_MS% ms
+>>"%LOG%" echo ^< [%END_HUMAN%] (8/9) rc=%S8_RC% %MSG_ELAPSED%=%S8_MS% ms
 echo.
 echo. >> "%LOG%"
 
@@ -204,10 +212,10 @@ type "%OUT%"
 type "%OUT%" >> "%LOG%" 2>&1
 call :CheckCleanup
 set "S9_CLEANUP=%CLEANUP_STATE%"
-echo   Cleanup recommended: %CLEANUP_STATE%
->>"%LOG%" echo   Cleanup recommended: %CLEANUP_STATE%
-echo ^< [%END_HUMAN%] (9/9) rc=%S9_RC% elapsed=%S9_MS% ms
->>"%LOG%" echo ^< [%END_HUMAN%] (9/9) rc=%S9_RC% elapsed=%S9_MS% ms
+echo   %MSG_CLEANUP_RECOMMENDED% %CLEANUP_DISPLAY%
+>>"%LOG%" echo   %MSG_CLEANUP_RECOMMENDED% %CLEANUP_DISPLAY%
+echo ^< [%END_HUMAN%] (9/9) rc=%S9_RC% %MSG_ELAPSED%=%S9_MS% ms
+>>"%LOG%" echo ^< [%END_HUMAN%] (9/9) rc=%S9_RC% %MSG_ELAPSED%=%S9_MS% ms
 echo.
 echo. >> "%LOG%"
 call :StopTimer "%TOTAL_START%" TOTAL_MS "%TIME%"
@@ -215,8 +223,8 @@ del "%TOTAL_START%" >nul 2>&1
 
 echo.
 echo. >> "%LOG%"
-echo ===== SUMMARY =====
->>"%LOG%" echo ===== SUMMARY =====
+echo ===== %MSG_SUMMARY% =====
+>>"%LOG%" echo ===== %MSG_SUMMARY% =====
 call :SummaryLine 1 "DISM /CheckHealth" "%S1_MS%" "%S1_RC%" DISM
 call :SummaryLine 2 "DISM /ScanHealth" "%S2_MS%" "%S2_RC%" DISM
 call :SummaryLine 3 "net start wuauserv" "%S3_MS%" "%S3_RC%" NET "%S3_STATE%"
@@ -233,19 +241,25 @@ if %MISSINGCOUNT% GTR 0 set "OVERALL=INDETERMINATE"
 if %REVIEWCOUNT% GTR 0 set "OVERALL=REVIEW REQUIRED"
 if %FAILCOUNT% GTR 0 set "OVERALL=FAILED"
 if %REBOOTCOUNT% GTR 0 if %FAILCOUNT%==0 if %REVIEWCOUNT%==0 if %MISSINGCOUNT%==0 set "OVERALL=SUCCESS (restart required)"
+set "OVERALL_DISPLAY=%OVERALL%"
+if /i "%PROJLANG%"=="TR" if "%OVERALL%"=="SUCCESS" set "OVERALL_DISPLAY=%MSG_OVERALL_SUCCESS%"
+if /i "%PROJLANG%"=="TR" if "%OVERALL%"=="INDETERMINATE" set "OVERALL_DISPLAY=%MSG_OVERALL_INDETERMINATE%"
+if /i "%PROJLANG%"=="TR" if "%OVERALL%"=="REVIEW REQUIRED" set "OVERALL_DISPLAY=%MSG_OVERALL_REVIEW%"
+if /i "%PROJLANG%"=="TR" if "%OVERALL%"=="FAILED" set "OVERALL_DISPLAY=%MSG_OVERALL_FAILED%"
+if /i "%PROJLANG%"=="TR" if "%OVERALL%"=="SUCCESS (restart required)" set "OVERALL_DISPLAY=%MSG_OVERALL_RESTART%"
 call :FormatMs "%TOTAL_MS%"
-echo TOTAL - %DUR% - %OVERALL%
->>"%LOG%" echo TOTAL - %DUR% - %OVERALL%
+echo %MSG_TOTAL% - %DUR% - %OVERALL_DISPLAY%
+>>"%LOG%" echo %MSG_TOTAL% - %DUR% - %OVERALL_DISPLAY%
 if not "%OVERALL%"=="SUCCESS" if not "%OVERALL%"=="SUCCESS (restart required)" set "EXITCODE=1"
-echo Exit code: %EXITCODE%
->>"%LOG%" echo Exit code: %EXITCODE%
+echo %MSG_EXITCODE% %EXITCODE%
+>>"%LOG%" echo %MSG_EXITCODE% %EXITCODE%
 echo.
 echo. >> "%LOG%"
 
 del "%OUT%" >nul 2>&1
 echo.
-echo Log: %LOG%
->>"%LOG%" echo Log: %LOG%
+echo %MSG_LOG% %LOG%
+>>"%LOG%" echo %MSG_LOG% %LOG%
 echo.
 >>"%LOG%" echo.
 goto :End
@@ -261,7 +275,7 @@ del "%HUMANFILE%" >nul 2>&1
 set "START_HUMAN="
 set /p START_HUMAN=<"%HUMANFILE%" 2>nul
 del "%HUMANFILE%" >nul 2>&1
-if not defined START_HUMAN set "START_HUMAN=unknown"
+if not defined START_HUMAN set "START_HUMAN=%MSG_UNKNOWN%"
 set "%~1=%STARTFILE%"
 exit /b 0
 
@@ -274,14 +288,14 @@ set "RW_HUMAN=%HUMANFILE%"
 set "RW_ELAPSED=%ELAPSEDFILE%"
 del "%HUMANFILE%" >nul 2>&1
 del "%ELAPSEDFILE%" >nul 2>&1
-"%PSEXE%" -NoProfile -Command "try { $tz=[TimeZoneInfo]::CreateCustomTimeZone('Europe/Istanbul',[TimeSpan]::FromHours(3),'Europe/Istanbul','Europe/Istanbul'); $startTicks=[long]([IO.File]::ReadAllText($env:RW_START)); $startUtc=[DateTime]::new($startTicks,[DateTimeKind]::Utc); $startLocal=[TimeZoneInfo]::ConvertTimeFromUtc($startUtc,$tz); try { $endTime=[TimeSpan]::Parse($env:RW_END_CLOCK,[Globalization.CultureInfo]::CurrentCulture) } catch { $endTime=[DateTime]::Parse($env:RW_END_CLOCK,[Globalization.CultureInfo]::CurrentCulture).TimeOfDay }; $endLocal=$startLocal.Date.Add($endTime); if ($endLocal -lt $startLocal) { $endLocal=$endLocal.AddDays(1) }; $ms=[int64](($endLocal-$startLocal).TotalMilliseconds); [IO.File]::WriteAllText($env:RW_HUMAN,$endLocal.ToString('yyyy-MM-dd HH:mm:ss.fff')); [IO.File]::WriteAllText($env:RW_ELAPSED,[string]$ms) } catch { [IO.File]::WriteAllText($env:RW_HUMAN,'unknown'); [IO.File]::WriteAllText($env:RW_ELAPSED,'NA') }" >nul 2>&1
+"%PSEXE%" -NoProfile -Command "try { $tz=[TimeZoneInfo]::CreateCustomTimeZone('Europe/Istanbul',[TimeSpan]::FromHours(3),'Europe/Istanbul','Europe/Istanbul'); $startTicks=[long]([IO.File]::ReadAllText($env:RW_START)); $startUtc=[DateTime]::new($startTicks,[DateTimeKind]::Utc); $startLocal=[TimeZoneInfo]::ConvertTimeFromUtc($startUtc,$tz); try { $endTime=[TimeSpan]::Parse($env:RW_END_CLOCK,[Globalization.CultureInfo]::CurrentCulture) } catch { $endTime=[DateTime]::Parse($env:RW_END_CLOCK,[Globalization.CultureInfo]::CurrentCulture).TimeOfDay }; $endLocal=$startLocal.Date.Add($endTime); if ($endLocal -lt $startLocal) { $endLocal=$endLocal.AddDays(1) }; $ms=[int64](($endLocal-$startLocal).TotalMilliseconds); [IO.File]::WriteAllText($env:RW_HUMAN,$endLocal.ToString('yyyy-MM-dd HH:mm:ss.fff')); [IO.File]::WriteAllText($env:RW_ELAPSED,[string]$ms) } catch { [IO.File]::WriteAllText($env:RW_HUMAN,$env:MSG_UNKNOWN); [IO.File]::WriteAllText($env:RW_ELAPSED,'NA') }" >nul 2>&1
 set "END_HUMAN="
 set /p END_HUMAN=<"%HUMANFILE%" 2>nul
 set "MS="
 set /p MS=<"%ELAPSEDFILE%" 2>nul
 del "%HUMANFILE%" >nul 2>&1
 del "%ELAPSEDFILE%" >nul 2>&1
-if not defined END_HUMAN set "END_HUMAN=unknown"
+if not defined END_HUMAN set "END_HUMAN=%MSG_UNKNOWN%"
 if not defined MS set "MS=NA"
 set "%~2=%MS%"
 exit /b 0
@@ -301,8 +315,8 @@ exit /b 0
 :AppendOut
 if not exist "%OUT%" exit /b 0
 "%PSEXE%" -NoProfile -Command "try { $reader=[IO.StreamReader]::new($env:OUT,$true); try { $text=$reader.ReadToEnd() } finally { $reader.Dispose() }; [IO.File]::AppendAllText($env:LOG,$text,(New-Object System.Text.UTF8Encoding($false))) } catch { exit 1 }" >nul 2>&1
-if errorlevel 1 echo [WARN] Could not append stage output.
-if errorlevel 1 >>"%LOG%" echo [WARN] Could not append stage output.
+if errorlevel 1 echo %MSG_WARN_APPEND%
+if errorlevel 1 >>"%LOG%" echo %MSG_WARN_APPEND%
 exit /b 0
 
 :CheckCleanup
@@ -311,6 +325,10 @@ findstr /i /c:"Cleanup Recommended" "%OUT%" 2>nul | findstr /i /c:": Yes" >nul 2
 if not errorlevel 1 set "CLEANUP_STATE=YES"
 if "%CLEANUP_STATE%"=="UNKNOWN" findstr /i /c:"Cleanup Recommended" "%OUT%" 2>nul | findstr /i /c:": No" >nul 2>&1
 if "%CLEANUP_STATE%"=="UNKNOWN" if not errorlevel 1 set "CLEANUP_STATE=NO"
+set "CLEANUP_DISPLAY=%CLEANUP_STATE%"
+if /i "%PROJLANG%"=="TR" if "%CLEANUP_STATE%"=="YES" set "CLEANUP_DISPLAY=%MSG_STATE_YES%"
+if /i "%PROJLANG%"=="TR" if "%CLEANUP_STATE%"=="NO" set "CLEANUP_DISPLAY=%MSG_STATE_NO%"
+if /i "%PROJLANG%"=="TR" if "%CLEANUP_STATE%"=="UNKNOWN" set "CLEANUP_DISPLAY=%MSG_STATE_UNKNOWN%"
 exit /b 0
 
 :NetState
@@ -319,8 +337,16 @@ sc query "%~1" >nul 2>&1
 set "SVC_RC=%ERRORLEVEL%"
 if "%SVC_RC%"=="1060" set "SVC_STATE=MISSING"
 if not "%SVC_RC%"=="0" if not "%SVC_RC%"=="1060" set "SVC_STATE=UNKNOWN"
+call :SetSvcDisplay
 if not "%SVC_RC%"=="0" exit /b 0
 for /f "tokens=3" %%A in ('sc query "%~1" 2^>nul ^| findstr /r /c:"STATE"') do set "SVC_STATE=%%A"
+call :SetSvcDisplay
+exit /b 0
+
+:SetSvcDisplay
+set "SVC_DISPLAY=%SVC_STATE%"
+if /i "%PROJLANG%"=="TR" if "%SVC_STATE%"=="MISSING" set "SVC_DISPLAY=%MSG_SVC_MISSING%"
+if /i "%PROJLANG%"=="TR" if "%SVC_STATE%"=="UNKNOWN" set "SVC_DISPLAY=%MSG_SVC_UNKNOWN%"
 exit /b 0
 
 :SummaryLine
@@ -390,20 +416,123 @@ if "%RESULT%"=="REBOOT" set /a REBOOTCOUNT+=1
 if "%RESULT%"=="FAIL" set /a FAILCOUNT+=1
 if "%RESULT%"=="REVIEW" set /a REVIEWCOUNT+=1
 if "%RESULT%"=="MISSING" set /a MISSINGCOUNT+=1
+set "RESULT_DISPLAY=%RESULT%"
+if /i "%PROJLANG%"=="TR" if "%RESULT%"=="OK" set "RESULT_DISPLAY=%MSG_STATUS_OK%"
+if /i "%PROJLANG%"=="TR" if "%RESULT%"=="REBOOT" set "RESULT_DISPLAY=%MSG_STATUS_REBOOT%"
+if /i "%PROJLANG%"=="TR" if "%RESULT%"=="FAIL" set "RESULT_DISPLAY=%MSG_STATUS_FAIL%"
+if /i "%PROJLANG%"=="TR" if "%RESULT%"=="REVIEW" set "RESULT_DISPLAY=%MSG_STATUS_REVIEW%"
+if /i "%PROJLANG%"=="TR" if "%RESULT%"=="MISSING" set "RESULT_DISPLAY=%MSG_STATUS_MISSING%"
+set "NOTE_DISPLAY=%NOTE%"
+if /i "%PROJLANG%"=="TR" if "%NOTE%"=="(restart required)" set "NOTE_DISPLAY=%MSG_NOTE_RESTART%"
+if /i "%PROJLANG%"=="TR" if "%NOTE%"=="(cleanup recommended; restart required)" set "NOTE_DISPLAY=%MSG_NOTE_CLEANUP_RESTART%"
+if /i "%PROJLANG%"=="TR" if "%NOTE%"=="(cleanup recommended)" set "NOTE_DISPLAY=%MSG_NOTE_CLEANUP%"
+if /i "%PROJLANG%"=="TR" if "%NOTE%"=="(verify cleanup recommendation; restart required)" set "NOTE_DISPLAY=%MSG_NOTE_VERIFY_RESTART%"
+if /i "%PROJLANG%"=="TR" if "%NOTE%"=="(verify cleanup recommendation)" set "NOTE_DISPLAY=%MSG_NOTE_VERIFY%"
+if /i "%PROJLANG%"=="TR" if "%NOTE%"=="(already running)" set "NOTE_DISPLAY=%MSG_NOTE_RUNNING%"
+if /i "%PROJLANG%"=="TR" if "%NOTE%"=="(verify service state)" set "NOTE_DISPLAY=%MSG_NOTE_SERVICE%"
+if /i "%PROJLANG%"=="TR" if "%NOTE%"=="(service missing)" set "NOTE_DISPLAY=%MSG_NOTE_MISSING%"
+if /i "%PROJLANG%"=="TR" if "%NOTE%"=="(SFC reported a condition; check CBS.log)" set "NOTE_DISPLAY=%MSG_NOTE_SFC%"
 call :FormatMs "%MS%"
-echo %N%^) %NAME% - %DUR% - rc=%RC% - %RESULT% %NOTE%
->>"%LOG%" echo %N%^) %NAME% - %DUR% - rc=%RC% - %RESULT% %NOTE%
+echo %N%^) %NAME% - %DUR% - rc=%RC% - %RESULT_DISPLAY% %NOTE_DISPLAY%
+>>"%LOG%" echo %N%^) %NAME% - %DUR% - rc=%RC% - %RESULT_DISPLAY% %NOTE_DISPLAY%
+exit /b 0
+
+:SetMessages
+if not defined PROJLANG set "PROJLANG=EN"
+rem Visible text: English first; the Turkish line applies when PROJLANG=TR.
+set "MSG_INDEX=Index:"
+if /i "%PROJLANG%"=="TR" set "MSG_INDEX=Dizin:"
+set "MSG_MODE_HEADER=Component store cleanup mode:"
+if /i "%PROJLANG%"=="TR" set "MSG_MODE_HEADER=Bileşen deposu temizlik modu:"
+set "MSG_MODE1=  [1] Standard - DISM /StartComponentCleanup - keeps update uninstall capability"
+if /i "%PROJLANG%"=="TR" set "MSG_MODE1=  [1] Standart - DISM /StartComponentCleanup - güncelleme kaldırma yeteneğini korur"
+set "MSG_MODE2=  [2] ResetBase - adds /ResetBase - existing update packages can no longer be uninstalled"
+if /i "%PROJLANG%"=="TR" set "MSG_MODE2=  [2] ResetBase - /ResetBase ekler - mevcut güncelleme paketleri artık kaldırılamaz"
+set "MSG_SELECTED=Selected mode:"
+if /i "%PROJLANG%"=="TR" set "MSG_SELECTED=Seçilen mod:"
+set "MSG_WARNING=WARNING: existing update packages can no longer be uninstalled."
+if /i "%PROJLANG%"=="TR" set "MSG_WARNING=UYARI: mevcut güncelleme paketleri artık kaldırılamaz."
+set "MSG_PROMPT=Select 1 or 2 [1]: "
+if /i "%PROJLANG%"=="TR" set "MSG_PROMPT=1 veya 2 seçin [1]: "
+set "MSG_INVALID=Invalid selection; using Standard."
+if /i "%PROJLANG%"=="TR" set "MSG_INVALID=Geçersiz seçim; Standart kullanılıyor."
+set "MSG_ELAPSED=elapsed"
+if /i "%PROJLANG%"=="TR" set "MSG_ELAPSED=süre"
+set "MSG_SERVICE_STATE=Service state:"
+if /i "%PROJLANG%"=="TR" set "MSG_SERVICE_STATE=Hizmet durumu:"
+set "MSG_CLEANUP_RECOMMENDED=Cleanup recommended:"
+if /i "%PROJLANG%"=="TR" set "MSG_CLEANUP_RECOMMENDED=Temizlik öneriliyor:"
+set "MSG_SUMMARY=SUMMARY"
+if /i "%PROJLANG%"=="TR" set "MSG_SUMMARY=ÖZET"
+set "MSG_TOTAL=TOTAL"
+if /i "%PROJLANG%"=="TR" set "MSG_TOTAL=TOPLAM"
+set "MSG_EXITCODE=Exit code:"
+if /i "%PROJLANG%"=="TR" set "MSG_EXITCODE=Çıkış kodu:"
+set "MSG_LOG=Log:"
+if /i "%PROJLANG%"=="TR" set "MSG_LOG=Günlük:"
+set "MSG_WARN_APPEND=[WARN] Could not append stage output."
+if /i "%PROJLANG%"=="TR" set "MSG_WARN_APPEND=[UYARI] Aşama çıktısı eklenemedi."
+set "MSG_UNKNOWN=unknown"
+if /i "%PROJLANG%"=="TR" set "MSG_UNKNOWN=bilinmiyor"
+set "MSG_STATUS_OK=OK"
+if /i "%PROJLANG%"=="TR" set "MSG_STATUS_OK=TAMAM"
+set "MSG_STATUS_REBOOT=REBOOT"
+if /i "%PROJLANG%"=="TR" set "MSG_STATUS_REBOOT=YENİDEN BAŞLATMA"
+set "MSG_STATUS_FAIL=FAIL"
+if /i "%PROJLANG%"=="TR" set "MSG_STATUS_FAIL=BAŞARISIZ"
+set "MSG_STATUS_REVIEW=REVIEW"
+if /i "%PROJLANG%"=="TR" set "MSG_STATUS_REVIEW=İNCELEME"
+set "MSG_STATUS_MISSING=MISSING"
+if /i "%PROJLANG%"=="TR" set "MSG_STATUS_MISSING=EKSİK"
+set "MSG_OVERALL_SUCCESS=SUCCESS"
+if /i "%PROJLANG%"=="TR" set "MSG_OVERALL_SUCCESS=BAŞARILI"
+set "MSG_OVERALL_INDETERMINATE=INDETERMINATE"
+if /i "%PROJLANG%"=="TR" set "MSG_OVERALL_INDETERMINATE=BELİRSİZ"
+set "MSG_OVERALL_REVIEW=REVIEW REQUIRED"
+if /i "%PROJLANG%"=="TR" set "MSG_OVERALL_REVIEW=İNCELEME GEREKLİ"
+set "MSG_OVERALL_FAILED=FAILED"
+if /i "%PROJLANG%"=="TR" set "MSG_OVERALL_FAILED=BAŞARISIZ"
+set "MSG_OVERALL_RESTART=SUCCESS (restart required)"
+if /i "%PROJLANG%"=="TR" set "MSG_OVERALL_RESTART=BAŞARILI (yeniden başlatma gerekli)"
+set "MSG_SVC_MISSING=MISSING"
+if /i "%PROJLANG%"=="TR" set "MSG_SVC_MISSING=EKSİK"
+set "MSG_SVC_UNKNOWN=UNKNOWN"
+if /i "%PROJLANG%"=="TR" set "MSG_SVC_UNKNOWN=BİLİNMİYOR"
+set "MSG_STATE_YES=YES"
+if /i "%PROJLANG%"=="TR" set "MSG_STATE_YES=EVET"
+set "MSG_STATE_NO=NO"
+if /i "%PROJLANG%"=="TR" set "MSG_STATE_NO=HAYIR"
+set "MSG_STATE_UNKNOWN=UNKNOWN"
+if /i "%PROJLANG%"=="TR" set "MSG_STATE_UNKNOWN=BİLİNMİYOR"
+set "MSG_NOTE_RESTART=(restart required)"
+if /i "%PROJLANG%"=="TR" set "MSG_NOTE_RESTART=(yeniden başlatma gerekli)"
+set "MSG_NOTE_CLEANUP_RESTART=(cleanup recommended; restart required)"
+if /i "%PROJLANG%"=="TR" set "MSG_NOTE_CLEANUP_RESTART=(temizlik öneriliyor; yeniden başlatma gerekli)"
+set "MSG_NOTE_CLEANUP=(cleanup recommended)"
+if /i "%PROJLANG%"=="TR" set "MSG_NOTE_CLEANUP=(temizlik öneriliyor)"
+set "MSG_NOTE_VERIFY_RESTART=(verify cleanup recommendation; restart required)"
+if /i "%PROJLANG%"=="TR" set "MSG_NOTE_VERIFY_RESTART=(temizlik önerisini doğrulayın; yeniden başlatma gerekli)"
+set "MSG_NOTE_VERIFY=(verify cleanup recommendation)"
+if /i "%PROJLANG%"=="TR" set "MSG_NOTE_VERIFY=(temizlik önerisini doğrulayın)"
+set "MSG_NOTE_RUNNING=(already running)"
+if /i "%PROJLANG%"=="TR" set "MSG_NOTE_RUNNING=(zaten çalışıyor)"
+set "MSG_NOTE_SERVICE=(verify service state)"
+if /i "%PROJLANG%"=="TR" set "MSG_NOTE_SERVICE=(hizmet durumunu doğrulayın)"
+set "MSG_NOTE_MISSING=(service missing)"
+if /i "%PROJLANG%"=="TR" set "MSG_NOTE_MISSING=(hizmet eksik)"
+set "MSG_NOTE_SFC=(SFC reported a condition; check CBS.log)"
+if /i "%PROJLANG%"=="TR" set "MSG_NOTE_SFC=(SFC bir durum bildirdi; CBS.log dosyasını denetleyin)"
 exit /b 0
 
 :AskCleanupMode
 set "CLEANUP_CHOICE="
-set /p "CLEANUP_CHOICE=Select 1 or 2 [1]: "
+set /p "CLEANUP_CHOICE=%MSG_PROMPT%"
 if defined CLEANUP_CHOICE set "CLEANUP_CHOICE=%CLEANUP_CHOICE:"=%"
 if not defined CLEANUP_CHOICE goto :ModeStandard
 if "%CLEANUP_CHOICE%"=="1" goto :ModeStandard
 if "%CLEANUP_CHOICE%"=="2" goto :ModeResetBase
-echo Invalid selection; using Standard.
->>"%LOG%" echo Invalid selection; using Standard.
+echo %MSG_INVALID%
+>>"%LOG%" echo %MSG_INVALID%
 goto :ModeStandard
 
 :ModeStandard

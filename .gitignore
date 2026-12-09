@@ -49,3 +49,8 @@ __pycache__/
 # [EN] Work plans and task tracking; local-only, never committed.
 # [TR] Çalışma planları ve görev takibi; yalnızca yerel, asla commit edilmez.
 /Planning/
+
+# 10. YEREL YAPILANDIRMA / LOCAL CONFIG
+# [EN] Per-machine language choice; local-only, never committed.
+# [TR] Makineye özel dil seçimi; yalnızca yerel, asla commit edilmez.
+/Scripts/Config.ini

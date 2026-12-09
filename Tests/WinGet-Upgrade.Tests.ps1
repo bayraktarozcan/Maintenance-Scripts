@@ -23,14 +23,16 @@ Describe 'WinGet-Upgrade static hygiene' {
     }
 
     It 'Announces each network step before the winget command runs' {
-        $source = [regex]::Match($script:Text, 'echo Downloading: winget source metadata\.\.\.')
-        $upgrade = [regex]::Match($script:Text, 'echo Checking for available winget packages\.\.\.')
+        $source = [regex]::Match($script:Text, 'echo %MSG_SOURCE%')
+        $upgrade = [regex]::Match($script:Text, 'echo %MSG_CHECK%')
         $source.Success | Should -BeTrue
         $upgrade.Success | Should -BeTrue
+        $script:Text | Should -Match ([regex]::Escape('set "MSG_SOURCE=Downloading: winget source metadata..."'))
+        $script:Text | Should -Match ([regex]::Escape('set "MSG_CHECK=Checking for available winget packages..."'))
         $script:Text.IndexOf('winget source update > "%OUT%"') | Should -BeGreaterThan $source.Index
         $script:Text.IndexOf('winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements > "%OUT%"') | Should -BeGreaterThan $upgrade.Index
-        $script:Text | Should -Match '>>"%LOG%" echo Downloading: winget source metadata\.\.\.'
-        $script:Text | Should -Match '>>"%LOG%" echo Checking for available winget packages\.\.\.'
+        $script:Text | Should -Match '>>"%LOG%" echo %MSG_SOURCE%'
+        $script:Text | Should -Match '>>"%LOG%" echo %MSG_CHECK%'
     }
 
     It 'Reports the real upgrade result instead of claiming a download with no updates' {
@@ -40,9 +42,11 @@ Describe 'WinGet-Upgrade static hygiene' {
         foreach ($pattern in @('No installed package found', 'No available upgrade', 'No applicable update', 'No new version available')) {
             $script:Text | Should -Match ([regex]::Escape('/c:"' + $pattern + '"'))
         }
-        $result = $script:Text.IndexOf('echo %WUG_RESULT%')
+        $script:Text | Should -Match ([regex]::Escape('set "WUG_DISPLAY=%WUG_RESULT%"'))
+        $script:Text | Should -Match ([regex]::Escape('if /i "%PROJLANG%"=="TR" if "%WUG_RESULT%"=="Updates applied" set "WUG_DISPLAY=%MSG_RESULT_UPDATED%"'))
+        $result = $script:Text.IndexOf('echo %WUG_DISPLAY%')
         $result | Should -BeGreaterThan $script:Text.IndexOf('type "%OUT%"')
-        $script:Text | Should -Match '>>"%LOG%" echo %WUG_RESULT%'
+        $script:Text | Should -Match '>>"%LOG%" echo %WUG_DISPLAY%'
     }
 }
 

@@ -14,6 +14,11 @@ BeforeAll {
     $script:PsPath = Join-Path $PSScriptRoot '..\Tools\Update-Components.ps1'
     $script:Text = [System.IO.File]::ReadAllText($script:PsPath) -replace "`r`n", "`n"
     $script:Lines = $script:Text -split "`n"
+
+    # The engine resolves product text through the shared helper. English is the
+    # default; the nonexistent config below keeps every assertion on English.
+    . (Join-Path $PSScriptRoot '..\Scripts\Get-ProjectText.ps1')
+    $script:ProjectTextConfigPath = Join-Path $PSScriptRoot 'no-such-language-config.ini'
 }
 
 Describe 'Update-Components static hygiene' {
@@ -127,15 +132,15 @@ Describe 'Update-Components command patterns' {
 
 Describe 'Update-Components download progress' {
     It 'Announces each download before the child command runs' {
-        $script:Text | Should -Match 'Write-Log "Downloading: \$Description\.\.\." ''STEP'''
+        $script:Text | Should -Match 'Write-Log \(T \(''Downloading: \{0\}\.\.\.'' -f \$Description\) \(''İndiriliyor: \{0\}\.\.\.'' -f \$Description\)\) ''STEP'''
         $checkBlock = [regex]::Match($script:Text, 'if \(\$Check\) \{[\s\S]*?return 0\s*\}')
         $checkBlock.Success | Should -BeTrue
         $checkBlock.Value | Should -Not -Match 'Downloading:'
-        $script:Text.IndexOf('Downloading: $Description') | Should -BeGreaterThan $checkBlock.Index
+        $script:Text.IndexOf('Downloading: {0}') | Should -BeGreaterThan $checkBlock.Index
     }
 
     It 'Keeps the raw command in the debug line for diagnostics' {
-        $script:Text | Should -Match 'Write-Log "Running: \$Command \$\(\$Arguments -join '' ''\)" ''DEBUG'''
+        $script:Text | Should -Match 'Write-Log \(T \(''Running: \{0\} \{1\}'' -f \$Command, \(\$Arguments -join '' ''\)\) \(''Çalıştırılıyor: \{0\} \{1\}'''
     }
 }
 
@@ -229,14 +234,15 @@ Describe 'Update-Components two-phase tables' {
 
     It 'Closes phase 1 with a count and the component names' {
         $script:Text | Should -Match '\$updates = @\(\$script:Plan \| Where-Object \{ \$_.Action -eq ''Update available'' \}\)'
-        $script:Text | Should -Match '\$names = \(\$updates \| ForEach-Object \{ \$_.Component \}\) -join '', '''
-        $script:Text | Should -Match '1/2 Found \$\(\$updates\.Count\) update\(s\): \$names'
+        $script:Text | Should -Match '\$names = \(\$updates \| ForEach-Object \{ Get-ComponentLabel \$_\.Component \}\) -join '', '''
+        $script:Text | Should -Match '1/2 Found \{0\} update\(s\): \{1\}'
+        $script:Text | Should -Match '1/2 \{0\} güncelleme bulundu: \{1\}'
     }
 
     It 'Highlights update-available rows and counts phase 2 successes' {
         $script:Text | Should -Match '\$liveLevel = if \(\$Action -eq ''Update available''\) \{ ''UPDATE'' \}'
         $script:Text | Should -Match '\$applied = @\(\$ResultRows \| Where-Object \{ \$plannedNames -contains \$_.Component -and \$_.Status -in @\(''Updated'', ''Up to date''\) \}\)'
-        $script:Text | Should -Match '2/2 \$\(\$applied\.Count\) of \$\(\$planned\.Count\) component update\(s\)'
+        $script:Text | Should -Match '2/2 \{0\} of \{1\} component update\(s\) applied successfully'
     }
 
     It 'Shows live detection and execution phases' {
@@ -246,8 +252,8 @@ Describe 'Update-Components two-phase tables' {
     }
 
     It 'Streams one live line per component without repeating it at the end' {
-        $script:Text | Should -Match 'Write-Log "    \$\(\$Component\): \$\(\$Action\)\$range\$detail" \$liveLevel'
-        $script:Text | Should -Match 'Write-Log "    \$\(\$Component\): \$\(\$Status\) \[\$after\]\$detail" \$rowLevel'
+        $script:Text | Should -Match 'Write-Log "    \$\(Get-ComponentLabel \$Component\): \$\(Get-ActionLabel \$Action\)\$range\$detail" \$liveLevel'
+        $script:Text | Should -Match 'Write-Log "    \$\(Get-ComponentLabel \$Component\): \$\(Get-ActionLabel \$Status\) \[\$after\]\$detail" \$rowLevel'
         $script:Text | Should -Match '\$planned = @\(\$script:Plan \| Where-Object \{ \$_.Component -eq \$Component -and \$_.Action -eq ''Update available'' \}\)'
         $script:Text | Should -Match 'if \(\$planned\.Count -eq 0\) \{ return \}'
         $script:Text | Should -Match 'only per-component line'
@@ -260,7 +266,7 @@ Describe 'Update-Components two-phase tables' {
     }
 
     It 'Emits the Applying header only when updates were planned' {
-        $match = [regex]::Match($script:Text, '(?s)if \(\$plannedCount -gt 0\) \{\s+Write-Log "2/2 Applying\.\.\." ''STEP''\s+\}')
+        $match = [regex]::Match($script:Text, '(?s)if \(\$plannedCount -gt 0\) \{\s+Write-Log \(T ''2/2 Applying\.\.\.'' ''2/2 Uygulanıyor\.\.\.''\) ''STEP''\s+\}')
         $match.Success | Should -BeTrue
         $savedLog = Get-Item -Path 'Function:\Write-Log' -ErrorAction SilentlyContinue
         try {
@@ -340,7 +346,7 @@ Describe 'Update-Components pipx reporting' {
         $script:Text | Should -Not -Match 'upgrade-all'
         $script:Text | Should -Match 'Run-Command ''py'' @\(''-m'', ''pipx'', ''upgrade'', ''pipx''\)'
         $script:Text | Should -Match 'Run-Command ''py'' @\(''-m'', ''pipx'', ''upgrade'', \$pkg\.name\)'
-        $script:Text | Should -Match 'Upgrading \$\(\$pkg\.name\)'
+        $script:Text | Should -Match 'Upgrading \{0\} \(\{1\} -> \{2\}\)'
         $script:Text | Should -Match '\$pipxPkgDetails \+= "\$\(\$pkg\.name\)'
     }
 
@@ -353,15 +359,17 @@ Describe 'Update-Components pipx reporting' {
         $tokens = $null; $errors = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseInput($script:Text, [ref]$tokens, [ref]$errors)
         $errors | Should -BeNullOrEmpty
-        $func = @($ast.FindAll({ param($n)
-            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Set-Plan'
-        }, $true))[0]
-        $func | Should -Not -BeNullOrEmpty
+        $wanted = @('Get-ComponentLabel', 'Get-ActionLabel', 'Set-Plan')
+        $funcs = @($ast.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $n.Name
+        }, $true))
+        $funcs.Count | Should -Be 3
+        $snippet = ($funcs | ForEach-Object { $_.Extent.Text }) -join "`n"
 
         $savedLog = Get-Item -Path 'Function:\Write-Log' -ErrorAction SilentlyContinue
         $savedPlan = Get-Variable -Name Plan -Scope Script -ErrorAction SilentlyContinue
         try {
-            Invoke-Expression $func.Extent.Text
+            Invoke-Expression $snippet
             function Write-Log { param([string]$Message, [string]$Level = 'INFO') [void]$script:CapturedPlan.Add($Message) }
             $script:Plan = @(@{ Component = 'pipx'; Action = 'Skip'; Current = ''; Target = ''; Details = '' })
             $cases = @(
@@ -434,13 +442,118 @@ Describe 'Update-Components logging and structure' {
     }
 
     It 'Describes the run in the summary, not only updates' {
-        $script:Text | Should -Match 'Write-Log "All operations completed successfully" ''OK'''
-        $script:Text | Should -Match 'Write-Log "Some operations failed or were skipped; review the log above" ''WARN'''
+        $script:Text | Should -Match 'Write-Log \(T ''All operations completed successfully'' ''Tüm işlemler başarıyla tamamlandı''\) ''OK'''
+        $script:Text | Should -Match 'Write-Log \(T ''Some operations failed or were skipped; review the log above'' ''Bazı işlemler başarısız oldu veya atlandı; yukarıdaki günlüğü inceleyin''\) ''WARN'''
         $script:Text | Should -Not -Match 'All updates completed successfully'
         $script:Text | Should -Not -Match 'Some updates failed or were skipped'
         $script:Text | Should -Match 'An empty plan has no updates to report, so describe the run itself'
     }
 
+}
+
+Describe 'Update-Components language contract' {
+    BeforeAll {
+        $script:TurkishChars = [char[]]@(
+            0xE7, 0x11F, 0x131, 0xF6, 0x15F, 0xFC,
+            0xC7, 0x11E, 0x130, 0xD6, 0x15E, 0xDC
+        )
+        $tokens = $null
+        $errors = $null
+        $script:LocalAst = [System.Management.Automation.Language.Parser]::ParseInput($script:Text, [ref]$tokens, [ref]$errors)
+        $errors | Should -BeNullOrEmpty
+        $script:TCommands = @($script:LocalAst.FindAll({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.CommandAst] -and
+                    $node.GetCommandName() -eq 'T'
+                }, $true))
+    }
+
+    It 'Resolves product text through the shared language helper' {
+        $script:Text | Should -Match 'Get-ProjectText\.ps1'
+        $script:TCommands.Count | Should -BeGreaterThan 100
+    }
+
+    It 'Calls T with exactly one English and one Turkish argument' {
+        $wrongArity = @()
+        foreach ($command in $script:TCommands) {
+            if ($command.CommandElements.Count -ne 3) {
+                $wrongArity += ('line {0}: {1}' -f $command.Extent.StartLineNumber, $command.Extent.Text)
+            }
+        }
+        $wrongArity | Should -BeNullOrEmpty
+    }
+
+    It 'Keeps the English argument free of Turkish text' {
+        $swapped = @()
+        foreach ($command in $script:TCommands) {
+            if ($command.CommandElements.Count -ne 3) { continue }
+            if ($command.CommandElements[1].Extent.Text.IndexOfAny($script:TurkishChars) -ge 0) {
+                $swapped += ('line {0}: {1}' -f $command.Extent.StartLineNumber, $command.Extent.Text)
+            }
+        }
+        $swapped | Should -BeNullOrEmpty
+    }
+
+    It 'Restricts Turkish outside T to the winget output aliases' {
+        # winget prints its table headers in the host language, so these parsing
+        # aliases must stay Turkish even when the product runs in English.
+        $allowed = @(
+            '^\d+\s+(upgrades?|package|yükseltme)'
+            'Giriş ölçütleriyle eşleşen yüklü paket bulunamad'
+            'Sürüm'
+        )
+
+        $strings = $script:LocalAst.FindAll({
+                param($node)
+                ($node -is [System.Management.Automation.Language.StringConstantExpressionAst]) -or
+                ($node -is [System.Management.Automation.Language.ExpandableStringExpressionAst])
+            }, $true)
+
+        $unexpected = @()
+        foreach ($node in $strings) {
+            if ($node.Extent.Text.IndexOfAny($script:TurkishChars) -lt 0) { continue }
+            $inside = $false
+            foreach ($command in $script:TCommands) {
+                if ($node.Extent.StartOffset -ge $command.Extent.StartOffset -and
+                    $node.Extent.EndOffset -le $command.Extent.EndOffset) {
+                    $inside = $true
+                    break
+                }
+            }
+            if (-not $inside -and $allowed -notcontains $node.Value) {
+                $unexpected += ('line {0}: {1}' -f $node.Extent.StartLineNumber, $node.Extent.Text)
+            }
+        }
+        $unexpected | Should -BeNullOrEmpty
+    }
+
+    It 'Switches display labels to Turkish when the config selects TR' {
+        $tokens = $null
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($script:Text, [ref]$tokens, [ref]$errors)
+        $wanted = @('Get-ComponentLabel', 'Get-ActionLabel')
+        $funcs = @($ast.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $n.Name
+        }, $true))
+        $funcs.Count | Should -Be 2
+
+        $trConfig = Join-Path $TestDrive 'Config.ini'
+        Set-Content -LiteralPath $trConfig -Value 'Language=TR' -Encoding utf8
+        $savedPath = $script:ProjectTextConfigPath
+        try {
+            Invoke-Expression (($funcs | ForEach-Object { $_.Extent.Text }) -join "`n")
+            $script:ProjectTextConfigPath = $trConfig
+
+            Get-ActionLabel 'Update available' | Should -BeExactly 'Güncelleme var'
+            Get-ActionLabel 'Up to date' | Should -BeExactly 'Güncel'
+            Get-ActionLabel 'Error' | Should -BeExactly 'Hata'
+            Get-ComponentLabel 'Python runtime' | Should -BeExactly 'Python çalışma zamanı'
+            Get-ComponentLabel 'pip packages' | Should -BeExactly 'pip paketleri'
+            Get-ComponentLabel 'pipx' | Should -BeExactly 'pipx'
+        } finally {
+            $script:ProjectTextConfigPath = $savedPath
+        }
+    }
 }
 
 Describe 'Update-Components winget table parsing fixtures' {
@@ -487,11 +600,11 @@ Describe 'Update-Components result collector invariant' {
         $ast = [System.Management.Automation.Language.Parser]::ParseInput($script:Text, [ref]$tokens, [ref]$errors)
         $errors | Should -BeNullOrEmpty
 
-        $wanted = @('Write-Log', 'Set-Result', 'Assert-ResultCollector')
+        $wanted = @('Write-Log', 'Set-Result', 'Assert-ResultCollector', 'Get-ComponentLabel', 'Get-ActionLabel')
         $funcs = @($ast.FindAll({ param($n)
             $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $n.Name
         }, $true))
-        $funcs.Count | Should -Be 3
+        $funcs.Count | Should -Be 5
 
         $assign = { param($n)
             $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and

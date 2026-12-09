@@ -9,6 +9,10 @@
 $OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'Stop'
 
+# Product text is resolved through the shared language helper. English is the
+# default; Scripts/Config.ini selects Turkish with a Language=TR entry.
+. (Join-Path $PSScriptRoot 'Get-ProjectText.ps1')
+
 if (-not (Test-Path -LiteralPath $BasePath -PathType Container)) {
     $null = New-Item -ItemType Directory -Force -Path $BasePath
 }
@@ -48,7 +52,7 @@ function Get-CleanEvents {
         if ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') {
             return @()
         }
-        Write-Warning ("Get-WinEvent başarısız: " + $_.Exception.Message)
+        Write-Warning ((T 'Get-WinEvent failed: ' 'Get-WinEvent başarısız: ') + $_.Exception.Message)
         return @()
     }
 }
@@ -72,7 +76,40 @@ function New-DarkHtmlReport {
     $sSub   = Format-HtmlSafe $Subtitle
     $sWin   = Format-HtmlSafe $Window
 
-    [void]$sb.Append('<!DOCTYPE html><html lang="tr"><head><meta charset="UTF-8">')
+    # The report chrome follows the same language switch as the console. Labels
+    # are resolved once here so the markup below stays readable.
+    $lang = if ((Get-ProjectLanguage) -eq 'TR') { 'tr' } else { 'en' }
+
+    $lblEvents      = T 'events' 'olay'
+    $lblTotalEvents = T 'Total Events' 'Toplam Olay'
+    $lblSystemLog   = T 'System Log' 'Sistem Günlüğü'
+    $lblAppLog      = T 'Application Log' 'Uygulama Günlüğü'
+    $secProviders   = T 'Top Error Providers' 'En Çok Hata Üreten Sağlayıcılar'
+    $secIds         = T 'Most Frequent Event Codes' 'En Sık Görülen Olay Kodları'
+    $secDays        = T 'Distribution by Day' 'Günlere Göre Dağılım'
+    $secAll         = T 'All Events' 'Tüm Olaylar'
+    $thProvider     = T 'Provider' 'Sağlayıcı'
+    $thCount        = T 'Count' 'Adet'
+    $thEventCode    = T 'Event Code' 'Olay Kodu'
+    $thDate         = T 'Date' 'Tarih'
+    $thEventCount   = T 'Event Count' 'Olay Sayısı'
+    $thTime         = T 'Time' 'Zaman'
+    $thLog          = T 'Log' 'Günlük'
+    $thCode         = T 'Code' 'Kod'
+    $thMessage      = T 'Message' 'Mesaj'
+    $lblAll         = T 'All' 'Hepsi'
+    $lblProvider    = T 'Provider: ' 'Sağlayıcı: '
+    $lblEventCode   = T 'Event Code: ' 'Olay Kodu: '
+    $phSearch       = T 'Search messages...' 'Mesajda ara...'
+    $lblClear       = T 'Clear' 'Temizle'
+    $lblSystem      = T 'System' 'Sistem'
+    $lblApplication = T 'Application' 'Uygulama'
+    $lblStart       = T 'Start' 'Başlangıç'
+    $lblEnd         = T 'End' 'Bitiş'
+    $lblCreated     = T 'Created: ' 'Oluşturulma: '
+    $lblTheme       = T ' &mdash; Dark Theme Report' ' &mdash; Koyu Tema Raporu'
+
+    [void]$sb.Append('<!DOCTYPE html><html lang="' + $lang + '"><head><meta charset="UTF-8">')
     [void]$sb.Append('<meta name="viewport" content="width=device-width,initial-scale=1.0">')
     [void]$sb.Append("<title>$sTitle</title><style>")
     [void]$sb.Append(':root{color-scheme:dark;--color-bg:#000000;--color-surface:#080B09;--color-tint:#101713;--color-text:#C5CDC8;--color-muted:#AEB7B1;--color-subtle:#9AA49E;--color-accent:#9DBFA8;--color-info:#8FB2C9;--color-warn:#C8B07F;--color-border:#242C27;--color-line:#404844;--color-control:#6B756F;--font-sans:"Segoe UI",system-ui,-apple-system,sans-serif;--font-mono:"Cascadia Mono",Consolas,"Courier New",monospace}')
@@ -144,13 +181,13 @@ function New-DarkHtmlReport {
     [void]$sb.Append($sWin)
     [void]$sb.Append('</span><span class="bdg bdg-err">')
     [void]$sb.Append($TotalEvents)
-    [void]$sb.Append(' olay</span></div></div>')
+    [void]$sb.Append(' ' + $lblEvents + '</span></div></div>')
     [void]$sb.Append('<svg class="map" viewBox="810 62 336 124" aria-hidden="true" focusable="false"><path class="ln" d="M822 76 H896 V104 H951"/><path class="ln" d="M896 104 V142 H1012 V119 H1090"/><path class="ln" d="M951 104 V78 H1032"/><path class="ln" d="M1012 142 H1070 V174 H1125"/><path class="ln" d="M1090 119 V82 H1131"/><path class="ln" d="M896 142 H865 V169 H918"/><circle class="nd" cx="822" cy="76" r="4.2"/><circle class="nd" cx="951" cy="104" r="4.2"/><circle class="nd" cx="1032" cy="78" r="4.2"/><circle class="nd" cx="1090" cy="119" r="4.2"/><circle class="nd" cx="1125" cy="174" r="4.2"/><circle class="nd" cx="918" cy="169" r="4.2"/><circle class="jn" cx="896" cy="104" r="2.2"/><circle class="jn" cx="896" cy="142" r="2.2"/><circle class="jn" cx="1012" cy="142" r="2.2"/><circle class="jn" cx="1070" cy="142" r="2.2"/></svg></div>')
 
     [void]$sb.Append('<div class="g">')
     [void]$sb.Append('<div class="c"><div class="v">')
     [void]$sb.Append($TotalEvents)
-    [void]$sb.Append('</div><div class="l">Toplam Olay</div></div>')
+    [void]$sb.Append('</div><div class="l">' + $lblTotalEvents + '</div></div>')
 
     if ($TotalEvents -gt 0 -and $Events -and $GroupedByLog) {
         $sys = (($GroupedByLog | Where-Object Name -eq 'System') | Select-Object -First 1 -ExpandProperty Count) -as [int]
@@ -158,15 +195,15 @@ function New-DarkHtmlReport {
         if (-not $sys) { $sys = 0 }; if (-not $app) { $app = 0 }
         [void]$sb.Append('<div class="c"><div class="v">')
         [void]$sb.Append($sys)
-        [void]$sb.Append('</div><div class="l">Sistem Günlüğü</div></div>')
+        [void]$sb.Append('</div><div class="l">' + $lblSystemLog + '</div></div>')
         [void]$sb.Append('<div class="c"><div class="v">')
         [void]$sb.Append($app)
-        [void]$sb.Append('</div><div class="l">Uygulama Günlüğü</div></div>')
+        [void]$sb.Append('</div><div class="l">' + $lblAppLog + '</div></div>')
     }
     [void]$sb.Append('</div>')
 
     if ($GroupedByProvider) {
-        [void]$sb.Append('<div class="s"><div class="st">En Çok Hata Üreten Sağlayıcılar</div><div class="sw"><table><thead><tr><th>#</th><th>Sağlayıcı</th><th>Adet</th></tr></thead><tbody>')
+        [void]$sb.Append('<div class="s"><div class="st">' + $secProviders + '</div><div class="sw"><table><thead><tr><th>#</th><th>' + $thProvider + '</th><th>' + $thCount + '</th></tr></thead><tbody>')
         $i = 1
         foreach ($g in $GroupedByProvider) {
             $sn = Format-HtmlSafe $g.Name
@@ -177,7 +214,7 @@ function New-DarkHtmlReport {
     }
 
     if ($GroupedById) {
-        [void]$sb.Append('<div class="s"><div class="st">En Sık Görülen Olay Kodları</div><div class="sw"><table><thead><tr><th>#</th><th>Olay Kodu</th><th>Adet</th></tr></thead><tbody>')
+        [void]$sb.Append('<div class="s"><div class="st">' + $secIds + '</div><div class="sw"><table><thead><tr><th>#</th><th>' + $thEventCode + '</th><th>' + $thCount + '</th></tr></thead><tbody>')
         $i = 1
         foreach ($g in $GroupedById) {
             [void]$sb.Append("<tr><td>$i</td><td><span class=""te"">$($g.Name)</span></td><td>$($g.Count)</td></tr>")
@@ -187,7 +224,7 @@ function New-DarkHtmlReport {
     }
 
     if ($GroupedByDay) {
-        [void]$sb.Append('<div class="s"><div class="st">Günlere Göre Dağılım</div><div class="sw"><table><thead><tr><th>Tarih</th><th>Olay Sayısı</th></tr></thead><tbody>')
+        [void]$sb.Append('<div class="s"><div class="st">' + $secDays + '</div><div class="sw"><table><thead><tr><th>' + $thDate + '</th><th>' + $thEventCount + '</th></tr></thead><tbody>')
         foreach ($g in $GroupedByDay) {
             [void]$sb.Append("<tr><td>$($g.Name)</td><td>$($g.Count)</td></tr>")
         }
@@ -202,9 +239,9 @@ function New-DarkHtmlReport {
 
         # Event ID dropdown
         [void]$sb.Append('<div class="dd" id="dd-eid">')
-        [void]$sb.Append('<button type="button" class="dd-btn" onclick="toggleDD(''dd-eid'',event)">Olay Kodu: Hepsi <span class="dd-arrow">▼</span></button>')
+        [void]$sb.Append('<button type="button" class="dd-btn" onclick="toggleDD(''dd-eid'',event)">' + $lblEventCode + $lblAll + ' <span class="dd-arrow">▼</span></button>')
         [void]$sb.Append('<div class="dd-menu">')
-        [void]$sb.Append('<label class="dd-all"><input type="checkbox" id="dd-eid-all" onchange="toggleAllDD(''dd-eid'',''f-eid-'')"> Hepsi</label>')
+        [void]$sb.Append('<label class="dd-all"><input type="checkbox" id="dd-eid-all" onchange="toggleAllDD(''dd-eid'',''f-eid-'')"> ' + $lblAll + '</label>')
         foreach ($id in $uniqueIds) {
             [void]$sb.Append("<label><input type='checkbox' class='f-eid-item' value='$id'> $id</label>")
         }
@@ -212,9 +249,9 @@ function New-DarkHtmlReport {
 
         # Provider dropdown
         [void]$sb.Append('<div class="dd" id="dd-pr">')
-        [void]$sb.Append('<button type="button" class="dd-btn" onclick="toggleDD(''dd-pr'',event)">Sağlayıcı: Hepsi <span class="dd-arrow">▼</span></button>')
+        [void]$sb.Append('<button type="button" class="dd-btn" onclick="toggleDD(''dd-pr'',event)">' + $lblProvider + $lblAll + ' <span class="dd-arrow">▼</span></button>')
         [void]$sb.Append('<div class="dd-menu">')
-        [void]$sb.Append('<label class="dd-all"><input type="checkbox" id="dd-pr-all" onchange="toggleAllDD(''dd-pr'',''f-pr-'')"> Hepsi</label>')
+        [void]$sb.Append('<label class="dd-all"><input type="checkbox" id="dd-pr-all" onchange="toggleAllDD(''dd-pr'',''f-pr-'')"> ' + $lblAll + '</label>')
         foreach ($prov in $uniqueProviders) {
             $sProv = Format-HtmlSafe $prov
             [void]$sb.Append("<label><input type='checkbox' class='f-pr-item' value='$sProv'> $sProv</label>")
@@ -222,17 +259,17 @@ function New-DarkHtmlReport {
         [void]$sb.Append('</div></div>')
 
         # Message text filter (stays as text input)
-        [void]$sb.Append('<input type="text" id="f-msg" placeholder="Mesajda ara...">')
-        [void]$sb.Append('<button class="clr" onclick="cf()">Temizle</button>')
+        [void]$sb.Append('<input type="text" id="f-msg" placeholder="' + $phSearch + '">')
+        [void]$sb.Append('<button class="clr" onclick="cf()">' + $lblClear + '</button>')
         [void]$sb.Append('</div><div class="fb-r">')
-        [void]$sb.Append('<label><input type="checkbox" id="f-sys" checked> Sistem</label>')
-        [void]$sb.Append('<label><input type="checkbox" id="f-app" checked> Uygulama</label>')
-        [void]$sb.Append('<label>Başlangıç <input type="datetime-local" id="f-t1"></label>')
-        [void]$sb.Append('<label>Bitiş <input type="datetime-local" id="f-t2"></label>')
+        [void]$sb.Append('<label><input type="checkbox" id="f-sys" checked> ' + $lblSystem + '</label>')
+        [void]$sb.Append('<label><input type="checkbox" id="f-app" checked> ' + $lblApplication + '</label>')
+        [void]$sb.Append('<label>' + $lblStart + ' <input type="datetime-local" id="f-t1"></label>')
+        [void]$sb.Append('<label>' + $lblEnd + ' <input type="datetime-local" id="f-t2"></label>')
         [void]$sb.Append('<span class="fcnt" id="fcnt"></span>')
         [void]$sb.Append('</div></div>')
 
-        [void]$sb.Append('<div class="s"><div class="st">Tüm Olaylar</div><div class="sw"><table id="tbl-events"><thead><tr><th>Zaman</th><th>Günlük</th><th>Kod</th><th>Sağlayıcı</th><th>Mesaj</th></tr></thead><tbody>')
+        [void]$sb.Append('<div class="s"><div class="st">' + $secAll + '</div><div class="sw"><table id="tbl-events"><thead><tr><th>' + $thTime + '</th><th>' + $thLog + '</th><th>' + $thCode + '</th><th>' + $thProvider + '</th><th>' + $thMessage + '</th></tr></thead><tbody>')
         $fmt = 'yyyy-MM-dd HH:mm:ss'
         foreach ($evt in $Events) {
             $sLog   = Format-HtmlSafe $evt.LogName
@@ -248,18 +285,18 @@ function New-DarkHtmlReport {
     }
 
     $now = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
-    [void]$sb.Append('<div class="f">Oluşturulma: ')
+    [void]$sb.Append('<div class="f">' + $lblCreated)
     [void]$sb.Append($now)
-    [void]$sb.Append(' &mdash; Koyu Tema Raporu</div>')
+    [void]$sb.Append($lblTheme + '</div>')
 
 if ($TotalEvents -gt 0) {
     [void]$sb.Append('<script>')
     [void]$sb.Append('function getCheckedValues(prefix){return Array.from(document.querySelectorAll("."+prefix+"-item:checked")).map(function(c){return c.value})}')
     [void]$sb.Append('function af(){var providers=getCheckedValues("f-pr"),ids=getCheckedValues("f-eid"),m=document.getElementById("f-msg").value.toLowerCase(),cs=document.getElementById("f-sys").checked,ca=document.getElementById("f-app").checked,t1=document.getElementById("f-t1").value,t2=document.getElementById("f-t2").value;document.getElementById("f-t1").classList.toggle("on",!!t1);document.getElementById("f-t2").classList.toggle("on",!!t2);var r=document.querySelectorAll("#tbl-events tbody tr"),v=0;for(var i=0;i<r.length;i++){var w=r[i],s=true,g=w.getAttribute("data-lg");if(g==="System"&&!cs)s=false;if(g==="Application"&&!ca)s=false;if(s&&providers.length){var n=(w.getAttribute("data-pr")||"");if(providers.indexOf(n)===-1)s=false}if(s&&ids.length){var d=(w.getAttribute("data-eid")||"");if(ids.indexOf(d)===-1)s=false}if(s&&(t1||t2)){var tm=(w.cells[0].textContent||"").trim().replace(" ","T");if(t1&&tm<t1)s=false;if(t2&&tm>t2+":59")s=false}if(s&&m){var t=(w.cells[4].textContent||"").toLowerCase();if(t.indexOf(m)===-1)s=false}w.style.display=s?"":"none";if(s)v++}')
-    [void]$sb.Append('var fc=document.getElementById("fcnt");if(fc)fc.textContent=v+" / "+r.length+" olay"}')
+    [void]$sb.Append('var fc=document.getElementById("fcnt");if(fc)fc.textContent=v+" / "+r.length+" ' + $lblEvents + '"}')
     [void]$sb.Append('function cf(){document.getElementById("f-msg").value="";document.getElementById("f-t1").value="";document.getElementById("f-t2").value="";document.querySelectorAll(".f-pr-item,.f-eid-item").forEach(function(c){c.checked=false});document.getElementById("f-sys").checked=true;document.getElementById("f-app").checked=true;updateDDLabel("dd-pr");updateDDLabel("dd-eid");af()}')
     [void]$sb.Append('function toggleDD(id,e){e.stopPropagation();var dd=document.getElementById(id);dd.classList.toggle("open");document.addEventListener("click",function f(ev){if(!dd.contains(ev.target)){dd.classList.remove("open");document.removeEventListener("click",f)}})}')
-    [void]$sb.Append('function updateDDLabel(id){var dd=document.getElementById(id);var pre=id==="dd-pr"?"Sağlayıcı: ":"Olay Kodu: ";var checked=dd.querySelectorAll("input.f-pr-item:checked,input.f-eid-item:checked").length;var total=dd.querySelectorAll("input.f-pr-item,input.f-eid-item").length;var btn=dd.querySelector(".dd-btn");var allCb=document.getElementById(id+"-all");var txt=(checked===0||checked===total)?"Hepsi":checked+"/"+total;btn.innerHTML=pre+txt+" <span class=\"dd-arrow\">▼</span>";if(allCb){allCb.checked=(total>0&&checked===total);allCb.indeterminate=(checked>0&&checked<total)}}')
+    [void]$sb.Append('function updateDDLabel(id){var dd=document.getElementById(id);var pre=id==="dd-pr"?"' + $lblProvider + '":"' + $lblEventCode + '";var checked=dd.querySelectorAll("input.f-pr-item:checked,input.f-eid-item:checked").length;var total=dd.querySelectorAll("input.f-pr-item,input.f-eid-item").length;var btn=dd.querySelector(".dd-btn");var allCb=document.getElementById(id+"-all");var txt=(checked===0||checked===total)?"' + $lblAll + '":checked+"/"+total;btn.innerHTML=pre+txt+" <span class=\"dd-arrow\">▼</span>";if(allCb){allCb.checked=(total>0&&checked===total);allCb.indeterminate=(checked>0&&checked<total)}}')
     [void]$sb.Append('function toggleAllDD(ddId,prefix){var allCb=document.getElementById(ddId+"-all");var items=document.querySelectorAll("."+prefix+"item");var newState=allCb?allCb.checked:true;for(var i=0;i<items.length;i++){items[i].checked=newState}updateDDLabel(ddId);af()}')
     [void]$sb.Append('document.addEventListener("DOMContentLoaded",function(){updateDDLabel("dd-pr");updateDDLabel("dd-eid");af();document.getElementById("f-msg").addEventListener("input",af);document.getElementById("f-sys").addEventListener("change",af);document.getElementById("f-app").addEventListener("change",af);document.getElementById("f-t1").addEventListener("input",af);document.getElementById("f-t2").addEventListener("input",af);document.querySelectorAll(".f-pr-item,.f-eid-item").forEach(function(c){c.addEventListener("change",function(){updateDDLabel(c.closest(".dd").id);af()})})})')
     [void]$sb.Append('</script></body></html>')
@@ -274,10 +311,10 @@ function Clean-OldReports {
         $files = @(Get-ChildItem -LiteralPath $Path -Filter '*.html' -Recurse | Sort-Object LastWriteTime -Descending)
         if ($files.Count -gt $Keep) {
             $files | Select-Object -Skip $Keep | Remove-Item -Force
-            Write-Host ("[~] {0} eski dosya temizlendi" -f ($files.Count - $Keep)) -ForegroundColor Yellow
+            Write-Host (T ('[~] {0} old file(s) removed' -f ($files.Count - $Keep)) ('[~] {0} eski dosya temizlendi' -f ($files.Count - $Keep))) -ForegroundColor Yellow
         }
     } catch {
-        Write-Warning ("Temizlik başarısız: " + $_.Exception.Message)
+        Write-Warning ((T 'Cleanup failed: ' 'Temizlik başarısız: ') + $_.Exception.Message)
     }
 }
 
@@ -291,24 +328,24 @@ function Get-ReportConfig {
         $Since = $Until.AddDays(-7)
         return @{
             Days = 7; Folder = 'Weekly'; Prefix = 'Bug-Report-Weekly'; Keep = 4
-            Title = "HAFTALIK RAPOR - HATA KAYITLARI"
-            Subtitle = ("Aralık: {0} - {1}" -f $Since.ToString('yyyy-MM-dd'), $Until.ToString('yyyy-MM-dd'))
-            Window = "Son 7 gün"
+            Title = T 'WEEKLY REPORT - ERROR RECORDS' 'HAFTALIK RAPOR - HATA KAYITLARI'
+            Subtitle = (T ('Range: {0} - {1}' -f $Since.ToString('yyyy-MM-dd'), $Until.ToString('yyyy-MM-dd')) ('Aralık: {0} - {1}' -f $Since.ToString('yyyy-MM-dd'), $Until.ToString('yyyy-MM-dd')))
+            Window = T 'Last 7 days' 'Son 7 gün'
         }
     }
     if ($Period -eq 'Monthly') {
         return @{
             Days = 30; Folder = 'Monthly'; Prefix = 'Bug-Report-Monthly'; Keep = 3
-            Title = "AYLIK RAPOR - HATA KAYITLARI"
-            Subtitle = ("Ay: {0}" -f $Until.ToString('yyyy-MM'))
-            Window = "Son 30 gün"
+            Title = T 'MONTHLY REPORT - ERROR RECORDS' 'AYLIK RAPOR - HATA KAYITLARI'
+            Subtitle = (T ('Month: {0}' -f $Until.ToString('yyyy-MM')) ('Ay: {0}' -f $Until.ToString('yyyy-MM')))
+            Window = T 'Last 30 days' 'Son 30 gün'
         }
     }
     return @{
         Days = 1; Folder = 'Daily'; Prefix = 'Bug-Report-Daily'; Keep = 30
-        Title = "GÜNLÜK RAPOR - HATA KAYITLARI"
-        Subtitle = ("Tarih: {0}" -f $Until.ToString('yyyy-MM-dd'))
-        Window = "Son 24 saat"
+        Title = T 'DAILY REPORT - ERROR RECORDS' 'GÜNLÜK RAPOR - HATA KAYITLARI'
+        Subtitle = (T ('Date: {0}' -f $Until.ToString('yyyy-MM-dd')) ('Tarih: {0}' -f $Until.ToString('yyyy-MM-dd')))
+        Window = T 'Last 24 hours' 'Son 24 saat'
     }
 }
 
@@ -330,9 +367,9 @@ try {
         Set-Content -LiteralPath $IndexFile -Value ("Script: Bug-Report $Period - Dir: $OutPath - Created: " + $Until.ToString('yyyyMMdd_HHmmss')) -Encoding utf8
     }
     Add-Content -LiteralPath $IndexFile -Value ($Stamp + ' ' + [System.IO.Path]::GetFileName($OutFile)) -Encoding utf8
-    Write-Host "[+] Dizin: $IndexFile" -ForegroundColor Green
+    Write-Host (T ('[+] Index: {0}' -f $IndexFile) ('[+] Dizin: {0}' -f $IndexFile)) -ForegroundColor Green
 
-    Write-Host ("[*] {0} olay bulundu" -f $Total) -ForegroundColor Cyan
+    Write-Host (T ('[*] {0} event(s) found' -f $Total) ('[*] {0} olay bulundu' -f $Total)) -ForegroundColor Cyan
 
     $html = New-DarkHtmlReport `
         -Title $Cfg.Title `
@@ -346,11 +383,11 @@ try {
         -GroupedByDay       ($Events | Group-Object { $_.TimeCreated.ToString('yyyy-MM-dd') } | Sort-Object Name)
 
     [System.IO.File]::WriteAllText($OutFile, $html, (New-Object System.Text.UTF8Encoding $true))
-    Write-Host "[+] Rapor kaydedildi: $OutFile" -ForegroundColor Green
+    Write-Host (T ('[+] Report saved: {0}' -f $OutFile) ('[+] Rapor kaydedildi: {0}' -f $OutFile)) -ForegroundColor Green
 
     Clean-OldReports -Path (Join-Path $BasePath $Cfg.Folder) -Keep $Cfg.Keep
     try { while ($Host.UI.RawUI.KeyAvailable) { $null = $Host.UI.RawUI.ReadKey('NoEcho,IncludeKeyDown') } } catch { }
 } catch {
-    Write-Host "[!] ÖLÜMCÜL HATA: $_" -ForegroundColor Red
+    Write-Host ((T '[!] FATAL ERROR: ' '[!] ÖLÜMCÜL HATA: ') + $_) -ForegroundColor Red
     exit 1
 }

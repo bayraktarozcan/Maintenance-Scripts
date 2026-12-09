@@ -51,8 +51,10 @@ Describe 'Repair-Windows logging' {
     It 'writes start, end, exit code, and elapsed time for every stage' {
         foreach ($n in 1..9) {
             $script:Text | Should -Match ([regex]::Escape("call :StartTimer S${n}_START"))
-            $script:Text | Should -Match ([regex]::Escape("[%END_HUMAN%] (${n}/9) rc=%S${n}_RC% elapsed=%S${n}_MS% ms"))
+            $script:Text | Should -Match ([regex]::Escape("[%END_HUMAN%] (${n}/9) rc=%S${n}_RC% %MSG_ELAPSED%=%S${n}_MS% ms"))
         }
+        $script:Text | Should -Match ([regex]::Escape('set "MSG_ELAPSED=elapsed"'))
+        $script:Text | Should -Match ([regex]::Escape('set "MSG_ELAPSED=süre"'))
         $script:Text | Should -Match ([regex]::Escape("ToString('yyyy-MM-dd HH:mm:ss.fff')"))
         $script:Text | Should -Match ([regex]::Escape("CreateCustomTimeZone('Europe/Istanbul'"))
         $script:Text | Should -Match ([regex]::Escape('$env:RW_END_CLOCK'))
@@ -69,7 +71,9 @@ Describe 'Repair-Windows logging' {
         foreach ($n in 1..9) {
             $script:Text | Should -Match ([regex]::Escape("call :SummaryLine $n "))
         }
-        $script:Text | Should -Match ([regex]::Escape('TOTAL - %DUR% - %OVERALL%'))
+        $script:Text | Should -Match ([regex]::Escape('%MSG_TOTAL% - %DUR% - %OVERALL_DISPLAY%'))
+        $script:Text | Should -Match ([regex]::Escape('set "OVERALL_DISPLAY=%OVERALL%"'))
+        $script:Text | Should -Match ([regex]::Escape('set "MSG_TOTAL=TOPLAM"'))
     }
 }
 
@@ -149,12 +153,12 @@ Describe 'Repair-Windows exit-code classification' {
 
 Describe 'Repair-Windows cleanup mode selection' {
     It 'offers exactly two options and reads a choice before the total timer starts' {
-        $script:Text | Should -Match ([regex]::Escape('echo   [1] Standard - DISM /StartComponentCleanup - keeps update uninstall capability'))
-        $script:Text | Should -Match ([regex]::Escape('echo   [2] ResetBase - adds /ResetBase - existing update packages can no longer be uninstalled'))
-        $script:Text | Should -Match ([regex]::Escape('set /p "CLEANUP_CHOICE=Select 1 or 2 [1]: "'))
+        $script:Text | Should -Match ([regex]::Escape('set "MSG_MODE1=  [1] Standard - DISM /StartComponentCleanup - keeps update uninstall capability"'))
+        $script:Text | Should -Match ([regex]::Escape('set "MSG_MODE2=  [2] ResetBase - adds /ResetBase - existing update packages can no longer be uninstalled"'))
+        $script:Text | Should -Match ([regex]::Escape('set /p "CLEANUP_CHOICE=%MSG_PROMPT%"'))
         $call = [Array]::IndexOf($script:Lines, 'call :AskCleanupMode')
         $label = [Array]::IndexOf($script:Lines, ':AskCleanupMode')
-        $prompt = [Array]::IndexOf($script:Lines, 'set /p "CLEANUP_CHOICE=Select 1 or 2 [1]: "')
+        $prompt = [Array]::IndexOf($script:Lines, 'set /p "CLEANUP_CHOICE=%MSG_PROMPT%"')
         $start = [Array]::IndexOf($script:Lines, 'call :StartTimer TOTAL_START')
         $call | Should -BeGreaterThan -1
         $label | Should -BeLessThan $prompt
@@ -167,7 +171,8 @@ Describe 'Repair-Windows cleanup mode selection' {
             'if not defined CLEANUP_CHOICE goto :ModeStandard',
             'if "%CLEANUP_CHOICE%"=="1" goto :ModeStandard',
             'if "%CLEANUP_CHOICE%"=="2" goto :ModeResetBase',
-            'echo Invalid selection; using Standard.',
+            'echo %MSG_INVALID%',
+            'set "MSG_INVALID=Invalid selection; using Standard."',
             'set "CLEANUP_SUFFIX="'
         )) {
             $script:Lines | Should -Contain $line
@@ -182,19 +187,21 @@ Describe 'Repair-Windows cleanup mode selection' {
     }
 
     It 'logs the choice and warns only in ResetBase mode' {
-        $script:Text | Should -Match ([regex]::Escape('echo Selected mode: %CLEANUP_DESC%'))
-        $script:Text | Should -Match ([regex]::Escape('>>"%LOG%" echo Selected mode: %CLEANUP_DESC%'))
+        $script:Text | Should -Match ([regex]::Escape('echo %MSG_SELECTED% %CLEANUP_DESC%'))
+        $script:Text | Should -Match ([regex]::Escape('>>"%LOG%" echo %MSG_SELECTED% %CLEANUP_DESC%'))
         $script:Text | Should -Match ([regex]::Escape('if "%CLEANUP_MODE%"=="resetbase" ('))
-        $script:Text | Should -Match ([regex]::Escape('echo WARNING: existing update packages can no longer be uninstalled.'))
-        $script:Text | Should -Match ([regex]::Escape('>>"%LOG%" echo WARNING: existing update packages can no longer be uninstalled.'))
+        $script:Text | Should -Match ([regex]::Escape('set "MSG_WARNING=WARNING: existing update packages can no longer be uninstalled."'))
+        $script:Text | Should -Match ([regex]::Escape('echo %MSG_WARNING%'))
+        $script:Text | Should -Match ([regex]::Escape('>>"%LOG%" echo %MSG_WARNING%'))
     }
 
     It 'mirrors every startup menu line to the log' {
-        foreach ($line in @('Component store cleanup mode:',
-                            '  [1] Standard - DISM /StartComponentCleanup - keeps update uninstall capability',
-                            '  [2] ResetBase - adds /ResetBase - existing update packages can no longer be uninstalled')) {
-            $script:Lines | Should -Contain ('echo ' + $line)
-            $script:Lines | Should -Contain ('>>"%LOG%" echo ' + $line)
+        $script:Lines | Should -Contain 'set "MSG_MODE_HEADER=Component store cleanup mode:"'
+        $script:Lines | Should -Contain 'set "MSG_MODE1=  [1] Standard - DISM /StartComponentCleanup - keeps update uninstall capability"'
+        $script:Lines | Should -Contain 'set "MSG_MODE2=  [2] ResetBase - adds /ResetBase - existing update packages can no longer be uninstalled"'
+        foreach ($name in @('MSG_MODE_HEADER', 'MSG_MODE1', 'MSG_MODE2')) {
+            $script:Lines | Should -Contain ('echo %' + $name + '%')
+            $script:Lines | Should -Contain ('>>"%LOG%" echo %' + $name + '%')
         }
     }
 }
@@ -211,7 +218,7 @@ Describe 'Repair-Windows cleanup mode runtime behavior' -Skip:(-not $script:HasC
     # removed in AfterAll even when an assertion fails.
     BeforeAll {
         $script:SourceText = [IO.File]::ReadAllLines((Join-Path $PSScriptRoot '..\Scripts\Repair-Windows.bat'))
-        $begin = [Array]::IndexOf($script:SourceText, ':AskCleanupMode')
+        $begin = [Array]::IndexOf($script:SourceText, ':SetMessages')
         $finish = [Array]::IndexOf($script:SourceText, ':End')
         $begin | Should -BeGreaterThan -1
         $finish | Should -BeGreaterThan $begin
@@ -226,7 +233,9 @@ Describe 'Repair-Windows cleanup mode runtime behavior' -Skip:(-not $script:HasC
         $header = @(
             '@echo off',
             'setlocal EnableExtensions',
+            'set "PROJLANG=EN"',
             ('set "LOG=' + $script:ProbeLog + '"'),
+            'call :SetMessages',
             'call :AskCleanupMode',
             'echo RESULT_MODE=%CLEANUP_MODE%',
             'echo RESULT_SUFFIX=[%CLEANUP_SUFFIX%]',

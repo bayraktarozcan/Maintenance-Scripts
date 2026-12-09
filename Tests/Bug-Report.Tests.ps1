@@ -19,6 +19,11 @@ BeforeAll {
         . ([scriptblock]::Create($def.Extent.Text))
     }
 
+    # The report resolves product text through the shared helper. English is the
+    # default; the nonexistent config below keeps the baseline assertions on English.
+    . (Join-Path $PSScriptRoot '..\Scripts\Get-ProjectText.ps1')
+    $script:ProjectTextConfigPath = Join-Path $PSScriptRoot 'no-such-language-config.ini'
+
     function Test-BatchParens([string]$Path) {
         $problems = @()
         $lines = [System.IO.File]::ReadAllLines($Path)
@@ -47,7 +52,7 @@ Describe 'Get-ReportConfig' {
         $c.Folder | Should -Be 'Daily'
         $c.Prefix | Should -Be 'Bug-Report-Daily'
         $c.Keep | Should -Be 30
-        $c.Window | Should -Be 'Son 24 saat'
+        $c.Window | Should -Be 'Last 24 hours'
     }
     It 'Weekly uses 7 days, Monday folder, keep 4' {
         $wed = [datetime]'2026-09-16'
@@ -55,7 +60,7 @@ Describe 'Get-ReportConfig' {
         $c.Days | Should -Be 7
         $c.Folder | Should -Be 'Weekly'
         $c.Keep | Should -Be 4
-        $c.Subtitle | Should -Be 'Aralık: 2026-09-09 - 2026-09-16'
+        $c.Subtitle | Should -Be 'Range: 2026-09-09 - 2026-09-16'
     }
     It 'Weekly folder starts on Monday' {
         $mon = [datetime]'2026-09-14'
@@ -67,7 +72,7 @@ Describe 'Get-ReportConfig' {
         $c.Days | Should -Be 30
         $c.Folder | Should -Be 'Monthly'
         $c.Keep | Should -Be 3
-        $c.Subtitle | Should -Be 'Ay: 2026-09'
+        $c.Subtitle | Should -Be 'Month: 2026-09'
     }
     It 'Rejects unknown period' {
         { Get-ReportConfig -Period Yearly -Until (Get-Date) } | Should -Throw
@@ -110,6 +115,105 @@ Describe 'New-DarkHtmlReport smoke' {
     }
 }
 
+Describe 'Bug-Report language contract' {
+    BeforeAll {
+        $script:TurkishChars = [char[]]@(
+            0xE7, 0x11F, 0x131, 0xF6, 0x15F, 0xFC,
+            0xC7, 0x11E, 0x130, 0xD6, 0x15E, 0xDC
+        )
+        $source = [System.IO.File]::ReadAllText($script:ScriptPath)
+        $tokens = $null
+        $errors = $null
+        $script:ReportAst = [System.Management.Automation.Language.Parser]::ParseInput($source, [ref]$tokens, [ref]$errors)
+        $errors | Should -BeNullOrEmpty
+        $script:ReportT = @($script:ReportAst.FindAll({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.CommandAst] -and
+                    $node.GetCommandName() -eq 'T'
+                }, $true))
+    }
+
+    It 'Resolves report text through the shared language helper' {
+        [System.IO.File]::ReadAllText($script:ScriptPath) | Should -Match 'Get-ProjectText\.ps1'
+        $script:ReportT.Count | Should -BeGreaterThan 30
+    }
+
+    It 'Calls T with exactly one English and one Turkish argument' {
+        $wrongArity = @()
+        foreach ($command in $script:ReportT) {
+            if ($command.CommandElements.Count -ne 3) {
+                $wrongArity += ('line {0}: {1}' -f $command.Extent.StartLineNumber, $command.Extent.Text)
+            }
+        }
+        $wrongArity | Should -BeNullOrEmpty
+    }
+
+    It 'Keeps the English argument free of Turkish text' {
+        $swapped = @()
+        foreach ($command in $script:ReportT) {
+            if ($command.CommandElements.Count -ne 3) { continue }
+            if ($command.CommandElements[1].Extent.Text.IndexOfAny($script:TurkishChars) -ge 0) {
+                $swapped += ('line {0}: {1}' -f $command.Extent.StartLineNumber, $command.Extent.Text)
+            }
+        }
+        $swapped | Should -BeNullOrEmpty
+    }
+
+    It 'Confines Turkish text to T calls' {
+        $strings = $script:ReportAst.FindAll({
+                param($node)
+                ($node -is [System.Management.Automation.Language.StringConstantExpressionAst]) -or
+                ($node -is [System.Management.Automation.Language.ExpandableStringExpressionAst])
+            }, $true)
+
+        $unexpected = @()
+        foreach ($node in $strings) {
+            if ($node.Extent.Text.IndexOfAny($script:TurkishChars) -lt 0) { continue }
+            $inside = $false
+            foreach ($command in $script:ReportT) {
+                if ($node.Extent.StartOffset -ge $command.Extent.StartOffset -and
+                    $node.Extent.EndOffset -le $command.Extent.EndOffset) {
+                    $inside = $true
+                    break
+                }
+            }
+            if (-not $inside) {
+                $unexpected += ('line {0}: {1}' -f $node.Extent.StartLineNumber, $node.Extent.Text)
+            }
+        }
+        $unexpected | Should -BeNullOrEmpty
+    }
+
+    It 'Switches report config and chrome to Turkish when the config selects TR' {
+        $trConfig = Join-Path $TestDrive 'Config.ini'
+        Set-Content -LiteralPath $trConfig -Value 'Language=TR' -Encoding utf8
+        $savedPath = $script:ProjectTextConfigPath
+        try {
+            $script:ProjectTextConfigPath = $trConfig
+
+            $c = Get-ReportConfig -Period Weekly -Until ([datetime]'2026-09-16')
+            $c.Window | Should -BeExactly 'Son 7 gün'
+            $c.Subtitle | Should -BeExactly 'Aralık: 2026-09-09 - 2026-09-16'
+
+            $html = New-DarkHtmlReport -Title 'R' -Subtitle $c.Subtitle -Window $c.Window -TotalEvents 0 -Events @() -GroupedByLog @() -GroupedByProvider @() -GroupedById @() -GroupedByDay @()
+            $html | Should -Match '<html lang="tr">'
+            $html | Should -Match 'Toplam Olay'
+            $html | Should -Match 'Oluşturulma: '
+            $html | Should -Match 'Koyu Tema Raporu'
+            $html | Should -Not -Match 'Total Events'
+        } finally {
+            $script:ProjectTextConfigPath = $savedPath
+        }
+    }
+
+    It 'Keeps the report chrome in English without a Turkish config' {
+        $html = New-DarkHtmlReport -Title 'R' -Subtitle 'S' -Window 'W' -TotalEvents 0 -Events @() -GroupedByLog @() -GroupedByProvider @() -GroupedById @() -GroupedByDay @()
+        $html | Should -Match '<html lang="en">'
+        $html | Should -Match 'Total Events'
+        $html | Should -Not -Match 'Toplam Olay'
+    }
+}
+
 Describe 'Batch static checks' {
     It 'Has balanced blocks and no unquoted parens in block echoes' -ForEach $script:BatFiles {
         Test-BatchParens $_.FullName | Should -BeNullOrEmpty
@@ -137,32 +241,35 @@ Describe 'Batch static checks' {
     }
     It 'Prints a completion line between a single step and its exit code' {
         $dns = [System.IO.File]::ReadAllText((Join-Path (Join-Path $PSScriptRoot '..\Scripts') 'Clear-DnsClientCache.bat'))
-        $dns | Should -Match 'echo Clear-DnsClientCache step finished\.'
-        $dns | Should -Match '>>"%LOG%" echo Clear-DnsClientCache step finished\.'
-        $done = $dns.IndexOf('echo Clear-DnsClientCache step finished.')
+        $dns | Should -Match ([regex]::Escape('set "MSG_DONE=Clear-DnsClientCache step finished."'))
+        $dns | Should -Match 'echo %MSG_DONE%'
+        $dns | Should -Match '>>"%LOG%" echo %MSG_DONE%'
+        $done = $dns.IndexOf('echo %MSG_DONE%')
         $done | Should -BeGreaterThan $dns.IndexOf('type "%OUT%"')
-        $done | Should -BeLessThan $dns.IndexOf('echo Exit code: %EXITCODE%')
+        $done | Should -BeLessThan $dns.IndexOf('echo %MSG_EXITCODE% %EXITCODE%')
     }
     It 'Publishes the child exit code' -ForEach $script:BatFiles {
         $text = [IO.File]::ReadAllText($_.FullName)
         $text | Should -Match 'set "(EXITCODE|S\d+_RC)=%ERRORLEVEL%"'
         $text | Should -Match '(?m)^exit /b %EXITCODE%\r?$'
-        $text | Should -Match 'echo Exit code: %EXITCODE%'
-        $text | Should -Match '>>"%LOG%" echo Exit code: %EXITCODE%'
+        $text | Should -Match ([regex]::Escape('set "MSG_EXITCODE=Exit code:"'))
+        $text | Should -Match 'echo %MSG_EXITCODE% %EXITCODE%'
+        $text | Should -Match '>>"%LOG%" echo %MSG_EXITCODE% %EXITCODE%'
     }
     It 'Writes the summary before the log locator and a blank line after it' -ForEach $script:BatFiles {
         $lines = [System.IO.File]::ReadAllLines($_.FullName)
-        $logLine = [Array]::IndexOf($lines, 'echo Log: %LOG%')
-        $logLogLine = [Array]::IndexOf($lines, '>>"%LOG%" echo Log: %LOG%')
+        $logLine = [Array]::IndexOf($lines, 'echo %MSG_LOG% %LOG%')
+        $logLogLine = [Array]::IndexOf($lines, '>>"%LOG%" echo %MSG_LOG% %LOG%')
         $logLine | Should -BeGreaterThan -1
         $logLogLine | Should -BeGreaterThan -1
 
         $summaryIndex = -1
-        foreach ($candidate in @('echo Exit code: %EXITCODE%', 'echo Step 1 exit code: %S1_RC%')) {
+        foreach ($candidate in @('echo %MSG_EXITCODE% %EXITCODE%', 'echo %MSG_STEP1_EXIT% %S1_RC%')) {
             $idx = [Array]::IndexOf($lines, $candidate)
             if ($idx -ge 0 -and ($summaryIndex -lt 0 -or $idx -lt $summaryIndex)) { $summaryIndex = $idx }
         }
         $summaryIndex | Should -BeLessThan $logLine
+        $lines | Should -Contain 'set "MSG_LOG=Log:"'
 
         $blankAfter = $false
         for ($i = $logLogLine + 1; $i -lt $lines.Count; $i++) {
