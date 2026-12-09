@@ -30,13 +30,23 @@ elevation, the tool or installer raises it externally.
 
 The launcher falls back to `%TEMP%\<Name>` when it cannot create
 `Logs/<Name>/` (read-only checkout, missing rights). Check the
-`Index:` line at the top of the console output for the actual folder.
+`Index:` line (`Dizin:` in Turkish mode) at the top of the console output for
+the actual folder.
 
 ### Output Looks Garbled
 
 Logs are UTF-8 with BOM. Open them in an editor that honors the BOM
 (VS Code, Notepad). The console side uses `chcp 65001`; on very old
 consoles, redirect to the log file and read it there.
+
+### Output Stays English
+
+Check that `Scripts/Config.ini` exists next to the launchers, contains a
+`Language=TR` entry, and is readable. The key is case-insensitive and the last
+`Language` entry wins; a missing, unreadable, malformed, or unknown entry keeps
+English by design. `Get-ProjectLanguage` in `Scripts/Get-ProjectText.ps1` is
+the single reader, so the same config drives all launchers and all PowerShell
+engines.
 
 ### `winget` Not Found
 
@@ -72,6 +82,18 @@ Microsoft Store. Install it, then re-run; the log captures the exact
 - A package still listed in `Results` as `Partially updated` means the latest install did not make that package current. Review the package detail in the log/report (for example native build failures, permissions, or a package that cannot be satisfied globally) and run `npm install -g <pkg>@latest` manually for diagnosis.
 - Major-version upgrades can change global CLI behavior; review the plan/details before running without `-Check`.
 
+### `Brave-Internal-Nightly-Updater.ps1` Stops Before Installing
+
+- Exit `1`: the log or cache folder could not be created, or `LOCALAPPDATA` is unavailable. Check folder permissions; unlike the other launchers this tool fails instead of writing to `%TEMP%`.
+- Exit `2`: you declined the install or close consent, or Brave Nightly could not be closed after you approved it. Nothing was installed; if the browser was closed with your approval, it is reopened automatically. The verified installer stays in `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache`. If the close prompt keeps returning, close Nightly manually and re-run.
+- Exit `3`: `versions.brave.com` was unreachable or its reply was not a clean four-part version. Check the connection and retry.
+- Exit `4`: GitHub does not expose the matching `v<version>` Nightly release with exactly one full `BraveBrowserStandaloneNightlySetup.exe`. This is a publisher-side gap; do not bypass it.
+- Exit `5`: the SHA-256 or Authenticode check failed, or Brave's thumbprint sources were unreachable. Nothing was installed; do not reuse a cached copy that fails verification.
+- Exit `6`: the installer could not be started. Re-run; the installer may ask for Windows consent itself.
+- Exit `7`: the installer ran but the target version, path, architecture, product identity or profile presence did not verify. Review the log before retrying.
+- Exit `8`: no single x64 Brave Nightly installation was found. The tool updates an existing installation only; it does not install Nightly on a clean machine.
+- Exit `9`: the Internal version is older than the installed version. Automatic rollback is blocked by design.
+
 <a id="tr"></a>
 
 ## Türkçe
@@ -100,13 +122,17 @@ yükseltme isterse araç ya da yükleyici haricen yükseltir.
 
 `Logs/<Ad>/` açılamadığında (salt okunur ödeme, yetersiz hak)
 başlatıcı `%TEMP%\<Ad>` yedeğine düşer. Gerçek klasör için ekran
-çıktısının başındaki `Index:` satırına bakın.
+çıktısının başındaki `Index:` (`Dizin:`) satırına bakın.
 
 ### Çıktı Bozuk Görünüyor
 
 Günlükler BOM'lu UTF-8'dir. BOM'a saygı duyan bir düzenleyicide açın
 (VS Code, Not Defteri). Ekran tarafı `chcp 65001` kullanır; çok eski
 konsollarda çıktıyı günlük dosyasına yönlendirip oradan okuyun.
+
+### Çıktı İngilizce Kalıyor
+
+`Scripts/Config.ini` dosyasının başlatıcıların yanında bulunduğunu, okunabildiğini ve bir `Language=TR` girdisi içerdiğini denetleyin. Anahtar büyük/küçük harfe duyarsızdır ve son `Language` girdisi geçerlidir; dosya yoksa, okunamıyorsa, bozuksa ya da bilinmeyen bir değer taşıyorsa tasarım gereği İngilizce kalır. `Scripts/Get-ProjectText.ps1` içindeki `Get-ProjectLanguage` tek okuyucudur; aynı yapılandırma tüm başlatıcıları ve tüm PowerShell motorlarını yönetir.
 
 ### `winget` Bulunamıyor
 
@@ -141,3 +167,15 @@ yakalanır.
 - `Update-Components.ps1`, `npm`’i `npm install --global npm@latest` ile yükseltir; sonra eski kalan her global paketi `npm install --global <pkg>@<latest>` ile günceller (major sürümler dâhil). Ardından `npm outdated -g` ile yeniden kontrol eder.
 - `Results` içinde `Partially updated` olarak kalan bir paket, en son kurulumun o paketi güncel yapamadığı anlamına gelir. Günlük/rapordaki paket ayrıntısını inceleyin (ör. yerel derleme hatası, izin sorunu veya global olarak karşılanamayan paket) ve tanı için `npm install -g <pkg>@latest` komutunu el ile çalıştırın.
 - Major sürüm yükseltmeleri global CLI davranışını değiştirebilir; `-Check` olmadan çalıştırmadan önce plan/ayrıntıları gözden geçirin.
+
+### `Brave-Internal-Nightly-Updater.ps1` Kurulumdan Önce Duruyor
+
+- Çıkış `1`: günlük veya önbellek klasörü oluşturulamadı ya da `LOCALAPPDATA` yok. Klasör izinlerini denetleyin; diğer başlatıcıların aksine bu araç `%TEMP%` altına yazmak yerine başarısız olur.
+- Çıkış `2`: kurulum veya kapatma onayını reddettiniz ya da onayınıza rağmen Brave Nightly kapatılamadı. Hiçbir şey kurulmadı; onayınızla kapatıldıysa tarayıcı kendiliğinden yeniden açılır. Doğrulanmış kurulum paketi `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` altında kalır. Kapatma istemi yeniden geliyorsa Nightly'yi elle kapatıp yeniden çalıştırın.
+- Çıkış `3`: `versions.brave.com` erişilemedi veya yanıt temiz dört parçalı sürüm değildi. Bağlantıyı denetleyip yeniden deneyin.
+- Çıkış `4`: GitHub, eşleşen `v<sürüm>` Nightly sürümünü tam olarak bir adet `BraveBrowserStandaloneNightlySetup.exe` ile sunmuyor. Bu yayımcı tarafındaki eksikliktir; atlatmayın.
+- Çıkış `5`: SHA-256 veya Authenticode denetimi başarısız oldu ya da Brave parmak izi kaynaklarına erişilemedi. Hiçbir şey kurulmadı; doğrulamadan geçmeyen önbellek kopyasını kullanmayın.
+- Çıkış `6`: kurulum programı başlatılamadı. Yeniden çalıştırın; yükleyici Windows onayını kendisi isteyebilir.
+- Çıkış `7`: kurulum çalıştı ancak hedef sürüm, yol, mimari, ürün kimliği veya profil varlığı doğrulanamadı. Yeniden denemeden önce günlüğü inceleyin.
+- Çıkış `8`: tek bir x64 Brave Nightly kurulumu bulunamadı. Araç yalnızca var olan kurulumu günceller; temiz bir makineye Nightly kurmaz.
+- Çıkış `9`: Internal sürüm kurulu sürümden eski. Otomatik geri alma tasarım gereği engellidir.

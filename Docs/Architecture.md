@@ -10,31 +10,36 @@ The product of this repository is the `Scripts/` directory — the maintenance l
 
 ### Shared Launcher Harness
 
-All five `.bat` files follow the same harness, verified by
-`Tests/Bug-Report.Tests.ps1`; `Tests/Repair-Windows.Tests.ps1` covers the
-Repair-specific logging:
+Every `.bat` launcher follows the same harness, verified by
+`Tests/Bug-Report.Tests.ps1`, `Tests/LauncherLanguage.Tests.ps1`, and
+`Tests/Repair-Windows.Tests.ps1`, which covers the Repair-specific logging;
+`Tests/Brave-Internal-Nightly-UpdaterBat.Tests.ps1` covers the Brave launcher:
 
 1. Resolve the PowerShell engine (the `pwsh` app alias under
    `%LOCALAPPDATA%\Microsoft\WindowsApps` when it exists and starts, otherwise
    `pwsh` from `PATH`, otherwise `powershell`), then build a timestamp with it
    (`yyyyMMdd_HHmmss`).
 2. Resolve `Logs/<Name>/` next to the repo; fall back to
-   `%TEMP%\<Name>` when the folder cannot be created.
+   `%TEMP%\<Name>` when the folder cannot be created. The Brave Nightly
+   launcher is the exception: it fails with an explicit error and exit `1`
+   instead of writing the run anywhere else.
 3. Stamp the log file with a UTF-8 BOM and append the run to
    `index.txt` (the per-folder run ledger).
 4. Run each numbered step and mirror it to both console and log. The
    DISM/SFC/net/winget launchers capture each step in a `%TEMP%` scratch file
-   and `type` it afterwards. `Update-Components.bat` instead calls the
-   updater directly with `-LogPath`; the updater appends every rendered line
-   to the log as it prints it, so output is live and console colors survive.
+   and `type` it afterwards. `Update-Components.bat` and
+   `Brave-Internal-Nightly-Updater.bat` instead call their engine directly with
+   `-LogPath`; the engine appends every rendered line to the log as it prints
+   it, so output is live and console colors survive.
 5. Capture the workload exit code(s) and finish with `exit /b %EXITCODE%`,
    so a caller or scheduled task can detect failure. Launchers with several
    steps exit 1 when any step returned a nonzero code. `Update-Components.bat`
-   invokes the updater directly, so the captured code is the updater's own.
+   invokes the updater directly, so the captured code is the updater's own;
+   the Brave launcher publishes the engine's 0–9 result unchanged.
 6. Show the exit prompt with `pause` directly. `pause` already prints
    `Press any key to continue . . .` itself, so no key-drain loop
    (`KeyAvailable`/`ReadKey`) runs first. The message therefore appears
-   immediately and a single press exits. All five launchers follow this rule.
+   immediately and a single press exits. Every launcher follows this rule.
    For download steps, print a visible progress line to both console and log
    before the command: `Downloading: ...` in `Update-Components` and for the
    winget source refresh, or `Checking for available winget packages...` for
@@ -42,6 +47,17 @@ Repair-specific logging:
    output would otherwise leave the screen silent. Report the real result
    afterwards: `Update-Components` uses the phase total, `WinGet-Upgrade`
    prints `No updates available` or `Updates applied` from the captured output.
+
+Language is resolved once, after the engine selection and before the log
+folder is created: each launcher calls `Get-ProjectLanguage` from
+`Scripts/Get-ProjectText.ps1` and keeps an English/Turkish `MSG_*` pair for
+every visible line. The engines dot-source the same file and route their
+strings through `T`, so both surfaces share one language source. The value
+comes from `Scripts/Config.ini` (`Language=TR`); a missing, unreadable,
+malformed, or unknown entry means English. `Tests/LauncherLanguage.Tests.ps1`
+holds every launcher to the resolver, the English default, the adjacent
+message pairs, and the rule that Turkish characters stay inside the Turkish
+lines.
 
 ### Per-Script Pipelines
 
@@ -117,6 +133,123 @@ Repair-specific logging:
 - npm warning exit codes (1 with `npm warn` output) treated as success
 - `-ReportPath <file>` writes a UTF-8 JSON report (`schemaVersion` 1) with `mode`, `executionCompleted`, `host`, `plan`, `result`, `success`, and `exitCode`; `-Check -ReportPath ...` writes a check-mode report without applying changes
 
+### Brave Internal Nightly Updater
+
+`Scripts/Brave-Internal-Nightly-Updater.bat` launches
+`Tools/Brave-Internal-Nightly-Updater.ps1`, a user-triggered updater for an
+existing Brave **Internal Nightly** installation on Windows x64. It is not a
+channel installer: it refuses to run when no single Nightly installation is
+detected, so Nightly is never installed on a machine that does not already
+have it. It creates no service, scheduled task or background loop and performs
+no automatic update; a run starts only when the user runs the launcher.
+
+1. **Detection (read-only)**: uninstall registry entries whose display name is
+   a Brave Nightly brand are matched with `brave.exe` under the recorded
+   install location. Stable Brave, Beta and Dev display names are rejected,
+   at least one of `ProductName` or `FileDescription` must carry the Nightly
+   brand, `CompanyName` must be Brave, and the executable must be x64. Brave's
+   Windows file version carries the Chromium prefix (`159.1.103.9`), so the
+   first component is dropped before comparing with the Brave version
+   (`1.103.9`). A missing or ambiguous installation exits `8`.
+2. **Version source**: the Internal version is the plain-text response from
+   `https://versions.brave.com/latest/internal/nightly-windows-x64.version`;
+   only a clean four-part value is accepted. A network or parse failure
+   exits `3`.
+3. **Comparison**: versions are compared numerically, component by component.
+   An equal version finishes as up to date (`0`); an older available version
+   is a refused rollback (`9`); only a newer version continues.
+4. **Release lookup**: the GitHub tag request for `v<version>` must return a
+   non-draft Nightly entry whose tag and name match the version,
+   and exactly one uploaded `BraveBrowserStandaloneNightlySetup.exe` with a
+   positive size and an HTTPS download URL under that exact official release.
+   Anything else exits `4`. A silent package (any asset whose name contains
+   `Silent`, for example `BraveBrowserStandaloneSilentNightlySetup.exe`) is
+   rejected explicitly with exit `4`; silent setups are never downloaded or
+   run because they can bypass the interactive consent, and the plan and log
+   both state that only the full interactive installer is used.
+5. **Integrity**: the asset's API `digest`, when present, must be
+   `sha256:<64 hex>`. When a `.sha256` sidecar is published, it must name the
+   same installer and carry the same hash; at least one hash source is
+   mandatory. The download is written to
+   `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache`, then its size and
+   SHA-256 are checked. A mismatch exits `5`.
+6. **Signature**: Brave's published thumbprints are read from the main and
+   alternate `brave-browser-downloads.s3.brave.com` text files (at least one
+   source must yield a valid value). `Get-AuthenticodeSignature` must report
+   `Valid` and the signer certificate thumbprint must be on that list. A
+   missing or untrusted signature exits `5`.
+7. **Install consent**: the plan is printed and the user must approve the
+   installation explicitly; a decline cancels with `2` and keeps the verified
+   installer cached. Every consent prompt reads a single key: Enter or `Y`/`E`
+   means yes, Backspace or `N`/`H` means no, and an unknown key re-prompts.
+8. **Browser state and backups**: when Nightly is running, a second prompt
+   asks whether it may be closed for this run only. A yes lets the tool ask
+   the browser window to close normally (`CloseMainWindow`) and
+   force-terminate only the remaining processes from that Nightly install
+   directory after a grace period. Other Brave channels are never targeted,
+   and a no cancels with `2` without touching a process. Both backups run
+   only after this consent and the termination, because files that a running
+   browser keeps open cannot be backed up completely. When a profile exists,
+   the user is asked whether to back it up; yes copies the full profile
+   (read-only source) to
+   `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Full-Backup\UserData_yyyyMMdd_HHmmss`,
+   a failed backup asks whether to continue without one, and after a verified
+   copy the previous `UserData_*` backup in that folder is removed, so the
+   folder keeps only the newest full backup. Independently of that consent,
+   six critical profile files (`Bookmarks`, `Bookmarks.bak`, `Favicons`,
+   `Favicons-journal`, `Preferences`, `Secure Preferences`) are copied from
+   `User Data\Default` to
+   `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Temp-Backup` with their
+   SHA-256 recorded; a file that was absent before installation is recorded
+   as absent.
+9. **Install**: the tool re-checks that Nightly is closed, then runs the full
+   interactive installer via `Start-Process -Wait` with no silent parameters
+   and no self-elevation; the installer may raise Windows consent itself. A
+   launch failure exits `6`.
+10. **Post-install verification**: the executable is re-read and must report
+    the target Brave version, the same install path, x64, the Nightly product
+    identity and the same profile presence; otherwise the run exits `7`. A
+    nonzero installer exit code is logged as a warning when the target version
+    is nonetheless installed, because the version check is the proof. The six
+    critical profile files are then compared against their recorded SHA-256
+    values: when every file is proven unchanged (or still absent), the
+    `Temp-Backup` folder is removed; otherwise each difference is reported as
+    a warning and the temporary copy is kept at `Temp-Backup` for manual
+    comparison — nothing in the profile is restored or deleted.
+11. **Cache cleanup**: after a completed run the verified installer is no
+    longer needed, so the contents of
+    `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` are removed. A
+    cancelled or failed run keeps the cache so a retry does not re-download.
+12. **Restore**: when Nightly was running at the start of the run and was
+    actually terminated, it is reopened after the operation, including after a
+    failed or cancelled install, using the captured `--user-data-dir` when a
+    custom profile was detected. A restart failure is logged as a warning and
+    never turns a completed install into a failure.
+
+Exit codes: `0` success/up to date, `1` environment or log, `2` cancelled,
+close consent declined or browser could not be closed, `3` network/version,
+`4` GitHub release, `5` integrity or signature, `6` installer launch,
+`7` post-install, `8` Nightly missing or ambiguous, `9` rollback blocked.
+
+The tool writes only to its own log, cache, temporary critical-file and
+(with consent) full-backup folders.
+It does not change the registry, Omaha update entries or the hosts file, never
+modifies the browser profile, and closes the browser only with explicit
+consent for the current run; that consent grants no standing termination
+authority. Logs live
+under `Logs/Brave-Internal-Nightly-Updater/` with an `index.txt` ledger; the
+launcher passes `-LogPath`, and the engine appends every line as it prints it.
+A log folder that cannot be created fails the run instead of falling back to
+`%TEMP%`. `-Check` performs steps 1–3 and the release lookup, prints the plan,
+and exits without downloading, checking a signature or installing.
+Network activity: `versions.brave.com`, `api.github.com`, the GitHub release
+download, and the two Brave thumbprint files; no token and no upload.
+
+Known limitation: the tool installs the Internal build but does not pin Omaha
+to the Internal channel, so Brave's own updater may later replace it with a
+newer Public Nightly build. The tool never edits Omaha settings to prevent
+that.
+
 ### Report Engine
 
 `Scripts/Bug-Report.ps1` (`-Period Daily|Weekly|Monthly`) reads Level-2
@@ -138,33 +271,33 @@ Bu deponun ürünü `Scripts/` dizinidir — kullanıcıların çalıştırdığ
 
 ### Ortak Başlatıcı İskeleti
 
-Beş `.bat` dosyası da `Tests/Bug-Report.Tests.ps1` ile doğrulanan aynı
-iskeleti izler; `Tests/Repair-Windows.Tests.ps1` Repair'a özgü günlüklemeyi
-kapsar:
+Her `.bat` başlatıcısı, `Tests/Bug-Report.Tests.ps1`, `Tests/LauncherLanguage.Tests.ps1` ve Repair'a özgü günlüklemeyi kapsayan `Tests/Repair-Windows.Tests.ps1` ile doğrulanan aynı iskeleti izler; `Tests/Brave-Internal-Nightly-UpdaterBat.Tests.ps1` Brave başlatıcısını kapsar:
 
 1. PowerShell motorunu çöz (`%LOCALAPPDATA%\Microsoft\WindowsApps` altındaki
    `pwsh` uygulama kısayolu varsa ve başlıyorsa onu, yoksa `PATH` üzerindeki
    `pwsh`'yi, o da yoksa `powershell`'i kullan) ve zaman damgasını
    (`yyyyMMdd_HHmmss`) bununla kur.
 2. Deponun yanındaki `Logs/<Ad>/` klasörünü çöz; klasör açılamazsa
-   `%TEMP%\<Ad>` yedeğine düş.
+   `%TEMP%\<Ad>` yedeğine düş. Brave Nightly başlatıcısı istisnadır: koşuyu
+   başka bir yere yazmak yerine açık hata verip `1` ile çıkar.
 3. Günlük dosyasına UTF-8 BOM damgala ve koşuyu `index.txt`
    dosyasına işle (klasör başına koşu dökümü).
 4. Numaralı her adımı çalıştır ve hem ekrana hem günlüğe aynala.
    DISM/SFC/net/winget başlatıcıları her adımı `%TEMP%` altındaki geçici
-   dosyaya yazıp sonra `type` eder. `Update-Components.bat` bunun yerine
-   güncelleyiciyi `-LogPath` ile doğrudan çağırır; güncelleyici her satırı
-   bastığı anda günlüğe de ekler, böylece çıktı canlı akar ve konsol
-   renkleri korunur.
+   dosyaya yazıp sonra `type` eder. `Update-Components.bat` ve
+   `Brave-Internal-Nightly-Updater.bat` bunun yerine motorlarını `-LogPath`
+   ile doğrudan çağırır; motor her satırı bastığı anda günlüğe de ekler,
+   böylece çıktı canlı akar ve konsol renkleri korunur.
 5. İş yükünün çıkış kodunu yakala ve `exit /b %EXITCODE%` ile bit; böylece
    çağıran işlem veya Zamanlayıcı başarısızlığı görebilir. Birden fazla
    adımı olan başlatıcı, herhangi bir adım sıfırdan farklı döndüğünde 1 ile
    çıkar. `Update-Components.bat` güncelleyiciyi doğrudan çağırdığı için
-   yakalanan kod güncelleyicinin kendi kodudur.
+   yakalanan kod güncelleyicinin kendi kodudur; Brave başlatıcısı motorun
+   0–9 sonucunu değiştirmeden yayımlar.
 6. Çıkış isteğini doğrudan `pause` ile göster; `pause` kendiliğinden
    `Press any key to continue . . .` mesajını bastığından önce bir tuş
    temizleme (`KeyAvailable`/`ReadKey`) döngüsü çalıştırılmaz. Böylece mesaj
-   hemen görünür ve tek tuşla çıkılır. Beş başlatıcı da bu kuralı izler.
+   hemen görünür ve tek tuşla çıkılır. Her başlatıcı bu kuralı izler.
    İndirme adımlarında komuttan önce görünür bir ilerleme satırı hem ekrana
    hem günlüğe yazılır: `Update-Components` ve winget kaynak yenilemesi için
    `Downloading: ...`, `winget upgrade --all` için ise `Checking for available
@@ -172,6 +305,17 @@ kapsar:
    çıktı olmasa ekran uzun süre sessiz kalır. Gerçek sonuç komuttan sonra
    bildirilir: `Update-Components` faz toplamını, `WinGet-Upgrade` yakalanan
    çıktıya göre `No updates available` veya `Updates applied` satırını basar.
+
+Dil, motor seçiminden sonra ve günlük klasörü açılmadan önce bir kez
+çözülür: her başlatıcı `Scripts/Get-ProjectText.ps1` içindeki
+`Get-ProjectLanguage` işlevini çağırır ve görünen her satır için
+İngilizce/Türkçe bir `MSG_*` çifti tutar. Motorlar aynı dosyayı dot-source eder
+ve dizgilerini `T` üzerinden geçirir; böylece iki yüzey tek bir dil kaynağını
+paylaşır. Değer `Scripts/Config.ini` dosyasından gelir (`Language=TR`); dosya
+yoksa, okunamıyorsa, bozuksa ya da bilinmeyen bir değer taşıyorsa İngilizce
+kalır. `Tests/LauncherLanguage.Tests.ps1`, her başlatıcıyı çözümleyiciye,
+İngilizce varsayılana, bitişik ileti çiftlerine ve Türkçe karakterlerin yalnızca
+Türkçe satırlarda kalması kuralına bağlar.
 
 ### Betik Başına Hatlar
 
@@ -247,6 +391,123 @@ kapsar:
 - Winget "zaten güncel" negatif çıkış kodları başarı sayılır
 - npm uyarı çıkış kodları (1 + `npm warn` çıktısı) başarı sayılır
 - `-ReportPath <dosya>` UTF-8 JSON raporu (`schemaVersion` 1) yazar: `mode`, `executionCompleted`, `host`, `plan`, `result`, `success`, `exitCode`; `-Check -ReportPath ...` değişiklik uygulamadan check modu raporu yazar
+
+### Brave Internal Nightly Güncelleyici
+
+`Scripts/Brave-Internal-Nightly-Updater.bat`, `Tools/Brave-Internal-Nightly-Updater.ps1`
+motorunu başlatır; motor, Windows x64 üzerinde var olan bir Brave
+**Internal Nightly** kurulumunu kullanıcı tetiklemesiyle günceller. Bu bir
+kanal kurucusu değildir: tek bir Nightly kurulumu bulunamazsa çalışmayı
+reddeder, yani Nightly olmayan bir makineye Nightly kurmaz. Hizmet,
+zamanlanmış görev veya arka plan döngüsü oluşturmaz ve kendiliğinden
+güncelleme yapmaz; koşu yalnızca kullanıcı başlatıcıyı çalıştırdığında
+başlar.
+
+1. **Algılama (salt okunur)**: görünen adı Brave Nightly markası olan kaldırma
+   kayıt defteri girdileri, kayıtlı kurulum konumu altındaki `brave.exe` ile
+   eşleştirilir. Kararlı Brave, Beta ve Dev görünen adları reddedilir;
+   `ProductName` ile `FileDescription` değerlerinden en az biri Nightly
+   markasını taşımalı, `CompanyName` Brave olmalı ve yürütülebilir dosya x64
+   olmalıdır. Brave'in Windows dosya sürümü Chromium önekini taşır
+   (`159.1.103.9`); bu yüzden Brave sürümüyle (`1.103.9`) karşılaştırmadan önce
+   ilk bileşen atılır. Eksik veya belirsiz kurulum `8` ile çıkar.
+2. **Sürüm kaynağı**: Internal sürüm,
+   `https://versions.brave.com/latest/internal/nightly-windows-x64.version`
+   adresinin düz metin yanıtıdır; yalnızca temiz dört parçalı değer kabul
+   edilir. Ağ veya ayrıştırma hatası `3` ile çıkar.
+3. **Karşılaştırma**: sürümler bileşen bileşen sayısal olarak karşılaştırılır.
+   Eşit sürüm güncel olarak biter (`0`); hedef sürüm daha eskiyse geri alma
+   reddedilir (`9`); yalnızca daha yeni sürüm devam eder.
+4. **Sürüm bulma**: `v<sürüm>` için GitHub etiket isteği, taslak olmayan ve
+   etiketi ile adı sürümle eşleşen bir Nightly kaydı ile tam
+   olarak bir adet yüklenmiş, pozitif boyutlu ve indirme adresi o resmî
+   sürümün altında HTTPS olan `BraveBrowserStandaloneNightlySetup.exe`
+   döndürmelidir. Aksi durum `4` ile çıkar. Sessiz bir paket (adında `Silent`
+   geçen herhangi bir varlık, örneğin
+   `BraveBrowserStandaloneSilentNightlySetup.exe`) `4` ile açıkça reddedilir;
+   etkileşimli onayı atlayabildiği için sessiz kurulumlar asla indirilmez veya
+   çalıştırılmaz, plan ve günlük yalnızca tam etkileşimli paketin
+   kullanıldığını yazar.
+5. **Bütünlük**: varlığın API `digest` değeri varsa `sha256:<64 hex>` olmalıdır.
+   Bir `.sha256` yan dosyası yayımlandıysa aynı kurulum paketini adlandırmalı
+   ve aynı karmayı taşımalıdır; en az bir karma kaynağı zorunludur. İndirme
+   `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` altına yazılır, ardından
+   boyut ve SHA-256 denetlenir. Uyuşmazlık `5` ile çıkar.
+6. **İmza**: Brave'in yayımladığı parmak izleri ana ve yedek
+   `brave-browser-downloads.s3.brave.com` metin dosyalarından okunur (en az
+   bir kaynak geçerli değer vermelidir). `Get-AuthenticodeSignature` `Valid`
+   bildirmeli ve imzalayan sertifikanın parmak izi listede olmalıdır. Eksik
+   veya güvenilmeyen imza `5` ile çıkar.
+7. **Kurulum onayı**: plan yazılır ve kullanıcı kurulumu açıkça onaylamalıdır;
+   reddetmek `2` ile iptal eder ve doğrulanmış paketi önbellekte bırakır. Her
+   onay istemi tek tuş okur: Enter veya `E`/`Y` evet, Backspace veya `H`/`N`
+   hayır demektir; bilinmeyen tuş istemi yeniden gösterir.
+8. **Tarayıcı durumu ve yedekler**: Nightly açıksa yalnızca bu koşu için
+   kapatılmasına izin verilip verilmediği ikinci bir istemle sorulur. Evet
+   denirse araç önce tarayıcı penceresini normal yolla kapatmasını ister
+   (`CloseMainWindow`), bekleme süresinden sonra yalnızca o Nightly kurulum
+   klasöründen kalan süreçleri zorla sonlandırır. Diğer Brave kanalları hedef
+   alınmaz; hayır denirse hiçbir sürece dokunulmadan `2` ile iptal edilir. Her
+   iki yedek de yalnızca bu onay ve sonlandırmadan sonra alınır; çünkü açık
+   tarayıcının tuttuğu dosyalar eksiksiz yedeklenemez. Profil varsa tam yedek
+   almak isteyip istemediği sorulur; evet denirse profil (kaynak salt okunur)
+   `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Full-Backup\UserData_yyyyMMdd_HHmmss`
+   altına kopyalanır, yedek alınamazsa yedeksiz devam edilip edilmeyeceği
+   sorulur ve doğrulanmış kopyadan sonra o klasördeki önceki `UserData_*`
+   yedeği kaldırılır; böylece klasörde yalnızca en yeni tam yedek kalır. Bu
+   onaydan bağımsız olarak altı kritik profil dosyası (`Bookmarks`,
+   `Bookmarks.bak`, `Favicons`, `Favicons-journal`, `Preferences`,
+   `Secure Preferences`), `User Data\Default` altından
+   `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Temp-Backup` klasörüne
+   kopyalanır ve SHA-256 değerleri kaydedilir; kurulumdan önce olmayan bir
+   dosya yok olarak kaydedilir.
+9. **Kurulum**: araç Nightly'nin kapalı olduğunu yeniden denetler, ardından tam
+   etkileşimli kurulum programını `Start-Process -Wait` ile, sessiz parametre
+   ve kendi kendine yükseltme olmadan çalıştırır; yükleyici gerekirse Windows
+   onayını kendisi gösterir. Başlatma hatası `6` ile çıkar.
+10. **Kurulum sonrası doğrulama**: yürütülebilir dosya yeniden okunur ve hedef
+    Brave sürümünü, aynı kurulum yolunu, x64 mimarisini, Nightly ürün
+    kimliğini ve aynı profil varlığını bildirmelidir; aksi durum `7` ile
+    çıkar. Hedef sürüm yine de kuruluysa sıfırdan farklı yükleyici çıkış kodu
+    uyarı olarak günlüğe yazılır, çünkü kanıt sürüm denetimidir. Ardından altı
+    kritik profil dosyası kaydedilen SHA-256 değerleriyle karşılaştırılır: her
+    dosyanın değişmediği (veya hâlâ olmadığı) kanıtlanırsa `Temp-Backup`
+    klasörü kaldırılır; aksi durumda her fark uyarı olarak bildirilir ve
+    geçici kopya elle karşılaştırma için `Temp-Backup` altında tutulur —
+    profilde hiçbir şey geri yüklenmez veya silinmez.
+11. **Önbellek temizliği**: tamamlanan koşudan sonra doğrulanmış kurulum
+    paketine gerek kalmaz; `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache`
+    klasörünün içeriği kaldırılır. İptal edilen veya başarısız bir koşu,
+    yeniden denemenin paketi yeniden indirmemesi için önbelleği tutar.
+12. **Geri yükleme**: Nightly koşunun başında açıksa ve gerçekten
+    sonlandırıldıysa, başarısız veya iptal edilen kurulum dahil işlemden sonra
+    yeniden açılır; özel profil algılandıysa yakalanan `--user-data-dir` yolu
+    kullanılır. Yeniden açma hatası uyarı olarak günlüğe yazılır ve tamamlanmış
+    bir kurulumu başarısızlığa çevirmez.
+
+Çıkış kodları: `0` başarı/güncel, `1` ortam veya günlük, `2` iptal, kapatma
+onayının reddi veya tarayıcının kapatılamaması, `3` ağ/sürüm, `4` GitHub
+sürümü, `5` bütünlük veya imza, `6` kurulum başlatma, `7` kurulum sonrası,
+`8` Nightly eksik veya belirsiz, `9` geri alma engellendi.
+
+Araç yalnızca kendi günlük, önbellek, geçici kritik dosya ve (onay verilirse)
+tam yedek klasörlerine yazar. Kayıt defterini, Omaha güncelleme kayıtlarını
+veya hosts dosyasını değiştirmez, tarayıcı profiline yazmaz ve tarayıcıyı
+yalnızca geçerli koşu için açık onay alarak kapatır; bu onay kalıcı bir
+sonlandırma yetkisi vermez.
+Günlükler
+`Logs/Brave-Internal-Nightly-Updater/` altında `index.txt` defteriyle tutulur;
+başlatıcı `-LogPath` iletir ve motor her satırı bastığı anda ekler. Günlük
+klasörü açılamazsa koşu `%TEMP%` yedeğine düşmek yerine başarısız olur.
+`-Check` 1–3. adımları ve sürüm bulmayı çalıştırır, planı yazar; indirme,
+imza denetimi veya kurulum yapmadan çıkar.
+Ağ etkinliği: `versions.brave.com`, `api.github.com`, GitHub sürüm indirmesi
+ve iki Brave parmak izi dosyası; belirteç yok ve yükleme yok.
+
+Bilinen sınırlama: araç Internal derlemeyi kurar ancak Omaha'yı Internal
+kanalına sabitlemez; bu yüzden Brave'in kendi güncelleştiricisi daha sonra onu
+daha yeni bir Public Nightly derlemesiyle değiştirebilir. Araç bunu önlemek
+için Omaha ayarlarını asla değiştirmez.
 
 ### Rapor Motoru
 

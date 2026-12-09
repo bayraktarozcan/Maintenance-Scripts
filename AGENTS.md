@@ -662,12 +662,15 @@ Project facts for this repository. Points at the universal rules above instead o
 
 ## Layout - Directory Table: Path, Purpose
 
-The shipped product is the `Scripts/` directory only: maintenance launchers and the report engine that users run. `Tools/` and `Tests/` are project components — developer/CI tooling and verification suites for this repository. This project does not compile, bundle, or generate files into `Scripts/`; do not place product scripts in the component directories or component tooling in `Scripts/`.
+The shipped product is the set of scripts users run: the `Scripts/` launchers with their engines (`Scripts/Bug-Report.ps1`, `Scripts/Clear-JetBrainsCaches.ps1`, `Tools/Brave-Internal-Nightly-Updater.ps1`, `Tools/Update-Components.ps1`) plus the shared language owner `Scripts/Get-ProjectText.ps1`. `Tools/` beyond those engines and all of `Tests/` are project components — developer/CI tooling and verification suites. This project does not compile, bundle, or generate files into `Scripts/`; do not place product scripts in the component directories or component tooling in `Scripts/`.
 
 | Path | Purpose |
 |------|---------|
-| `Scripts/Bug-Report.ps1` | Only runtime PowerShell logic; HTML report engine, UTF-8 with BOM |
-| `Scripts/*.bat` | Thin wrappers around system tools (`DISM`, `SFC`, `ipconfig`, `winget`); run tools inline. All five show `pause` directly with no key-drain loop, so one press exits; download steps print a `Downloading:` line to console and log |
+| `Scripts/Bug-Report.ps1` | User-run HTML report engine, UTF-8 with BOM |
+| `Scripts/*.bat` | Thin wrappers around system tools (`DISM`, `SFC`, `ipconfig`, `winget`) and around the two PowerShell engines; run tools inline. All six show `pause` directly with no key-drain loop, so one press exits; download steps print a `Downloading:` line to console and log |
+| `Scripts/Get-ProjectText.ps1` | Single product language owner: `Get-ProjectLanguage`, `Get-ProjectText`, positional `T`; English by default, `Scripts/Config.ini` with `Language=TR` switches it |
+| `Scripts/Clear-JetBrainsCaches.ps1` | User-run JetBrains cache cleaner; dry-run by default, deletion behind `-Apply` |
+| `Tools/Brave-Internal-Nightly-Updater.ps1` | User-triggered Brave Internal Nightly updater engine; consent-gated browser close and reopen, full-profile backup to `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Full-Backup`, critical-file copy with SHA-256 verification in `Temp-Backup`, cache cleared after a completed run; silent installers are rejected |
 | `Tools/Check-Mojibake.ps1` | Developer-side encoding gate; rejects double-encoded text and invalid UTF-8, never makes network calls |
 | `Tools/Check-LineEndings.ps1` | Read-only line-ending gate over `git ls-files --eol`; fails on mixed endings, a working-tree ending that disagrees with its declared attribute, or a `.gitattributes`/`.editorconfig` disagreement; never modifies files |
 | `Tools/Repair-LineEndings.ps1` | Scoped, encoding-safe line-ending repair for the files handed to it; skips and reports files with no declared attribute and binary/invalid-UTF-8 files; preserves BOM |
@@ -678,7 +681,7 @@ The shipped product is the `Scripts/` directory only: maintenance launchers and 
 | `Tools/Build-ReleaseNotes.ps1` | Derives the canonical release title and bilingual body from `CHANGELOG.md` |
 | `Tools/Check-PythonFloor.ps1` | Read-only PEP EOL calendar check and CI floor parity; never holds a credential |
 | `Tools/Check-ReleaseHygiene.ps1` | Read-only two-host release audit with seven named checks and a generator check |
-| `Tests/` | Pester suites for report, encoding, updater, gate, mirror, version parity, naming, heading case, hidden layers, line endings, final newline, release hygiene, generator, action refs, expression boundaries and hooks (20 files) |
+| `Tests/` | Pester suites for report, encoding, updater, gate, mirror, version parity, naming, heading case, hidden layers, line endings, final newline, release hygiene, generator, action refs, expression boundaries and hooks (25 files) |
 | `.githooks/` | Bundled local hooks; enable with `git config core.hooksPath .githooks` |
 | `.github/` | GitHub quality gates |
 | `Docs/` | Tracked chapters: overview/setup, architecture, troubleshooting |
@@ -722,7 +725,7 @@ powershell -NoProfile -File Tools/Check-Mojibake.ps1 -Files
 git config core.hooksPath .githooks
 ```
 
-`.bat` files are not covered by Pester; verify them with a dry review of quoted paths and `%ERRORLEVEL%` handling. The GitHub/GitLab validate gates run `Tools/Check-Mojibake.ps1` per push, and a weekly text audit scans the platforms' public fields.
+`.bat` launchers are covered statically by Pester (batch checks in `Tests/Bug-Report.Tests.ps1`, `Tests/LauncherLanguage.Tests.ps1`, and per-launcher suites) and are never executed by tests. The GitHub/GitLab validate gates run `Tools/Check-Mojibake.ps1` per push, and a weekly text audit scans the platforms' public fields.
 
 ## Naming - Per-Directory Convention Table, Named Exemptions with Reasons
 
@@ -778,7 +781,7 @@ Exemptions: `.github/`, `.githooks/`, `.idea/` (platform/tool fixed paths); `Log
 
 ## Bypasses - Gates That Do Not Hold by Design, and What Runs Afterward
 
-- Do not add scripts that make network calls or persist elevated privileges. Four named exceptions exist: `WinGet-Upgrade.bat` and `Update-Components.bat` (via `Tools/Update-Components.ps1`) delegate to `winget`, `pip`, or `npm`, which query configured sources and download packages; `Tools/Check-PythonFloor.ps1` and `Tools/Check-ReleaseHygiene.ps1` make read-only HTTPS GETs to the Python release calendar and the public GitHub/GitLab APIs. None uploads user data, writes registry keys, or holds a credential; the two checks use no token and fail closed on transport errors.
+- Do not add scripts that make network calls or persist elevated privileges. Five named exceptions exist: `WinGet-Upgrade.bat` and `Update-Components.bat` (via `Tools/Update-Components.ps1`) delegate to `winget`, `pip`, or `npm`, which query configured sources and download packages; `Brave-Internal-Nightly-Updater.bat` (via `Tools/Brave-Internal-Nightly-Updater.ps1`) is user-triggered only and reads `versions.brave.com`, the GitHub API and release download, and the two Brave thumbprint files over HTTPS, installing only after explicit consent and hash/signature verification; `Tools/Check-PythonFloor.ps1` and `Tools/Check-ReleaseHygiene.ps1` make read-only HTTPS GETs to the Python release calendar and the public GitHub/GitLab APIs. None uploads user data, writes registry keys, or holds a credential; the two checks use no token and fail closed on transport errors.
 - The active `main-guard` ruleset lists the repository owner (`User` actor `86029038`, `bypass_mode: always`) in `bypass_actors`, so that actor can push to `main` directly and the ruleset rules are skipped for it. The rules are `deletion`, `non_fast_forward`, `required_linear_history`, `required_status_checks` and `pull_request`; classic branch protection also reports `allow_force_pushes: true` and `enforce_admins: false`. CI and the second host's pipeline therefore run after the push rather than gating it; the local gate is the pre-push control.
 
-<!-- mirror-sync: sync-sha=4bc97e99cdc5c02afe6983863ec74c872ba79318 -->
+<!-- mirror-sync: sync-sha=39c719336b037d9cb2103ff68808f82fe3b3bbfc -->

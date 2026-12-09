@@ -8,11 +8,12 @@
 
 ### What This Project Is
  
-A personal Windows maintenance collection: five `.bat` launchers that run
+A personal Windows maintenance collection: `.bat` launchers that run
 system tools inline, plus one PowerShell HTML report engine
-(`Scripts/Bug-Report.ps1`) and one PowerShell package updater
-(`Tools/Update-Components.ps1`). See [README.md](../README.md) for the script
-table and [Architecture](Architecture.md) for how they work.
+(`Scripts/Bug-Report.ps1`), one PowerShell package updater
+(`Tools/Update-Components.ps1`), and one PowerShell Brave Internal Nightly
+updater (`Tools/Brave-Internal-Nightly-Updater.ps1`). See [README.md](../README.md)
+for the script table and [Architecture](Architecture.md) for how they work.
 
 ### Requirements
  
@@ -31,6 +32,7 @@ table and [Architecture](Architecture.md) for how they work.
 - `Bug-Report.ps1` reads the System and Application event logs, so the
   scheduling account needs permission to read them.
 - `Update-Components.ps1` requires `py` (Python launcher), `npm`, `pipx` (installed via `py -m pip install pipx`), and optionally `winget` (for Python/Node.js runtime upgrades); it runs entirely in user scope and never self-elevates. The same Python installation runs `Tools/verify_mirror.py`, the mirror verifier (`--selftest` runs its fixture suite; two paths plus optional `--allow-missing` verify a pair).
+- `Brave-Internal-Nightly-Updater.ps1` requires an existing Brave Internal Nightly installation for Windows x64 and outbound HTTPS access to `versions.brave.com`, `api.github.com`, `github.com`, and `brave-browser-downloads.s3.brave.com`. It runs in user scope; the Brave installer may show its own Windows consent prompt, but the tool never self-elevates.
 - CI installs Python 3.11+ together with the latest 3.x interpreter so the mirror verifier tests actually run in every job. A weekly PowerShell check reads the upstream Python EOL calendar and raises the declared floor automatically when the oldest supported minor advances.
 
 ### Setup
@@ -56,6 +58,46 @@ powershell -NoProfile -File Tools/Update-Components.ps1 -Check
 powershell -NoProfile -File Tools/Update-Components.ps1 -Check -ReportPath Logs/Update-Components/report.json
 ```
 
+`Brave-Internal-Nightly-Updater.ps1` is user-triggered and only updates an
+existing Brave Internal Nightly installation; it never installs Nightly on a
+machine that does not already have it and never runs in the background.
+If Nightly is running when a real update starts, the tool asks separately
+whether it may close the browser for that run. It requests a normal window
+close first, force-terminates only the remaining Nightly processes after a
+grace period, and reopens Nightly at the end when it was running at the start.
+Declining the close leaves the browser and its processes untouched, and other
+Brave channels are never targeted. In every prompt, Enter or Y/E means yes and
+Backspace or N/H means no. Preview the comparison and release lookup without
+downloading or installing:
+
+```powershell
+Scripts\Brave-Internal-Nightly-Updater.bat -Check
+powershell -NoProfile -File Tools/Brave-Internal-Nightly-Updater.ps1 -Check
+```
+
+Logs go to `Logs/Brave-Internal-Nightly-Updater/`; a verified installer is kept
+in `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` and the cache is cleared
+after a completed run. With your approval the full profile is backed up to
+`...\BraveInternalNightlyUpdater\Full-Backup` (only the newest backup is kept),
+and six critical profile files are always copied to
+`...\BraveInternalNightlyUpdater\Temp-Backup` and compared by SHA-256 after
+installation; verified copies are removed, differences are reported and kept.
+
+### Language
+
+Visible output is English by default. Create `Scripts/Config.ini` with a single
+line:
+
+```ini
+Language=TR
+```
+
+Every `.bat` launcher, `Bug-Report.ps1`, `Tools/Update-Components.ps1`, and
+`Tools/Brave-Internal-Nightly-Updater.ps1` then render their messages in
+Turkish. The key is read case-insensitively and the last `Language` entry wins;
+a missing, unreadable, or malformed file, or any value other than `TR`, keeps
+English. The file is machine-local and git-ignored, so it is never committed.
+
 <a id="tr"></a>
 
 ## Türkçe
@@ -63,10 +105,12 @@ powershell -NoProfile -File Tools/Update-Components.ps1 -Check -ReportPath Logs/
 ### Bu Proje Nedir
 
 Kişisel bir Windows bakım koleksiyonu: sistem araçlarını satır içi çalıştıran
-beş `.bat` başlatıcı ile bir PowerShell HTML rapor motoru
-(`Scripts/Bug-Report.ps1`) ve bir PowerShell paket güncelleyici
-(`Tools/Update-Components.ps1`). Betik tablosu için [README.md](../README.md),
-çalışma biçimi için [Mimari](Architecture.md) dosyasına bakın.
+`.bat` başlatıcıları ile bir PowerShell HTML rapor motoru
+(`Scripts/Bug-Report.ps1`), bir PowerShell paket güncelleyici
+(`Tools/Update-Components.ps1`) ve bir PowerShell Brave Internal Nightly
+güncelleyici (`Tools/Brave-Internal-Nightly-Updater.ps1`). Betik tablosu için
+[README.md](../README.md), çalışma biçimi için [Mimari](Architecture.md)
+dosyasına bakın.
 
 ### Gereksinimler
  
@@ -86,6 +130,7 @@ beş `.bat` başlatıcı ile bir PowerShell HTML rapor motoru
 - `Bug-Report.ps1`, System ve Application olay günlüklerini okur; bu yüzden
   zamanlayan hesabın bunları okuma izni olmalıdır.
 - `Update-Components.ps1` için `py` (Python başlatıcı), `npm`, `pipx` (`py -m pip install pipx` ile kurulur) ve isteğe bağlı `winget` (Python/Node.js çalışma zamanı yükseltmeleri için) gerekir; tamamen kullanıcı kapsamında koşur ve asla kendini yükseltmez. Aynı Python kurulumu, ayna doğrulayıcısı `Tools/verify_mirror.py` dosyasını da çalıştırır (`--selftest` yerleşik fixture takımını koşar; iki yol ve isteğe bağlı `--allow-missing` bir çifti doğrular).
+- `Brave-Internal-Nightly-Updater.ps1` için Windows x64 üzerinde var olan bir Brave Internal Nightly kurulumu ve `versions.brave.com`, `api.github.com`, `github.com` ile `brave-browser-downloads.s3.brave.com` adreslerine giden HTTPS erişimi gerekir. Kullanıcı kapsamında koşar; Brave yükleyicisi kendi Windows onay istemini gösterebilir, ancak araç asla kendini yükseltmez.
 - CI, ayna doğrulayıcısı testlerinin her işte gerçekten çalışması için Python 3.11+ ve en son 3.x yorumlayıcısını kurar. Haftalık PowerShell denetimi Python EOL takvimini okur ve desteklenen en eski küçük sürüm ilerlediğinde bildirilen tabanı otomatik yükseltir.
 
 ### Kurulum
@@ -106,7 +151,26 @@ klasörünü ilk kullanımda kendisi açar; çalışma zamanı çıktısı
 [CONTRIBUTING.md](../CONTRIBUTING.md) dosyasına bakın.
  
 `Update-Components.ps1` doğrudan çalıştırılabilir (kuru çalıştırma için `-Check`); Pester, gitleaks, actionlint, lychee ve PowerShell 7 dâhil tüm ana makine araçlarını, çalışma zamanlarını ve paketleri en güncel sürüme günceller:
- 
+
 ```powershell
 powershell -NoProfile -File Tools/Update-Components.ps1 -Check
 ```
+
+`Brave-Internal-Nightly-Updater.ps1` kullanıcı tetiklemesiyle çalışır ve yalnızca var olan bir Brave Internal Nightly kurulumunu günceller; Nightly olmayan bir makineye Nightly kurmaz ve arka planda çalışmaz. Gerçek bir güncelleme başladığında Nightly açıksa araç, tarayıcıyı yalnızca o koşu için kapatıp kapatamayacağını ayrıca sorar. Önce normal pencere kapatması ister, bekleme süresinden sonra yalnızca kalan Nightly süreçlerini sonlandırır ve koşu başında açıksa sonunda Nightly'yi yeniden açar. Kapatmayı reddetmek tarayıcıya ve süreçlerine dokunmaz; diğer Brave kanalları hiçbir zaman hedef alınmaz. Her istemde Enter veya E/Y evet, Backspace veya H/N hayır demektir. Karşılaştırmayı ve sürüm sorgusunu indirme ya da kurulum yapmadan önizleyin:
+
+```powershell
+Scripts\Brave-Internal-Nightly-Updater.bat -Check
+powershell -NoProfile -File Tools/Brave-Internal-Nightly-Updater.ps1 -Check
+```
+
+Günlükler `Logs/Brave-Internal-Nightly-Updater/` altına yazılır; doğrulanmış kurulum paketi `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` altında tutulur ve tamamlanan koşudan sonra önbellek temizlenir. Onayınızla tam profil `...\BraveInternalNightlyUpdater\Full-Backup` altına yedeklenir (yalnızca en yeni yedek tutulur) ve altı kritik profil dosyası her koşulda `...\BraveInternalNightlyUpdater\Temp-Backup` altına kopyalanıp kurulumdan sonra SHA-256 ile karşılaştırılır; doğrulanan kopyalar silinir, farklar bildirilir ve tutulur.
+
+### Dil
+
+Görünen çıktı varsayılan olarak İngilizcedir. `Scripts/Config.ini` dosyasını tek satırla oluşturun:
+
+```ini
+Language=TR
+```
+
+Bundan sonra her `.bat` başlatıcı, `Bug-Report.ps1`, `Tools/Update-Components.ps1` ve `Tools/Brave-Internal-Nightly-Updater.ps1` iletilerini Türkçe gösterir. Anahtar büyük/küçük harfe duyarsız okunur ve son `Language` girdisi geçerlidir; dosya yoksa, okunamıyorsa veya bozuksa ya da değer `TR` dışında bir şeyse İngilizce kalır. Dosya makineye özeldir ve git tarafından yok sayılır; bu yüzden asla commitlenmez.

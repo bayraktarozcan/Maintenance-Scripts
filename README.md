@@ -23,7 +23,7 @@ Kişisel Windows bakım betikleri — sade, izlenebilir, Türkçe ve İngilizce.
 
 ### What Is This?
 
-Each script does one job: it runs commands in order and writes output both to the console and to its own log folder. No nested menus. `Repair-Windows.bat` asks once at startup which component-store cleanup mode to use; every other script needs no input.
+Each script does one job: it runs commands in order and writes output both to the console and to its own log folder. No nested menus. `Repair-Windows.bat` asks once at startup which component-store cleanup mode to use, and `Brave-Internal-Nightly-Updater.bat` asks before it installs an update; every other script needs no input. Console text is English by default; create `Scripts/Config.ini` with `Language=TR` to switch every launcher, the report, and both updater engines to Turkish. That file is machine-local and never committed.
 
 ### Scripts
 
@@ -34,11 +34,12 @@ Each script does one job: it runs commands in order and writes output both to th
 | `Clear-DnsClientCache.bat` | Flush DNS cache |
 | `WinGet-Upgrade.bat` | Upgrade all packages (winget) |
 | `Update-Components.bat` | Upgrade Python/pip, pipx itself and pipx-managed packages, and Node.js/npm global packages |
+| `Brave-Internal-Nightly-Updater.bat` | Update Brave Internal Nightly (Windows x64) on demand; `-Check` dry-run |
 | `Bug-Report.ps1` | Event log HTML report (`-Period Daily, Weekly, Monthly`) |
 
 ### Usage
  
-1. Run `Scripts/<name>.bat` as administrator (right-click → Run as administrator); only `Repair-Windows.bat` and `Reset-Windows-Update.bat` require it.
+1. Run `Scripts/<name>.bat` normally; only `Repair-Windows.bat` and `Reset-Windows-Update.bat` require an elevated prompt. The Brave updater runs in user scope, and its installer may raise its own Windows consent when Nightly is installed machine-wide.
    `Repair-Windows.bat` asks once at startup: `1` Standard (`/StartComponentCleanup`, keeps the ability to uninstall existing updates) or `2` ResetBase (adds `/ResetBase`; existing update packages can no longer be uninstalled). Empty or invalid input selects Standard; the choice and warning are written to the log.
 2. Each script logs under `Logs/<Script-Name>/`; every folder keeps an `index.txt` run ledger.
 3. `Bug-Report.ps1` runs on a schedule:
@@ -48,6 +49,7 @@ Each script does one job: it runs commands in order and writes output both to th
    Dry-run: `Scripts\Update-Components.bat -Check` or `powershell -NoProfile -File Tools/Update-Components.ps1 -Check`
    JSON report (CI/CD): add `-ReportPath Logs\Update-Components\run.json` (schema v1; works with `-Check` or a real run).
    Note: global npm packages are upgraded to the latest available version (including major versions) after `npm outdated -g` is rechecked; review `-Check` output first because major upgrades can change global CLI behavior.
+5. `Brave-Internal-Nightly-Updater.bat` updates an existing Brave Internal Nightly installation (Windows x64) only when you run it. It reads the Internal version from `versions.brave.com`, requires the matching GitHub Nightly release, verifies the installer's size, SHA-256 and Brave Authenticode signature, asks for consent, then runs the full interactive installer. Silent installers are never used: any package whose name contains `Silent` is rejected before download. If Nightly is open, it asks for permission to close it for that run: it requests a normal window close first, force-terminates only the remaining Nightly processes after a grace period, and reopens Nightly when it was running at the start. After that consent, the full profile is backed up to `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Full-Backup` (the previous backup is removed after a verified copy) and six critical profile files are copied to `...\Temp-Backup`, then SHA-256-verified as unchanged after installation — verified copies are removed, differences are reported and kept. The cache is cleared after a completed run. It never touches the other Brave channels, never self-elevates, and never changes Omaha or registry update entries. Every prompt accepts Enter or Y/E for yes and Backspace or N/H for no. Dry-run: `Scripts\Brave-Internal-Nightly-Updater.bat -Check`. Logs: `Logs/Brave-Internal-Nightly-Updater/`.
 
 ### Rules
 
@@ -66,7 +68,7 @@ Each script does one job: it runs commands in order and writes output both to th
 
 ### Nedir?
 
-Her betik tek iş yapar: komutları sırayla çalıştırır, çıktıyı hem ekrana hem de kendi günlük klasörüne yazar. İç içe menü yok; yalnızca `Repair-Windows.bat` açılışta bileşen deposu temizlik kipini sorar, diğer betikler girdi istemez.
+Her betik tek iş yapar: komutları sırayla çalıştırır, çıktıyı hem ekrana hem de kendi günlük klasörüne yazar. İç içe menü yok; yalnızca `Repair-Windows.bat` açılışta bileşen deposu temizlik kipini sorar, `Brave-Internal-Nightly-Updater.bat` ise güncellemeyi kurmadan önce onay ister; diğer betikler girdi istemez. Konsol metni varsayılan olarak İngilizcedir; tüm başlatıcıları, raporu ve iki güncelleyici motorunu Türkçeye geçirmek için `Scripts/Config.ini` dosyasına `Language=TR` yazın. Bu dosya makineye özeldir ve asla commitlenmez.
 
 ### Betikler
 
@@ -77,11 +79,12 @@ Her betik tek iş yapar: komutları sırayla çalıştırır, çıktıyı hem ek
 | `Clear-DnsClientCache.bat` | DNS önbelleğini temizleme |
 | `WinGet-Upgrade.bat` | Tüm paketleri yükseltme (winget) |
 | `Update-Components.bat` | Python/pip, pipx ve Node.js/npm global paketlerini yükseltme |
+| `Brave-Internal-Nightly-Updater.bat` | Brave Internal Nightly (Windows x64) güncellemesini istek üzerine kurma; `-Check` kuru çalıştırma |
 | `Bug-Report.ps1` | Olay günlüğü HTML raporu (`-Period Daily, Weekly, Monthly`) |
 
 ### Kullanım
  
-1. `Scripts/` klasöründeki betiği yönetici olarak çalıştırın (sağ tık → Yönetici olarak çalıştır); bunu yalnızca `Repair-Windows.bat` ve `Reset-Windows-Update.bat` gerektirir.
+1. `Scripts/` klasöründeki betiği normal olarak çalıştırın; yalnızca `Repair-Windows.bat` ve `Reset-Windows-Update.bat` yönetici onayı gerektirir. Brave güncelleyici kullanıcı kapsamında koşar; Nightly makine genelinde kuruluysa yükleyicisi kendi Windows onayını isteyebilir.
    `Repair-Windows.bat` açılışta bir kez sorar: `1` Standart (`/StartComponentCleanup`, mevcut güncelleştirmelerin kaldırılabilirliğini korur) veya `2` ResetBase (`/ResetBase` ekler; mevcut güncelleştirme paketleri artık kaldırılamaz). Boş veya geçersiz girdi Standart'ı seçer; seçim ve uyarı günlüğe yazılır.
 2. Her betik günlüğünü `Logs/<Betik-Adı>/` altına yazar; her klasörde `index.txt` koşu dökümünü tutar.
 3. `Bug-Report.ps1` Zamanlayıcı ile koşar:
@@ -91,6 +94,7 @@ Her betik tek iş yapar: komutları sırayla çalıştırır, çıktıyı hem ek
    Kuru çalıştırma: `Scripts\Update-Components.bat -Check` veya `powershell -NoProfile -File Tools/Update-Components.ps1 -Check`
    JSON raporu (CI/CD): `-ReportPath Logs\Update-Components\run.json` ekleyin (şema v1; `-Check` veya gerçek çalıştırmayla kullanılabilir).
    Not: global npm paketleri, `npm outdated -g` yeniden kontrol edildikten sonra en son sürüme yükseltilir (major sürümler dâhil); major yükseltmeler global CLI davranışını değiştirebileceği için önce `-Check` çıktısını gözden geçirin.
+5. `Brave-Internal-Nightly-Updater.bat`, var olan bir Brave Internal Nightly kurulumunu (Windows x64) yalnızca siz çalıştırdığınızda günceller. Internal sürümü `versions.brave.com` üzerinden okur, eşleşen GitHub Nightly sürümünü zorunlu tutar, kurulum paketinin boyutunu, SHA-256 değerini ve Brave Authenticode imzasını doğrular, onay ister ve tam etkileşimli kurulum programını çalıştırır. Sessiz kurulumlar asla kullanılmaz: adında `Silent` geçen paket indirilmeden reddedilir. Nightly açıksa yalnızca o koşu için kapatma izni ister: önce normal pencere kapatması ister, bekleme süresinden sonra yalnızca kalan Nightly süreçlerini sonlandırır ve koşu başında açıksa Nightly'yi yeniden açar. Bu onaydan sonra tam profil `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Full-Backup` altına yedeklenir (doğrulanmış kopyadan sonra önceki yedek kaldırılır) ve altı kritik profil dosyası `...\Temp-Backup` altına kopyalanır; kurulumdan sonra SHA-256 ile değişmedikleri doğrulanır — doğrulananlar silinir, farklar bildirilir ve tutulur. Önbellek tamamlanan koşudan sonra temizlenir. Diğer Brave kanallarına dokunmaz, kendini yükseltmez ve Omaha ya da kayıt defteri güncelleme kayıtlarını değiştirmez. Her istemde Enter veya E/Y evet, Backspace veya H/N hayır demektir. Kuru çalıştırma: `Scripts\Brave-Internal-Nightly-Updater.bat -Check`. Günlükler: `Logs/Brave-Internal-Nightly-Updater/`.
 
 ### Kurallar
 
