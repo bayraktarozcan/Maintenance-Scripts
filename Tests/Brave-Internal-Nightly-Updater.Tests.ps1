@@ -1,0 +1,1158 @@
+﻿# Pester 5 tests for Tools/Brave-Internal-Nightly-Updater.ps1.
+# Static contract plus unit tests with mocked network, registry, signature and
+# process data. Never executes the engine end to end, never touches a live
+# Brave installation, never launches the installer, and never makes a network
+# request.
+
+BeforeAll {
+    $script:EnginePath = Join-Path $PSScriptRoot '..\Tools\Brave-Internal-Nightly-Updater.ps1'
+    $script:Text = [System.IO.File]::ReadAllText($script:EnginePath) -replace "`r`n", "`n"
+    $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile($script:EnginePath, [ref]$null, [ref]$null)
+    $script:AstErrors = $null
+    $null = [System.Management.Automation.Language.Parser]::ParseFile($script:EnginePath, [ref]$null, [ref]$script:AstErrors)
+
+    # The engine resolves product text through the shared helper. English is the
+    # default; the nonexistent config below keeps every assertion on English.
+    . (Join-Path $PSScriptRoot '..\Scripts\Get-ProjectText.ps1')
+    $script:ProjectTextConfigPath = Join-Path $PSScriptRoot 'no-such-language-config.ini'
+
+    $script:FunctionNames = @(
+        'Write-Log', 'Stop-Nightly', 'Get-NightlyLocalAppData',
+        'ConvertTo-BraveVersion', 'ConvertTo-NightlyVersionParts', 'Compare-NightlyVersion',
+        'Get-NightlyAction', 'Get-NightlyVersionFromText', 'Get-NightlyVersionPrefix',
+        'Test-BraveNightlyProductName', 'Test-BravePublisher', 'Test-SameWindowsPath',
+        'Get-PeArchitecture', 'Get-Sha256FromDigest', 'ConvertFrom-Sha256Sidecar',
+        'Test-NightlyInstallerUrl', 'ConvertTo-BraveThumbprint', 'Get-ExecutableFromDisplayIcon',
+        'Get-NightlyInstallScope', 'Select-NightlyInstallerAsset', 'Test-NightlyConsentAnswer',
+        'Get-NightlyExpectedHash', 'Get-BraveThumbprints', 'Get-BraveSignatureEvidence',
+        'Get-FileSha256', 'Test-NightlyInstallerFile', 'Get-NightlyFileVersionInfo',
+        'Read-BraveNightlyExecutable', 'Get-BraveNightlyBackupPath', 'Measure-NightlyTree',
+        'Split-NightlyCommandLine', 'Get-NightlyUserDataDirArgument', 'Get-BraveNightlyProfilePath',
+        'Copy-BraveNightlyProfileBackup', 'Get-BraveNightlyProcesses', 'Install-NightlyPackage',
+        'Test-BraveNightlyRunning', 'Get-NightlyProcessId', 'Stop-BraveNightlyProcesses',
+        'Start-BraveNightly', 'Test-NightlyInteractiveSession', 'Resolve-NightlyChoice',
+        'Read-NightlyKey', 'Read-NightlyChoice', 'Read-NightlyYesNo', 'Read-NightlyConsent',
+        'Read-NightlyCloseConsent', 'Read-NightlyBackupConsent',
+        'Read-NightlyContinueWithoutBackup', 'Remove-OldNightlyBackups', 'Clear-NightlyCache',
+        'Get-NightlyCriticalFileNames', 'Get-NightlyCriticalBackupRoot',
+        'Copy-NightlyCriticalFiles', 'Test-NightlyCriticalFilesUnchanged',
+        'Remove-NightlyCriticalBackup'
+    )
+    foreach ($definition in $script:Ast.FindAll({
+                param($node)
+                $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+                $script:FunctionNames -contains $node.Name
+            }, $true)) {
+        . ([scriptblock]::Create($definition.Extent.Text))
+    }
+
+    # Keep test output quiet; the production Write-Log contract is pinned statically.
+    function Write-Log { param([string]$Message, [string]$Level = 'INFO') }
+
+    $script:ExitSuccess = 0
+    $script:ExitEnvironment = 1
+    $script:ExitCancelled = 2
+    $script:ExitNetwork = 3
+    $script:ExitRelease = 4
+    $script:ExitIntegrity = 5
+    $script:ExitInstall = 6
+    $script:ExitPostInstall = 7
+    $script:ExitDetection = 8
+    $script:ExitRollback = 9
+    $script:AssetName = 'BraveBrowserStandaloneNightlySetup.exe'
+    $script:MainThumbprintUrl = 'https://brave-browser-downloads.s3.brave.com/latest/main-windows-authenticode-cert-thumbprint.txt'
+    $script:AltThumbprintUrl = 'https://brave-browser-downloads.s3.brave.com/latest/alt-windows-authenticode-cert-thumbprint.txt'
+    $script:LogFile = $null
+    $script:LogEncoding = New-Object System.Text.UTF8Encoding -ArgumentList $false
+    $script:CacheRoot = $PSScriptRoot
+
+    function New-NightlyAsset {
+        param(
+            [string]$Name,
+            [string]$Url,
+            [long]$Size = 123,
+            [string]$State = 'uploaded',
+            [string]$Digest = ('sha256:' + ('a' * 64))
+        )
+        if (-not $Url) {
+            $Url = 'https://github.com/brave/brave-browser/releases/download/v1.103.9/' + $Name
+        }
+        [pscustomobject]@{
+            name                 = $Name
+            browser_download_url = $Url
+            size                 = $Size
+            state                = $State
+            digest               = $Digest
+        }
+    }
+
+    function New-NightlyRelease {
+        param(
+            [string]$Tag = 'v1.103.9',
+            [bool]$Draft = $false,
+            [bool]$Prerelease = $true,
+            [string]$Name = 'Nightly v1.103.9 (Chromium 159.0.1.2)',
+            $Assets
+        )
+        [pscustomobject]@{
+            tag_name   = $Tag
+            draft      = $Draft
+            prerelease = $Prerelease
+            name       = $Name
+            assets     = $Assets
+        }
+    }
+
+    function Get-NightlyExit {
+        param([scriptblock]$Block)
+        try {
+            & $Block
+            return 0
+        } catch {
+            if ($_.Exception.Data.Contains('NightlyExitCode')) { return [int]$_.Exception.Data['NightlyExitCode'] }
+            return -1
+        }
+    }
+
+    function New-ProbeDirectory {
+        $path = Join-Path $PSScriptRoot ('brave-probe-' + [Guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory -Path $path -Force
+        return $path
+    }
+}
+
+Describe 'Brave-Internal-Nightly-Updater static hygiene' {
+    It 'Parses without errors' {
+        $script:AstErrors | Should -BeNullOrEmpty
+    }
+
+    It 'Never self-elevates, never bypasses the execution policy' {
+        $script:Text | Should -Not -Match 'RunAs'
+        $script:Text | Should -Not -Match '-Verb\s+[''"]?RunAs'
+        $script:Text | Should -Not -Match 'ExecutionPolicy'
+        $script:Text | Should -Not -Match '\bBypass\b'
+    }
+
+    It 'Creates no scheduled task, service or background loop' {
+        $script:Text | Should -Not -Match '(?i)Register-ScheduledTask|schtasks|New-Service|sc\.exe\s+create'
+        $script:Text | Should -Not -Match '(?i)while\s*\(\s*\$true\s*\)\s*\{[^}]*Start-Sleep'
+    }
+
+    It 'Never writes to the registry, Omaha, hosts or the profile' {
+        $script:Text | Should -Not -Match 'Set-ItemProperty|New-ItemProperty|Remove-ItemProperty|Rename-ItemProperty'
+        $script:Text | Should -Not -Match '(?i)\breg(\.exe)?\s+add\b'
+        $script:Text | Should -Not -Match '(?i)New-Item[^\n]*(HKLM|HKCU):'
+        $script:Text | Should -Not -Match '(?i)(Set-Content|Add-Content|Out-File|AppendAllText)[^\n]*(hosts|Omaha)'
+        $script:Text | Should -Not -Match '(?i)Set-Content[^\n]*User Data|Out-File[^\n]*User Data'
+    }
+
+    It 'Terminates Brave only after explicit close consent' {
+        $consentIndex = $script:Text.IndexOf('if (-not (Read-NightlyCloseConsent))')
+        $stopIndex = $script:Text.IndexOf('Stop-BraveNightlyProcesses -ExePath')
+        $consentIndex | Should -BeGreaterThan 0
+        $stopIndex | Should -BeGreaterThan $consentIndex
+
+        # Stop-Process exists only inside the consent-gated termination helper.
+        $stopTokens = ([regex]::Matches($script:Text, 'Stop-Process')).Count
+        $stopTokens | Should -Be 1
+        $helperStart = $script:Text.IndexOf('function Stop-BraveNightlyProcesses')
+        $helperEnd = $script:Text.IndexOf('function Start-BraveNightly')
+        $helperStart | Should -BeGreaterThan 0
+        $helperEnd | Should -BeGreaterThan $helperStart
+        $stopIndexInside = $script:Text.IndexOf('Stop-Process', $helperStart)
+        $stopIndexInside | Should -BeLessThan $helperEnd
+
+        $script:Text | Should -Not -Match '(?i)taskkill'
+        $script:Text | Should -Match 'CloseMainWindow'
+    }
+
+    It 'Keeps the close helper call out of the consent result check line' {
+        # A merged line binds the leading 'if' token to -GracefulTimeoutSeconds.
+        $script:Text | Should -Match '(?m)^\s*\$closeResult = Stop-BraveNightlyProcesses -ExePath \$installed\.ExePath\s*$'
+        $script:Text | Should -Not -Match 'Stop-BraveNightlyProcesses -ExePath \$installed\.ExePath[^\r\n]+if\s*\('
+    }
+
+    It 'Reopens Brave only when it was running at the start and was terminated' {
+        $script:Text | Should -Match '\$braveWasRunningAtStart = Test-BraveNightlyRunning'
+        $restoreIndex = $script:Text.IndexOf('if ($braveWasRunningAtStart -and $braveWasTerminated)')
+        $restoreIndex | Should -BeGreaterThan $script:Text.IndexOf('Install-NightlyPackage -InstallerPath')
+        $script:Text.IndexOf('Start-BraveNightly -ExePath $installed.ExePath', $restoreIndex) | Should -BeGreaterThan $restoreIndex
+        $script:Text | Should -Match 'Restoring the browser state'
+    }
+
+    It 'Supports a dry-run switch that does not download or install' {
+        $script:Text | Should -Match '(?s)param\(\s*\[switch\]\$Check'
+        $checkBlock = [regex]::Match($script:Text, '(?ms)^        if \(\$CheckMode\) \{(?<body>.*?)^            return \$script:ExitSuccess')
+        $checkBlock.Success | Should -BeTrue
+        $checkBlock.Groups['body'].Value | Should -Not -Match 'Get-NightlyInstaller|Install-NightlyPackage|Read-NightlyConsent'
+        $checkBlock.Index | Should -BeLessThan $script:Text.IndexOf('Get-NightlyInstaller -Asset')
+    }
+
+    It 'Installs only after explicit consent and a second process check' {
+        $consentIndex = $script:Text.IndexOf('if (-not (Read-NightlyConsent))')
+        $installIndex = $script:Text.IndexOf('Install-NightlyPackage -InstallerPath')
+        $consentIndex | Should -BeGreaterThan 0
+        $installIndex | Should -BeGreaterThan $consentIndex
+        $script:Text | Should -Match 'Brave Nightly was reopened before installation'
+    }
+
+    It 'Requires hash and signature verification before any install' {
+        $script:Text | Should -Match 'Get-NightlyExpectedHash'
+        $script:Text | Should -Match 'Get-BraveThumbprints'
+        $script:Text | Should -Match 'Get-BraveSignatureEvidence'
+        $script:Text | Should -Match 'Get-NightlyInstaller'
+        $script:Text.IndexOf('Get-NightlyExpectedHash -Release') | Should -BeLessThan $script:Text.IndexOf('Install-NightlyPackage -InstallerPath')
+    }
+
+    It 'Uses a thin launcher log path and a UTF-8 BOM log' {
+        $script:Text | Should -Match '\[string\]\$LogPath'
+        $script:Text | Should -Match '0xEF, 0xBB, 0xBF'
+        $script:Text | Should -Match 'index\.txt'
+        $script:Text | Should -Match 'Logs\\Brave-Internal-Nightly-Updater'
+    }
+
+    It 'Runs the installer with -Wait and never with -Verb' {
+        $script:Text | Should -Match 'Start-Process\s+`?\s*\n?\s*-FilePath \$InstallerPath'
+        $script:Text | Should -Match '-Wait'
+        $script:Text | Should -Not -Match '-Verb\s+'
+    }
+
+    It 'Checks the installed product identity, publisher and architecture' {
+        $script:Text | Should -Match 'Test-BravePublisher'
+        $script:Text | Should -Match 'Get-PeArchitecture'
+        $script:Text | Should -Match '159\.1\.103\.9|Chromium ana sürümünü önek'
+    }
+
+    It 'Blocks rollback instead of downgrading' {
+        $script:Text | Should -Match "Get-NightlyAction -Installed"
+        $script:Text | Should -Match 'The rollback path was blocked'
+        $script:Text | Should -Match '\$script:ExitRollback'
+    }
+}
+
+Describe 'Brave-Internal-Nightly-Updater language contract' {
+    BeforeAll {
+        $script:TurkishChars = [char[]]@(
+            0xE7, 0x11F, 0x131, 0xF6, 0x15F, 0xFC,
+            0xC7, 0x11E, 0x130, 0xD6, 0x15E, 0xDC
+        )
+        $script:TCommands = @($script:Ast.FindAll({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.CommandAst] -and
+                    $node.GetCommandName() -eq 'T'
+                }, $true))
+    }
+
+    It 'Resolves product text through the shared language helper' {
+        $script:Text | Should -Match 'Get-ProjectText\.ps1'
+        $script:TCommands.Count | Should -BeGreaterThan 100
+    }
+
+    It 'Calls T with exactly one English and one Turkish argument' {
+        $wrongArity = @()
+        foreach ($command in $script:TCommands) {
+            if ($command.CommandElements.Count -ne 3) {
+                $wrongArity += ('line {0}: {1}' -f $command.Extent.StartLineNumber, $command.Extent.Text)
+            }
+        }
+        $wrongArity | Should -BeNullOrEmpty
+    }
+
+    It 'Keeps every Turkish string inside the T selector' {
+        $turkishSpans = @()
+        foreach ($command in $script:TCommands) {
+            $turkishSpans += , @($command.Extent.StartOffset, $command.Extent.EndOffset)
+        }
+
+        $outside = @()
+        $strings = $script:Ast.FindAll({
+                param($node)
+                ($node -is [System.Management.Automation.Language.StringConstantExpressionAst]) -or
+                ($node -is [System.Management.Automation.Language.ExpandableStringExpressionAst])
+            }, $true)
+        foreach ($node in $strings) {
+            if ($node.Extent.Text.IndexOfAny($script:TurkishChars) -lt 0) { continue }
+            $inside = $false
+            foreach ($span in $turkishSpans) {
+                if ($node.Extent.StartOffset -ge $span[0] -and $node.Extent.EndOffset -le $span[1]) {
+                    $inside = $true
+                    break
+                }
+            }
+            if (-not $inside) {
+                $outside += ('line {0}: {1}' -f $node.Extent.StartLineNumber, $node.Extent.Text)
+            }
+        }
+        $outside | Should -BeNullOrEmpty
+    }
+
+    It 'Keeps the English argument free of Turkish text' {
+        $swapped = @()
+        foreach ($command in $script:TCommands) {
+            if ($command.CommandElements.Count -ne 3) { continue }
+            if ($command.CommandElements[1].Extent.Text.IndexOfAny($script:TurkishChars) -ge 0) {
+                $swapped += ('line {0}: {1}' -f $command.Extent.StartLineNumber, $command.Extent.Text)
+            }
+        }
+        $swapped | Should -BeNullOrEmpty
+    }
+
+    It 'Keeps comments English' {
+        $tokens = $null
+        $null = [System.Management.Automation.Language.Parser]::ParseFile($script:EnginePath, [ref]$tokens, [ref]$null)
+        $turkishComments = @()
+        foreach ($token in $tokens) {
+            if ($token.Kind -ne 'Comment') { continue }
+            if ($token.Text.IndexOfAny($script:TurkishChars) -ge 0) {
+                $turkishComments += ('line {0}: {1}' -f $token.Extent.StartLineNumber, $token.Text)
+            }
+        }
+        $turkishComments | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Brave-Internal-Nightly-Updater backup consent' {
+    It 'Shows the exact backup destination inside the question' {
+        $destination = Join-Path $TestDrive 'Brave-Software\Backups\BraveNightly-Backup-20261207-120000'
+        $script:consentPrompt = $null
+        Mock Read-NightlyYesNo { param([string]$Prompt) $script:consentPrompt = $Prompt; return $true }
+
+        $output = & { Read-NightlyBackupConsent -BackupPath $destination } 6>&1
+        $text = (@($output | ForEach-Object { $_.ToString() }) -join "`n")
+
+        $text | Should -Match 'A dated copy of your user profile can be saved before installation\.'
+        $script:consentPrompt | Should -Match ([regex]::Escape($destination))
+        $script:consentPrompt | Should -Match 'Create this backup at'
+        $script:consentPrompt | Should -Match 'Enter=Yes, Backspace=No'
+    }
+
+    It 'Computes the destination before asking for backup consent' {
+        $computeIndex = $script:Text.IndexOf('$backupPath = Get-BraveNightlyBackupPath')
+        $consentIndex = $script:Text.IndexOf('Read-NightlyBackupConsent -BackupPath $backupPath')
+
+        $computeIndex | Should -BeGreaterThan 0
+        $consentIndex | Should -BeGreaterThan $computeIndex
+    }
+
+    It 'Treats E, EVET, Y and YES as consent' {
+        Test-NightlyConsentAnswer 'E' | Should -BeTrue
+        Test-NightlyConsentAnswer 'evet' | Should -BeTrue
+        Test-NightlyConsentAnswer 'Y' | Should -BeTrue
+        Test-NightlyConsentAnswer 'yes' | Should -BeTrue
+        Test-NightlyConsentAnswer 'H' | Should -BeFalse
+        Test-NightlyConsentAnswer '' | Should -BeFalse
+    }
+}
+
+Describe 'Brave-Internal-Nightly-Updater key consent' {
+    It 'Maps Enter and Y/E to yes, Backspace and N/H to no' {
+        Resolve-NightlyChoice -Key ([System.ConsoleKeyInfo]::new([char]13, [ConsoleKey]::Enter, $false, $false, $false)) | Should -BeTrue
+        Resolve-NightlyChoice -Key ([System.ConsoleKeyInfo]::new([char]'y', [ConsoleKey]::Y, $false, $false, $false)) | Should -BeTrue
+        Resolve-NightlyChoice -Key ([System.ConsoleKeyInfo]::new([char]'E', [ConsoleKey]::E, $false, $false, $false)) | Should -BeTrue
+        Resolve-NightlyChoice -Key ([System.ConsoleKeyInfo]::new([char]8, [ConsoleKey]::Backspace, $false, $false, $false)) | Should -BeFalse
+        Resolve-NightlyChoice -Key ([System.ConsoleKeyInfo]::new([char]'n', [ConsoleKey]::N, $false, $false, $false)) | Should -BeFalse
+        Resolve-NightlyChoice -Key ([System.ConsoleKeyInfo]::new([char]'H', [ConsoleKey]::H, $false, $false, $false)) | Should -BeFalse
+        $null -eq (Resolve-NightlyChoice -Key ([System.ConsoleKeyInfo]::new([char]'x', [ConsoleKey]::X, $false, $false, $false))) | Should -BeTrue
+    }
+
+    It 'Reads the key without echoing it' {
+        $script:Text | Should -Match '\[Console\]::ReadKey\(\$true\)'
+    }
+
+    It 'Returns yes for Enter and no for Backspace without a text prompt' {
+        Mock Test-NightlyInteractiveSession { return $true }
+        Mock Read-NightlyKey { return [System.ConsoleKeyInfo]::new([char]13, [ConsoleKey]::Enter, $false, $false, $false) }
+        (Read-NightlyChoice -Prompt 'Proceed? ') | Should -BeTrue
+
+        Mock Read-NightlyKey { return [System.ConsoleKeyInfo]::new([char]8, [ConsoleKey]::Backspace, $false, $false, $false) }
+        (Read-NightlyChoice -Prompt 'Proceed? ') | Should -BeFalse
+    }
+
+    It 'Re-prompts on an unknown key and prints the accepted keys' {
+        Mock Test-NightlyInteractiveSession { return $true }
+        $script:KeyQueue = [System.Collections.Queue]::new()
+        $script:KeyQueue.Enqueue([System.ConsoleKeyInfo]::new([char]'x', [ConsoleKey]::X, $false, $false, $false))
+        $script:KeyQueue.Enqueue([System.ConsoleKeyInfo]::new([char]8, [ConsoleKey]::Backspace, $false, $false, $false))
+        Mock Read-NightlyKey { return $script:KeyQueue.Dequeue() }
+
+        $script:Decision = $null
+        $output = & { $script:Decision = Read-NightlyChoice -Prompt 'Proceed? ' } 6>&1
+        $text = (@($output | ForEach-Object { $_.ToString() }) -join "`n")
+
+        $script:Decision | Should -BeFalse
+        $text | Should -Match 'Press Y or Enter for yes, N or Backspace for no'
+    }
+
+    It 'Cancels instead of guessing when no interactive session exists' {
+        Mock Test-NightlyInteractiveSession { return $false }
+        (Get-NightlyExit { Read-NightlyChoice -Prompt 'Proceed? ' }) | Should -Be 2
+    }
+}
+
+Describe 'Brave-Internal-Nightly-Updater process termination' {
+    BeforeEach {
+        $script:Target = [pscustomobject]@{
+            ExecutablePath = 'C:\BraveNightly\Application\brave.exe'
+            Name           = 'brave.exe'
+            ProcessId      = 4321
+        }
+    }
+
+    It 'Reads the process id from CIM and fallback process objects' {
+        Get-NightlyProcessId -Process ([pscustomobject]@{ ProcessId = 10 }) | Should -Be 10
+        Get-NightlyProcessId -Process ([pscustomobject]@{ Id = 20 }) | Should -Be 20
+        Get-NightlyProcessId -Process $null | Should -Be 0
+    }
+
+    It 'Does nothing when no Nightly process is running' {
+        Mock Get-BraveNightlyProcesses { return @() }
+        Mock Stop-Process { param([int[]]$Id, [switch]$Force) throw 'Stop-Process must not be called' }
+
+        $result = Stop-BraveNightlyProcesses -ExePath $script:Target.ExecutablePath
+        $result.Stopped | Should -BeTrue
+        $result.AlreadyStopped | Should -BeTrue
+        Should -Invoke Stop-Process -Times 0 -Exactly
+    }
+
+    It 'Closes the main window gracefully before forcing anything' {
+        $script:CloseCalled = $false
+        $script:Process = [pscustomobject]@{ Id = 4321 }
+        $script:Process | Add-Member -MemberType ScriptMethod -Name CloseMainWindow -Value {
+            $script:CloseCalled = $true
+            return $true
+        }
+        Mock Get-BraveNightlyProcesses { return @($script:Target) }
+        Mock Get-Process {
+            if (-not $script:CloseCalled) { return $script:Process }
+            return $null
+        }
+        Mock Stop-Process { param([int[]]$Id, [switch]$Force) throw 'Stop-Process must not be called on a graceful close' }
+
+        $result = Stop-BraveNightlyProcesses -ExePath $script:Target.ExecutablePath
+        $result.Stopped | Should -BeTrue
+        $result.Forced | Should -BeFalse
+        $script:CloseCalled | Should -BeTrue
+        Should -Invoke Stop-Process -Times 0 -Exactly
+    }
+
+    It 'Forces only after the grace period when the window close is not honoured' {
+        $script:ListingCalls = 0
+        $script:Process = [pscustomobject]@{ Id = 4321 }
+        $script:Process | Add-Member -MemberType ScriptMethod -Name CloseMainWindow -Value { return $false }
+        Mock Get-BraveNightlyProcesses {
+            $script:ListingCalls++
+            if ($script:ListingCalls -eq 1) { return @($script:Target) }
+            return @()
+        }
+        Mock Get-Process { return $script:Process }
+        Mock Stop-Process { param([int[]]$Id, [switch]$Force) $script:StoppedIds = @($Id) }
+
+        $result = Stop-BraveNightlyProcesses -ExePath $script:Target.ExecutablePath -GracefulTimeoutSeconds 0 -ForceTimeoutSeconds 0
+        $result.Stopped | Should -BeTrue
+        $result.Forced | Should -BeTrue
+        ($script:StoppedIds -join ',') | Should -Be '4321'
+    }
+
+    It 'Reopens Brave with the captured profile path' {
+        Mock Test-BraveNightlyRunning { return $false }
+        $script:Started = $null
+        Mock Start-Process {
+            param([string]$FilePath, [string]$ArgumentList)
+            $script:Started = [pscustomobject]@{ FilePath = $FilePath; ArgumentList = $ArgumentList }
+        }
+
+        $profile = 'C:\Users\Test\AppData\Local\BraveSoftware\Brave-Browser-Nightly\User Data'
+        (Start-BraveNightly -ExePath $script:Target.ExecutablePath -ProfilePath $profile) | Should -BeTrue
+        $script:Started.FilePath | Should -Be $script:Target.ExecutablePath
+        $script:Started.ArgumentList | Should -Be ('--user-data-dir="' + $profile + '"')
+    }
+
+    It 'Does not start a second instance when Brave is already running' {
+        Mock Test-BraveNightlyRunning { return $true }
+        Mock Start-Process { throw 'Start-Process must not be called' }
+
+        (Start-BraveNightly -ExePath $script:Target.ExecutablePath -ProfilePath $null) | Should -BeFalse
+        Should -Invoke Start-Process -Times 0 -Exactly
+    }
+}
+
+Describe 'Brave-Internal-Nightly-Updater profile path detection' {
+    BeforeEach {
+        $script:MainExe = 'C:\Program Files\BraveSoftware\Brave-Browser-Nightly\Application\brave.exe'
+        $script:UserDataRoot = 'C:\Users\Test\AppData\Local\BraveSoftware\Brave-Browser-Nightly\User Data'
+        $script:Processes = @()
+        Mock Get-NightlyLocalAppData { return 'C:\Users\Test\AppData\Local' }
+        Mock Get-CimInstance { return $script:Processes }
+    }
+
+    It 'Reads a quoted whole-token user-data-dir without truncating at the space' {
+        $script:Processes = @([pscustomobject]@{
+            ExecutablePath = $script:MainExe
+            CommandLine    = ('"C:\Program Files\BraveSoftware\Brave-Browser-Nightly\Application\brave.exe" "--user-data-dir=' + $script:UserDataRoot + '"')
+        })
+
+        (Get-BraveNightlyProfilePath -ExePath $script:MainExe) | Should -Be $script:UserDataRoot
+    }
+
+    It 'Reads a quoted value and an unquoted value' {
+        $script:Processes = @([pscustomobject]@{
+            ExecutablePath = $script:MainExe
+            CommandLine    = ('"C:\Brave\brave.exe" --user-data-dir="C:\Custom Profile"')
+        })
+        (Get-BraveNightlyProfilePath -ExePath $script:MainExe) | Should -Be 'C:\Custom Profile'
+
+        $script:Processes = @([pscustomobject]@{
+            ExecutablePath = $script:MainExe
+            CommandLine    = ('"C:\Brave\brave.exe" --user-data-dir=C:\Custom')
+        })
+        (Get-BraveNightlyProfilePath -ExePath $script:MainExe) | Should -Be 'C:\Custom'
+    }
+
+    It 'Ignores helper processes and falls back to the default profile' {
+        $script:Processes = @(
+            [pscustomobject]@{
+                ExecutablePath = $script:MainExe
+                CommandLine    = ('"C:\Brave\brave.exe" --no-startup-window')
+            },
+            [pscustomobject]@{
+                ExecutablePath = $script:MainExe
+                CommandLine    = ('"C:\Brave\brave.exe" --type=crashpad-handler "--user-data-dir=C:\Elsewhere\User Data"')
+            }
+        )
+
+        (Get-BraveNightlyProfilePath -ExePath $script:MainExe) | Should -Be $script:UserDataRoot
+    }
+
+    It 'Takes the main process path when a helper carries a different one' {
+        $script:Processes = @(
+            [pscustomobject]@{
+                ExecutablePath = $script:MainExe
+                CommandLine    = ('"C:\Brave\brave.exe" --user-data-dir="C:\Custom Profile"')
+            },
+            [pscustomobject]@{
+                ExecutablePath = $script:MainExe
+                CommandLine    = ('"C:\Brave\brave.exe" --type=renderer --user-data-dir="C:\Other Profile"')
+            }
+        )
+
+        (Get-BraveNightlyProfilePath -ExePath $script:MainExe) | Should -Be 'C:\Custom Profile'
+    }
+
+    It 'Stops when two main processes name different profile paths' {
+        $script:Processes = @(
+            [pscustomobject]@{
+                ExecutablePath = $script:MainExe
+                CommandLine    = ('"C:\Brave\brave.exe" --user-data-dir="C:\One"')
+            },
+            [pscustomobject]@{
+                ExecutablePath = $script:MainExe
+                CommandLine    = ('"C:\Brave\brave.exe" --user-data-dir="C:\Two"')
+            }
+        )
+
+        (Get-NightlyExit { Get-BraveNightlyProfilePath -ExePath $script:MainExe }) | Should -Be 8
+    }
+}
+
+Describe 'Brave-Internal-Nightly-Updater safety contracts' {
+    It 'Rejects silent installers and reports the full interactive type' {
+        $script:Text | Should -Match "(?i)silent'"
+        $script:Text | Should -Match "A silent installer was offered"
+        $script:Text | Should -Match 'silent installers are rejected and never run'
+        $script:Text | Should -Match 'silent packages are rejected'
+        # The only accepted asset is the full interactive standalone installer.
+        $script:Text | Should -Match '\$script:AssetName = ''BraveBrowserStandaloneNightlySetup\.exe'''
+        # The installer is started with exactly the five named parameters and
+        # no argument list, so no silent switch can reach it.
+        $startBlock = [regex]::Match($script:Text, '(?s)Start-Process\s*`?\s*\r?\n\s*-FilePath \$InstallerPath.*?\r?\n\s*\} catch \{').Value
+        $startBlock | Should -Not -BeNullOrEmpty
+        $startBlock | Should -Not -Match '(?i)ArgumentList|silent|verysilent|suppressmsgboxes'
+    }
+
+    It 'Keeps the full backup in Full-Backup and rotates to the newest copy' {
+        $script:Text | Should -Match 'BraveInternalNightlyUpdater\\Full-Backup'
+        $script:Text | Should -Not -Match 'BraveInternalNightlyUpdater\\Backups'
+        $script:Text | Should -Match 'function Remove-OldNightlyBackups'
+        $createdIndex = $script:Text.IndexOf('if ($backup.Created) {')
+        $rotateIndex = $script:Text.IndexOf('Remove-OldNightlyBackups -BackupRoot', $createdIndex)
+        $createdIndex | Should -BeGreaterThan 0
+        $rotateIndex | Should -BeGreaterThan $createdIndex
+        # Rotation touches only timestamped UserData_* folders.
+        $script:Text | Should -Match 'UserData_\\d\{8\}_\\d\{6\}'
+    }
+
+    It 'Backs up the profile only after the close consent and termination' {
+        $consentIndex = $script:Text.IndexOf('if (-not (Read-NightlyCloseConsent))')
+        $stopIndex = $script:Text.IndexOf('Stop-BraveNightlyProcesses -ExePath $installed.ExePath')
+        $backupIndex = $script:Text.IndexOf('Copy-BraveNightlyProfileBackup -ProfilePath')
+        $consentIndex | Should -BeGreaterThan 0
+        $stopIndex | Should -BeGreaterThan $consentIndex
+        $backupIndex | Should -BeGreaterThan $stopIndex
+    }
+
+    It 'Backs up the six critical profile files and verifies them by SHA-256' {
+        foreach ($name in @('Bookmarks', 'Bookmarks\.bak', 'Favicons', 'Favicons-journal', 'Preferences', 'Secure Preferences')) {
+            $script:Text | Should -Match ("'{0}'" -f $name)
+        }
+        $script:Text | Should -Match 'BraveInternalNightlyUpdater\\Temp-Backup'
+        $script:Text | Should -Match 'function Copy-NightlyCriticalFiles'
+        $script:Text | Should -Match 'function Test-NightlyCriticalFilesUnchanged'
+        $script:Text | Should -Match 'Get-FileHash -LiteralPath \$sourcePath -Algorithm SHA256'
+        # Verification happens after the install succeeded and before the cache is cleared.
+        $installIndex = $script:Text.IndexOf('Update completed: ')
+        $verifyIndex = $script:Text.IndexOf('Test-NightlyCriticalFilesUnchanged -Manifest', $installIndex)
+        $cacheIndex = $script:Text.IndexOf('Clear-NightlyCache', $installIndex)
+        $installIndex | Should -BeGreaterThan 0
+        $verifyIndex | Should -BeGreaterThan $installIndex
+        $cacheIndex | Should -BeGreaterThan $verifyIndex
+    }
+
+    It 'Deletes the temporary critical-file copy only after a verified check' {
+        $verifyIndex = $script:Text.IndexOf('if ($criticalCheck.Verified) {')
+        $removeIndex = $script:Text.IndexOf('Remove-NightlyCriticalBackup -Root', $verifyIndex)
+        $warnIndex = $script:Text.IndexOf('could not be proven unchanged', $verifyIndex)
+        $verifyIndex | Should -BeGreaterThan 0
+        $removeIndex | Should -BeGreaterThan $verifyIndex
+        $warnIndex | Should -BeGreaterThan $removeIndex
+        # The temporary copy is never removed on the failure path.
+        $script:Text | Should -Match 'the temporary backup was kept for manual comparison'
+    }
+}
+
+Describe 'Brave-Internal-Nightly-Updater backup rotation and critical files' {
+    It 'Places the full backup under Full-Backup with a timestamped folder' {
+        Mock Get-NightlyLocalAppData { return $TestDrive }
+        $path = Get-BraveNightlyBackupPath -ProfilePath (Join-Path $TestDrive 'profile') -Timestamp (Get-Date '2026-12-09T10:00:00')
+        $path | Should -Match 'Full-Backup'
+        $path | Should -Match 'UserData_20261209_100000'
+    }
+
+    It 'Rotates only timestamped UserData folders and keeps the new backup' {
+        $root = Join-Path $TestDrive 'Full-Backup'
+        $old = Join-Path $root 'UserData_20260101_000000'
+        $current = Join-Path $root 'UserData_20260102_000000'
+        $foreign = Join-Path $root 'KeepMe_20260101_000000'
+        foreach ($dir in @($old, $current, $foreign)) {
+            $null = New-Item -ItemType Directory -Path $dir -Force
+        }
+        $file = Join-Path $root 'notes.txt'
+        Set-Content -LiteralPath $file -Value 'keep'
+
+        Remove-OldNightlyBackups -BackupRoot $root -CurrentDestination $current
+
+        Test-Path -LiteralPath $old | Should -BeFalse
+        Test-Path -LiteralPath $current | Should -BeTrue
+        Test-Path -LiteralPath $foreign | Should -BeTrue
+        Test-Path -LiteralPath $file | Should -BeTrue
+    }
+
+    It 'Rejects a silent asset even when it is the exact requested name' {
+        $silent = New-NightlyAsset -Name 'BraveBrowserStandaloneSilentNightlySetup.exe'
+        $release = New-NightlyRelease -Assets @($silent)
+        $exit = Get-NightlyExit {
+            Select-NightlyInstallerAsset -Release $release -Version '1.103.9' -AssetName 'BraveBrowserStandaloneSilentNightlySetup.exe'
+        }
+        $exit | Should -Be 4
+    }
+
+    It 'Copies the critical files, records SHA-256 and proves them unchanged' {
+        $profile = Join-Path $TestDrive 'profile'
+        $defaultDir = Join-Path $profile 'Default'
+        $null = New-Item -ItemType Directory -Path $defaultDir -Force
+        Set-Content -LiteralPath (Join-Path $defaultDir 'Bookmarks') -Value 'bookmark-data'
+        Set-Content -LiteralPath (Join-Path $defaultDir 'Preferences') -Value 'prefs-data'
+        Mock Get-NightlyLocalAppData { return $TestDrive }
+
+        $manifest = Copy-NightlyCriticalFiles -ProfilePath $profile
+        $manifest | Should -HaveCount 6
+
+        $bookmarks = $manifest | Where-Object Name -eq 'Bookmarks'
+        $bookmarks.ExistedBefore | Should -BeTrue
+        $bookmarks.Sha256 | Should -Be (Get-FileHash -LiteralPath (Join-Path $defaultDir 'Bookmarks') -Algorithm SHA256).Hash
+        Test-Path -LiteralPath $bookmarks.BackupPath | Should -BeTrue
+
+        $absent = $manifest | Where-Object Name -eq 'Bookmarks.bak'
+        $absent.ExistedBefore | Should -BeFalse
+
+        $check = Test-NightlyCriticalFilesUnchanged -Manifest $manifest
+        $check.Verified | Should -BeTrue
+        $check.Problems | Should -BeNullOrEmpty
+    }
+
+    It 'Reports a changed or newly appeared critical file instead of staying silent' {
+        $profile = Join-Path $TestDrive 'profile'
+        $defaultDir = Join-Path $profile 'Default'
+        $null = New-Item -ItemType Directory -Path $defaultDir -Force
+        Set-Content -LiteralPath (Join-Path $defaultDir 'Bookmarks') -Value 'before'
+        Mock Get-NightlyLocalAppData { return $TestDrive }
+
+        $manifest = Copy-NightlyCriticalFiles -ProfilePath $profile
+        Set-Content -LiteralPath (Join-Path $defaultDir 'Bookmarks') -Value 'changed'
+        $changed = Test-NightlyCriticalFilesUnchanged -Manifest $manifest
+        $changed.Verified | Should -BeFalse
+        ($changed.Problems -join ' ') | Should -Match 'Bookmarks'
+
+        # A file that was absent before installation but exists afterwards is a change too.
+        Set-Content -LiteralPath (Join-Path $defaultDir 'Bookmarks') -Value 'before'
+        Set-Content -LiteralPath (Join-Path $defaultDir 'Bookmarks.bak') -Value 'new'
+        $appeared = Test-NightlyCriticalFilesUnchanged -Manifest $manifest
+        $appeared.Verified | Should -BeFalse
+        ($appeared.Problems -join ' ') | Should -Match 'Bookmarks\.bak'
+    }
+
+    It 'Removes the temporary critical-file copy on request and clears the cache contents after the run' {
+        $tempRoot = Join-Path $TestDrive 'Temp-Backup'
+        $null = New-Item -ItemType Directory -Path $tempRoot -Force
+        Set-Content -LiteralPath (Join-Path $tempRoot 'Preferences') -Value 'copy'
+
+        Remove-NightlyCriticalBackup -Root $tempRoot
+        Test-Path -LiteralPath $tempRoot | Should -BeFalse
+
+        $cache = Join-Path $TestDrive 'Cache'
+        $null = New-Item -ItemType Directory -Path (Join-Path $cache 'sub') -Force
+        Set-Content -LiteralPath (Join-Path $cache 'installer.exe') -Value 'x'
+        Set-Content -LiteralPath (Join-Path $cache 'sub\old.txt') -Value 'x'
+        $originalCache = $script:CacheRoot
+        $script:CacheRoot = $cache
+        try {
+            Clear-NightlyCache
+            Test-Path -LiteralPath $cache | Should -BeTrue
+            @(Get-ChildItem -LiteralPath $cache -Force) | Should -HaveCount 0
+        } finally {
+            $script:CacheRoot = $originalCache
+        }
+    }
+}
+
+Describe 'Brave-Internal-Nightly-Updater version handling' {
+    It 'Normalizes the Chromium-prefixed Windows file version' {
+        ConvertTo-BraveVersion '159.1.103.9' | Should -Be '1.103.9'
+        ConvertTo-BraveVersion '1.103.9' | Should -Be '1.103.9'
+        ConvertTo-BraveVersion '1.103.9.0' | Should -Be '1.103.9'
+        ConvertTo-BraveVersion '1.103.9.5' | Should -Be '1.103.9.5'
+        ConvertTo-BraveVersion 'not-a-version' | Should -BeNullOrEmpty
+    }
+
+    It 'Extracts a version prefix from metadata text' {
+        Get-NightlyVersionPrefix '159.1.103.9' | Should -Be '1.103.9'
+        Get-NightlyVersionPrefix '1.103.9 (Chromium 159.0.1.2)' | Should -Be '1.103.9'
+        Get-NightlyVersionPrefix '' | Should -BeNullOrEmpty
+    }
+
+    It 'Compares numerically, not lexicographically' {
+        Compare-NightlyVersion '1.103.10' '1.103.9' | Should -Be 1
+        Compare-NightlyVersion '1.103.9' '1.103.10' | Should -Be -1
+        Compare-NightlyVersion '1.103.9' '1.103.9' | Should -Be 0
+        Compare-NightlyVersion 'bad' '1.103.9' | Should -BeNullOrEmpty
+    }
+
+    It 'Chooses update, current, rollback and unknown actions' {
+        Get-NightlyAction '1.103.9' '1.103.10' | Should -Be 'Update'
+        Get-NightlyAction '1.103.9' '1.103.9' | Should -Be 'Current'
+        Get-NightlyAction '1.103.10' '1.103.9' | Should -Be 'Rollback'
+        Get-NightlyAction 'bad' '1.103.9' | Should -Be 'Unknown'
+    }
+
+    It 'Accepts only a clean version response' {
+        Get-NightlyVersionFromText ([char]0xFEFF + "1.103.9`r`n") | Should -Be '1.103.9'
+        Get-NightlyVersionFromText '<html>1.103.9</html>' | Should -BeNullOrEmpty
+        Get-NightlyVersionFromText '1.103' | Should -BeNullOrEmpty
+        Get-NightlyVersionFromText '' | Should -BeNullOrEmpty
+    }
+
+    It 'Does not mistake a Stable executable for Nightly' {
+        Test-BraveNightlyProductName 'Brave Browser Nightly' | Should -BeTrue
+        Test-BraveNightlyProductName 'Brave Nightly' | Should -BeTrue
+        Test-BraveNightlyProductName 'Brave Nightly Beta' | Should -BeFalse
+        Test-BraveNightlyProductName 'Brave Nightly Dev' | Should -BeFalse
+        Test-BraveNightlyProductName 'Brave Origin Nightly' | Should -BeFalse
+        Test-BraveNightlyProductName 'Brave Stable' | Should -BeFalse
+    }
+
+    It 'Requires the Brave publisher string' {
+        Test-BravePublisher 'Brave Software, Inc.' | Should -BeTrue
+        Test-BravePublisher 'Brave Software Inc' | Should -BeTrue
+        Test-BravePublisher 'Other Company' | Should -BeFalse
+        Test-BravePublisher '' | Should -BeFalse
+    }
+}
+
+Describe 'Brave-Internal-Nightly-Updater integrity gates' {
+    It 'Parses only sha256 digests and sidecar files with a safe name' {
+        Get-Sha256FromDigest ('sha256:' + ('A' * 64)) | Should -Be ('a' * 64)
+        Get-Sha256FromDigest 'sha256:abc' | Should -BeNullOrEmpty
+        Get-Sha256FromDigest 'md5:abc' | Should -BeNullOrEmpty
+
+        $sidecar = ConvertFrom-Sha256Sidecar (('A' * 64) + '  BraveBrowserStandaloneNightlySetup_159_1_103_9.exe')
+        $sidecar.Hash | Should -Be ('a' * 64)
+        $sidecar.FileName | Should -Be 'BraveBrowserStandaloneNightlySetup_159_1_103_9.exe'
+        ConvertFrom-Sha256Sidecar (('A' * 64) + '  OtherSetup.exe') | Should -BeNullOrEmpty
+        ConvertFrom-Sha256Sidecar 'not a sidecar' | Should -BeNullOrEmpty
+    }
+
+    It 'Accepts only the official HTTPS release URL' {
+        Test-NightlyInstallerUrl 'https://github.com/brave/brave-browser/releases/download/v1.103.9/BraveBrowserStandaloneNightlySetup.exe' '1.103.9' $script:AssetName | Should -BeTrue
+        Test-NightlyInstallerUrl 'http://github.com/brave/brave-browser/releases/download/v1.103.9/BraveBrowserStandaloneNightlySetup.exe' '1.103.9' $script:AssetName | Should -BeFalse
+        Test-NightlyInstallerUrl 'https://github.com/evil/repo/releases/download/v1.103.9/BraveBrowserStandaloneNightlySetup.exe' '1.103.9' $script:AssetName | Should -BeFalse
+        Test-NightlyInstallerUrl 'https://github.com/brave/brave-browser/releases/download/v1.103.8/BraveBrowserStandaloneNightlySetup.exe' '1.103.9' $script:AssetName | Should -BeFalse
+        Test-NightlyInstallerUrl 'https://github.com/brave/brave-browser/releases/download/v1.103.9/BraveBrowserNightlySetup.exe' '1.103.9' $script:AssetName | Should -BeFalse
+        Test-NightlyInstallerUrl 'https://github.com/brave/brave-browser/releases/download/v1.103.9/BraveBrowserStandaloneNightlySetup.exe?x=1' '1.103.9' $script:AssetName | Should -BeFalse
+    }
+
+    It 'Accepts only 40-character SHA-1 thumbprints' {
+        ConvertTo-BraveThumbprint ('ab' * 20) | Should -Be ('AB' * 20)
+        ConvertTo-BraveThumbprint ([char]0xFEFF + ('ab' * 20)) | Should -Be ('AB' * 20)
+        ConvertTo-BraveThumbprint ('ab' * 16) | Should -BeNullOrEmpty
+        ConvertTo-BraveThumbprint 'zz' * 20 | Should -BeNullOrEmpty
+    }
+
+    It 'Parses the DisplayIcon path with and without an icon index' {
+        Get-ExecutableFromDisplayIcon 'C:\Program Files\BraveSoftware\Brave-Browser-Nightly\Application\brave.exe,4' | Should -Be 'C:\Program Files\BraveSoftware\Brave-Browser-Nightly\Application\brave.exe'
+        Get-ExecutableFromDisplayIcon '"C:\Path With Space\brave.exe",0' | Should -Be 'C:\Path With Space\brave.exe'
+        Get-ExecutableFromDisplayIcon '' | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Brave-Internal-Nightly-Updater release selection' {
+    It 'Selects exactly one full offline installer' {
+        $asset = New-NightlyAsset $script:AssetName
+        $release = New-NightlyRelease -Assets @($asset, (New-NightlyAsset ($script:AssetName + '.sha256')))
+        $selected = Select-NightlyInstallerAsset -Release $release -Version '1.103.9' -AssetName $script:AssetName
+        $selected.name | Should -Be $script:AssetName
+    }
+
+    It 'Accepts a Nightly release regardless of the pre-release flag' {
+        $asset = New-NightlyAsset $script:AssetName
+        foreach ($flag in @($true, $false)) {
+            $release = New-NightlyRelease -Prerelease $flag -Assets @($asset)
+            $selected = Select-NightlyInstallerAsset -Release $release -Version '1.103.9' -AssetName $script:AssetName
+            $selected.name | Should -Be $script:AssetName
+        }
+    }
+
+    It 'Rejects a wrong tag, draft or mismatched name' {
+        $asset = New-NightlyAsset $script:AssetName
+        (Get-NightlyExit { Select-NightlyInstallerAsset -Release (New-NightlyRelease -Tag 'v1.103.8' -Assets @($asset)) -Version '1.103.9' -AssetName $script:AssetName }) | Should -Be 4
+        (Get-NightlyExit { Select-NightlyInstallerAsset -Release (New-NightlyRelease -Draft $true -Assets @($asset)) -Version '1.103.9' -AssetName $script:AssetName }) | Should -Be 4
+        (Get-NightlyExit { Select-NightlyInstallerAsset -Release (New-NightlyRelease -Name 'Brave v1.103.9' -Assets @($asset)) -Version '1.103.9' -AssetName $script:AssetName }) | Should -Be 4
+    }
+
+    It 'Rejects duplicate, missing, pending, online-only and origin assets' {
+        $asset = New-NightlyAsset $script:AssetName
+        (Get-NightlyExit { Select-NightlyInstallerAsset -Release (New-NightlyRelease -Assets @()) -Version '1.103.9' -AssetName $script:AssetName }) | Should -Be 4
+        (Get-NightlyExit { Select-NightlyInstallerAsset -Release (New-NightlyRelease -Assets @($asset, $asset)) -Version '1.103.9' -AssetName $script:AssetName }) | Should -Be 4
+        (Get-NightlyExit { Select-NightlyInstallerAsset -Release (New-NightlyRelease -Assets @((New-NightlyAsset 'BraveBrowserNightlySetup.exe'))) -Version '1.103.9' -AssetName $script:AssetName }) | Should -Be 4
+        (Get-NightlyExit { Select-NightlyInstallerAsset -Release (New-NightlyRelease -Assets @((New-NightlyAsset $script:AssetName -State 'new'))) -Version '1.103.9' -AssetName $script:AssetName }) | Should -Be 4
+        (Get-NightlyExit { Select-NightlyInstallerAsset -Release (New-NightlyRelease -Assets @((New-NightlyAsset $script:AssetName -Size 0))) -Version '1.103.9' -AssetName $script:AssetName }) | Should -Be 4
+        (Get-NightlyExit { Select-NightlyInstallerAsset -Release (New-NightlyRelease -Assets @((New-NightlyAsset $script:AssetName -Url 'https://github.com/brave/brave-browser/releases/download/v1.103.9/BraveOriginSetup.exe'))) -Version '1.103.9' -AssetName $script:AssetName }) | Should -Be 4
+    }
+}
+
+Describe 'Brave-Internal-Nightly-Updater hash resolution' {
+    It 'Cross-checks API digest and sidecar, then uses the shared value' {
+        function Invoke-NightlyRequest {
+            param([string]$Uri, [int]$TimeoutSec = 30, [int]$MaxAttempts = 3, [hashtable]$Headers = @{})
+            [pscustomobject]@{
+                StatusCode = 200
+                Content    = (('b' * 64) + '  BraveBrowserStandaloneNightlySetup_159_1_103_9.exe')
+                Headers    = @{}
+            }
+        }
+        $asset = New-NightlyAsset $script:AssetName -Digest ('sha256:' + ('b' * 64))
+        $release = New-NightlyRelease -Assets @($asset, (New-NightlyAsset ($script:AssetName + '.sha256')))
+        $hashInfo = Get-NightlyExpectedHash -Release $release -Asset $asset -Version '1.103.9'
+        $hashInfo.Hash | Should -Be ('b' * 64)
+        $hashInfo.ApiHash | Should -Be ('b' * 64)
+        $hashInfo.SidecarHash | Should -Be ('b' * 64)
+        $hashInfo.SidecarPresent | Should -BeTrue
+    }
+
+    It 'Uses the API digest when no sidecar is published' {
+        $asset = New-NightlyAsset $script:AssetName -Digest ('sha256:' + ('c' * 64))
+        $hashInfo = Get-NightlyExpectedHash -Release (New-NightlyRelease -Assets @($asset)) -Asset $asset -Version '1.103.9'
+        $hashInfo.Hash | Should -Be ('c' * 64)
+        $hashInfo.SidecarPresent | Should -BeFalse
+    }
+
+    It 'Blocks a malformed digest, a mismatch and a missing hash source' {
+        $bad = New-NightlyAsset $script:AssetName -Digest 'sha256:abc'
+        (Get-NightlyExit { Get-NightlyExpectedHash -Release (New-NightlyRelease -Assets @($bad)) -Asset $bad -Version '1.103.9' }) | Should -Be 5
+
+        function Invoke-NightlyRequest {
+            param([string]$Uri, [int]$TimeoutSec = 30, [int]$MaxAttempts = 3, [hashtable]$Headers = @{})
+            [pscustomobject]@{ StatusCode = 200; Content = (('d' * 64) + '  BraveBrowserStandaloneNightlySetup_159_1_103_9.exe'); Headers = @{} }
+        }
+        $api = New-NightlyAsset $script:AssetName -Digest ('sha256:' + ('e' * 64))
+        $release = New-NightlyRelease -Assets @($api, (New-NightlyAsset ($script:AssetName + '.sha256')))
+        (Get-NightlyExit { Get-NightlyExpectedHash -Release $release -Asset $api -Version '1.103.9' }) | Should -Be 5
+
+        $none = New-NightlyAsset $script:AssetName -Digest ''
+        (Get-NightlyExit { Get-NightlyExpectedHash -Release (New-NightlyRelease -Assets @($none)) -Asset $none -Version '1.103.9' }) | Should -Be 5
+    }
+
+    It 'Requires at least one official thumbprint source' {
+        function Invoke-NightlyRequest {
+            param([string]$Uri, [int]$TimeoutSec = 30, [int]$MaxAttempts = 3, [hashtable]$Headers = @{})
+            if ($Uri -eq $script:MainThumbprintUrl) { return [pscustomobject]@{ StatusCode = 200; Content = ('ab' * 20); Headers = @{} } }
+            if ($Uri -eq $script:AltThumbprintUrl) { return [pscustomobject]@{ StatusCode = 200; Content = ('cd' * 20); Headers = @{} } }
+            throw 'unexpected'
+        }
+        $thumbprints = @(Get-BraveThumbprints)
+        $thumbprints.Count | Should -Be 2
+        $thumbprints | Should -Contain ('AB' * 20)
+        $thumbprints | Should -Contain ('CD' * 20)
+
+        function Invoke-NightlyRequest {
+            param([string]$Uri, [int]$TimeoutSec = 30, [int]$MaxAttempts = 3, [hashtable]$Headers = @{})
+            if ($Uri -eq $script:MainThumbprintUrl) { return [pscustomobject]@{ StatusCode = 200; Content = ('ab' * 20); Headers = @{} } }
+            throw '404'
+        }
+        @(Get-BraveThumbprints).Count | Should -Be 1
+
+        function Invoke-NightlyRequest {
+            param([string]$Uri, [int]$TimeoutSec = 30, [int]$MaxAttempts = 3, [hashtable]$Headers = @{})
+            throw '404'
+        }
+        (Get-NightlyExit { Get-BraveThumbprints }) | Should -Be 5
+    }
+
+    It 'Requires a valid signature from a published Brave certificate' {
+        function Get-AuthenticodeSignature {
+            param([string]$LiteralPath)
+            $script:SignatureResult
+        }
+        $script:SignatureResult = [pscustomobject]@{
+            Status            = 'Valid'
+            SignerCertificate = [pscustomobject]@{ Thumbprint = ('ab' * 20); Subject = 'CN=Brave' }
+        }
+        (Get-BraveSignatureEvidence -Path 'C:\dummy.exe' -Thumbprints @(('AB' * 20))).Valid | Should -BeTrue
+
+        $script:SignatureResult = [pscustomobject]@{
+            Status            = 'Valid'
+            SignerCertificate = [pscustomobject]@{ Thumbprint = ('ef' * 20); Subject = 'CN=Other' }
+        }
+        (Get-BraveSignatureEvidence -Path 'C:\dummy.exe' -Thumbprints @(('AB' * 20))).Valid | Should -BeFalse
+
+        $script:SignatureResult = [pscustomobject]@{ Status = 'HashMismatch'; SignerCertificate = $null }
+        (Get-BraveSignatureEvidence -Path 'C:\dummy.exe' -Thumbprints @(('AB' * 20))).Valid | Should -BeFalse
+    }
+
+    It 'Verifies size, SHA-256 and signature on a real file' {
+        $root = New-ProbeDirectory
+        try {
+            $file = Join-Path $root 'installer.exe'
+            [IO.File]::WriteAllBytes($file, [byte[]](1, 2, 3, 4, 5))
+            $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+
+            function Get-BraveSignatureEvidence {
+                param([string]$Path, [string[]]$Thumbprints)
+                [pscustomobject]@{ Valid = $true; Message = 'ok'; Thumbprint = '' }
+            }
+            (Test-NightlyInstallerFile -Path $file -Size 5 -Sha256 $hash -Thumbprints @(('ab' * 20))).Valid | Should -BeTrue
+            (Test-NightlyInstallerFile -Path $file -Size 4 -Sha256 $hash -Thumbprints @(('ab' * 20))).Valid | Should -BeFalse
+            (Test-NightlyInstallerFile -Path $file -Size 5 -Sha256 ('0' * 64) -Thumbprints @(('ab' * 20))).Valid | Should -BeFalse
+
+            function Get-BraveSignatureEvidence {
+                param([string]$Path, [string[]]$Thumbprints)
+                [pscustomobject]@{ Valid = $false; Message = 'bad signature'; Thumbprint = '' }
+            }
+            (Test-NightlyInstallerFile -Path $file -Size 5 -Sha256 $hash -Thumbprints @(('ab' * 20))).Valid | Should -BeFalse
+        } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+Describe 'Brave-Internal-Nightly-Updater installation detection' {
+    It 'Reads and normalizes the installed executable metadata' {
+        $root = New-ProbeDirectory
+        try {
+            $fake = Join-Path $root 'brave.exe'
+            [IO.File]::WriteAllBytes($fake, [byte[]](1, 2, 3, 4))
+            function Get-NightlyFileVersionInfo {
+                param([string]$Path)
+                [pscustomobject]@{
+                    ProductName     = 'Brave Browser Nightly'
+                    FileDescription = 'Brave Browser Nightly'
+                    CompanyName     = 'Brave Software, Inc.'
+                    ProductVersion  = '159.1.103.9'
+                    FileVersion     = '159.1.103.9'
+                }
+            }
+            function Get-PeArchitecture { param([string]$Path) return 'x64' }
+
+            $installed = Read-BraveNightlyExecutable -Path $fake -RegistryDisplayName 'Brave Nightly' -RegistryVersion '159.1.103.9' -RegistryPublisher 'Brave Software Inc'
+            $installed.Version | Should -Be '1.103.9'
+            $installed.Architecture | Should -Be 'x64'
+            $installed.CompanyName | Should -Be 'Brave Software, Inc.'
+        } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'Rejects a Stable executable even when the registry name says Nightly' {
+        $root = New-ProbeDirectory
+        try {
+            $fake = Join-Path $root 'brave.exe'
+            [IO.File]::WriteAllBytes($fake, [byte[]](1, 2, 3, 4))
+            function Get-NightlyFileVersionInfo {
+                param([string]$Path)
+                [pscustomobject]@{
+                    ProductName     = 'Brave'
+                    FileDescription = 'Brave'
+                    CompanyName     = 'Brave Software, Inc.'
+                    ProductVersion  = '1.85.111'
+                    FileVersion     = '1.85.111'
+                }
+            }
+            function Get-PeArchitecture { param([string]$Path) return 'x64' }
+            Read-BraveNightlyExecutable -Path $fake -RegistryDisplayName 'Brave Nightly' -RegistryVersion '1.85.111' -RegistryPublisher 'Brave Software Inc' | Should -BeNullOrEmpty
+        } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'Rejects x86 and conflicting registry versions' {
+        $root = New-ProbeDirectory
+        try {
+            $fake = Join-Path $root 'brave.exe'
+            [IO.File]::WriteAllBytes($fake, [byte[]](1, 2, 3, 4))
+            function Get-NightlyFileVersionInfo {
+                param([string]$Path)
+                [pscustomobject]@{
+                    ProductName     = 'Brave Browser Nightly'
+                    FileDescription = 'Brave Browser Nightly'
+                    CompanyName     = 'Brave Software, Inc.'
+                    ProductVersion  = '159.1.103.9'
+                    FileVersion     = '159.1.103.9'
+                }
+            }
+            function Get-PeArchitecture { param([string]$Path) return 'x86' }
+            (Get-NightlyExit { Read-BraveNightlyExecutable -Path $fake -RegistryDisplayName 'Brave Nightly' -RegistryVersion '159.1.103.9' -RegistryPublisher 'Brave Software Inc' }) | Should -Be 8
+
+            function Get-PeArchitecture { param([string]$Path) return 'x64' }
+            (Get-NightlyExit { Read-BraveNightlyExecutable -Path $fake -RegistryDisplayName 'Brave Nightly' -RegistryVersion '159.1.103.7' -RegistryPublisher 'Brave Software Inc' }) | Should -Be 8
+        } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'Copies a profile backup only to an unused destination and measures it' {
+        $root = New-ProbeDirectory
+        $profile = Join-Path $root 'User Data'
+        $null = New-Item -ItemType Directory -Path (Join-Path $profile 'Default') -Force
+        [IO.File]::WriteAllText((Join-Path $profile 'Local State'), 'state')
+        [IO.File]::WriteAllText((Join-Path $profile 'Default\Preferences'), 'prefs')
+        try {
+            function Get-NightlyLocalAppData { return $root }
+            $backup = Get-BraveNightlyBackupPath -ProfilePath $profile -Timestamp ([datetime]'2026-12-06 12:34:56')
+            (Split-Path -Leaf $backup) | Should -Be 'UserData_20261206_123456'
+
+            $result = Copy-BraveNightlyProfileBackup -ProfilePath $profile -Destination $backup
+            $result.Created | Should -BeTrue
+            [IO.File]::ReadAllText((Join-Path $backup 'Default\Preferences')) | Should -Be 'prefs'
+            [IO.File]::ReadAllText((Join-Path $profile 'Default\Preferences')) | Should -Be 'prefs'
+
+            (Copy-BraveNightlyProfileBackup -ProfilePath $profile -Destination $backup).Created | Should -BeFalse
+        } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'Detects only processes from the Nightly install directory' {
+        $target = 'C:\Program Files\BraveSoftware\Brave-Browser-Nightly\Application\brave.exe'
+        function Get-CimInstance {
+            param([string]$ClassName, [string]$Filter)
+            $script:Processes
+        }
+
+        $script:Processes = @([pscustomobject]@{ ExecutablePath = $target; Name = 'brave.exe' })
+        @(Get-BraveNightlyProcesses -ExePath $target).Count | Should -Be 1
+
+        $script:Processes = @([pscustomobject]@{ ExecutablePath = 'C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe'; Name = 'brave.exe' })
+        @(Get-BraveNightlyProcesses -ExePath $target).Count | Should -Be 0
+
+        $script:Processes = @([pscustomobject]@{ ExecutablePath = 'C:\Program Files\BraveSoftware\Brave-Browser-Nightly\Application\brave_crashpad_handler.exe'; Name = 'brave_crashpad_handler.exe' })
+        @(Get-BraveNightlyProcesses -ExePath $target).Count | Should -Be 1
+
+        $script:Processes = @([pscustomobject]@{ ExecutablePath = ''; Name = 'brave.exe' })
+        @(Get-BraveNightlyProcesses -ExePath $target).Count | Should -Be 1
+    }
+}
+
+Describe 'Brave-Internal-Nightly-Updater post-install verification' {
+    It 'Accepts the target version and unchanged install path' {
+        $root = New-ProbeDirectory
+        try {
+            $profile = Join-Path $root 'User Data'
+            $null = New-Item -ItemType Directory -Path $profile -Force
+            [IO.File]::WriteAllText((Join-Path $profile 'Local State'), 'state')
+
+            function Start-Process {
+                param([string]$FilePath, [string]$WorkingDirectory, [switch]$PassThru, [switch]$Wait)
+                [pscustomobject]@{ ExitCode = 0 }
+            }
+            function Wait-NightlyInstalledVersion {
+                param([string]$TargetVersion, [int]$TimeoutSeconds = 90)
+                $script:AfterInstall
+            }
+
+            $installed = [pscustomobject]@{
+                ExePath        = 'C:\Program Files\BraveSoftware\Brave-Browser-Nightly\Application\brave.exe'
+                InstallDir     = 'C:\Program Files\BraveSoftware\Brave-Browser-Nightly\Application'
+                Version        = '1.103.7'
+                Architecture   = 'x64'
+                ProfilePath    = $profile
+                ProfileExisted = $true
+            }
+            $script:AfterInstall = [pscustomobject]@{
+                ExePath        = $installed.ExePath
+                InstallDir     = $installed.InstallDir
+                Version        = '1.103.9'
+                Architecture   = 'x64'
+                ProfilePath    = $profile
+                ProfileExisted = $true
+            }
+
+            $result = Install-NightlyPackage -InstallerPath 'C:\cache\setup.exe' -Installed $installed -TargetVersion '1.103.9'
+            $result.Installed.Version | Should -Be '1.103.9'
+
+            $script:AfterInstall = [pscustomobject]@{
+                ExePath        = $installed.ExePath
+                InstallDir     = 'C:\Other\Application'
+                Version        = '1.103.9'
+                Architecture   = 'x64'
+                ProfilePath    = $profile
+                ProfileExisted = $true
+            }
+            (Get-NightlyExit { Install-NightlyPackage -InstallerPath 'C:\cache\setup.exe' -Installed $installed -TargetVersion '1.103.9' }) | Should -Be 7
+        } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'Fails post-install verification when the target version is missing' {
+        $root = New-ProbeDirectory
+        try {
+            function Start-Process {
+                param([string]$FilePath, [string]$WorkingDirectory, [switch]$PassThru, [switch]$Wait)
+                [pscustomobject]@{ ExitCode = 0 }
+            }
+            function Wait-NightlyInstalledVersion {
+                param([string]$TargetVersion, [int]$TimeoutSeconds = 90)
+                return $null
+            }
+            $installed = [pscustomobject]@{
+                ExePath        = 'C:\Program Files\BraveSoftware\Brave-Browser-Nightly\Application\brave.exe'
+                InstallDir     = 'C:\Program Files\BraveSoftware\Brave-Browser-Nightly\Application'
+                Version        = '1.103.7'
+                Architecture   = 'x64'
+                ProfilePath    = $null
+                ProfileExisted = $false
+            }
+            (Get-NightlyExit { Install-NightlyPackage -InstallerPath 'C:\cache\setup.exe' -Installed $installed -TargetVersion '1.103.9' }) | Should -Be 7
+        } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}

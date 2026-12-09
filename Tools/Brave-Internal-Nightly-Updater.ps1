@@ -1,0 +1,2100 @@
+﻿<#
+.SYNOPSIS
+    User-triggered updater for Brave Internal Nightly (Windows x64).
+
+.DESCRIPTION
+    This script works only when the user runs it. It never creates a service,
+    scheduled task, or background loop.
+
+    Flow:
+      1. Detects the installed Brave Nightly installation read-only.
+      2. Reads the Internal Nightly version from versions.brave.com.
+      3. Compares versions numerically; it installs neither the same version
+         nor an older one (no rollback).
+      4. Verifies the full release record and the full installer on GitHub.
+      5. Downloads the package and verifies SHA-256 and Authenticode.
+      6. Never installs without user consent.
+      7. If Brave Nightly is running, asks for explicit consent to close it
+         for this run, closes it gracefully first, and reopens it after the
+         operation when it was running at the start.
+      8. Re-verifies version, path, product, and profile after installation.
+
+    It does not write to Omaha records, the registry, the hosts file, or the
+    user profile. It never self-elevates. It never closes the browser without
+    explicit consent for that run; that consent covers only the current
+    invocation and grants no standing termination authority.
+
+.PARAMETER Check
+    Dry-run mode: compares installed and Internal versions, inspects the
+    GitHub release, and shows the plan; downloads nothing and installs nothing.
+
+.PARAMETER LogPath
+    Log file opened by the launcher. When omitted, the script creates its own
+    log under Logs\Brave-Internal-Nightly-Updater.
+
+.EXAMPLE
+    powershell -NoProfile -File Tools\Brave-Internal-Nightly-Updater.ps1 -Check
+
+.EXAMPLE
+    powershell -NoProfile -File Tools\Brave-Internal-Nightly-Updater.ps1
+
+.NOTES
+    Exit codes:
+      0  Success, already current, or check completed
+      1  Environment error (log, cache, missing environment variable)
+      2  User cancelled, the browser stayed open, or it could not be closed
+      3  Network, version source, or version parse error
+      4  GitHub release, asset, or download URL error
+      5  Integrity or Authenticode verification error
+      6  Installer start error
+      7  Post-install verification error
+      8  Installed Nightly missing, ambiguous, or not x64
+      9  Rollback attempt blocked
+#>
+
+#Requires -Version 5.1
+
+[CmdletBinding()]
+param(
+    [switch]$Check,
+    [string]$LogPath
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+# Product messages default to English; Scripts/Config.ini with Language=TR
+# switches them to Turkish through the shared resolver.
+. (Join-Path $PSScriptRoot '..\Scripts\Get-ProjectText.ps1')
+
+# Windows PowerShell 5.1 can pick legacy TLS versions by default.
+# Enable TLS 1.2 at process level only; do not touch system settings.
+try {
+    $currentProtocol = [Net.ServicePointManager]::SecurityProtocol
+    if (($currentProtocol -band [Net.SecurityProtocolType]::Tls12) -eq 0) {
+        [Net.ServicePointManager]::SecurityProtocol = $currentProtocol -bor [Net.SecurityProtocolType]::Tls12
+    }
+} catch {
+    # PowerShell 7 ignores this setting; failure is not critical.
+}
+
+$script:ScriptName = 'Brave-Internal-Nightly-Updater'
+$script:VersionUrl = 'https://versions.brave.com/latest/internal/nightly-windows-x64.version'
+$script:GitHubApiBase = 'https://api.github.com/repos/brave/brave-browser/releases/tags/'
+$script:AssetName = 'BraveBrowserStandaloneNightlySetup.exe'
+$script:MainThumbprintUrl = 'https://brave-browser-downloads.s3.brave.com/latest/main-windows-authenticode-cert-thumbprint.txt'
+$script:AltThumbprintUrl = 'https://brave-browser-downloads.s3.brave.com/latest/alt-windows-authenticode-cert-thumbprint.txt'
+$script:LogFile = $null
+$script:LogWriteFailed = $false
+$script:LogEncoding = New-Object System.Text.UTF8Encoding -ArgumentList $false
+$script:CacheRoot = $null
+$script:StartedAt = Get-Date
+
+$script:ExitSuccess = 0
+$script:ExitEnvironment = 1
+$script:ExitCancelled = 2
+$script:ExitNetwork = 3
+$script:ExitRelease = 4
+$script:ExitIntegrity = 5
+$script:ExitInstall = 6
+$script:ExitPostInstall = 7
+$script:ExitDetection = 8
+$script:ExitRollback = 9
+
+function Write-Log {
+    param(
+        [string]$Message,
+        [ValidateSet('INFO', 'STEP', 'OK', 'WARN', 'ERROR', 'DEBUG')]
+        [string]$Level = 'INFO'
+    )
+
+    $timestamp = Get-Date -Format 'HH:mm:ss'
+    $tagged = ($Level -eq 'WARN' -or $Level -eq 'ERROR')
+    $line = if ($tagged) { "[$timestamp] [$Level] $Message" } else { "[$timestamp] $Message" }
+
+    $color = switch ($Level) {
+        'STEP'  { 'Cyan' }
+        'OK'    { 'Green' }
+        'WARN'  { 'Yellow' }
+        'ERROR' { 'Red' }
+        'DEBUG' { 'DarkGray' }
+        default { 'Gray' }
+    }
+
+    Write-Host $line -ForegroundColor $color
+
+    if ($script:LogFile) {
+        try {
+            [IO.File]::AppendAllText(
+                $script:LogFile,
+                ($line + [Environment]::NewLine),
+                $script:LogEncoding
+            )
+        } catch {
+            $script:LogWriteFailed = $true
+            Write-Host (T "[WARN] Log write failed: $($_.Exception.Message)" "[WARN] Günlüğe yazılamadı: $($_.Exception.Message)") -ForegroundColor Yellow
+        }
+    }
+}
+
+function Initialize-NightlyLog {
+    param([string]$RequestedLogPath)
+
+    if ($RequestedLogPath) {
+        try {
+            $resolved = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RequestedLogPath)
+            $directory = [IO.Path]::GetDirectoryName($resolved)
+            if ($directory -and -not (Test-Path -LiteralPath $directory)) {
+                $null = New-Item -ItemType Directory -Path $directory -Force
+            }
+            if (-not (Test-Path -LiteralPath $resolved)) {
+                [IO.File]::WriteAllBytes($resolved, [byte[]](0xEF, 0xBB, 0xBF))
+            }
+            $script:LogFile = $resolved
+            return
+        } catch {
+            Write-Host (T "[ERROR] Log file could not be opened: $($_.Exception.Message)" "[ERROR] Günlük dosyası açılamadı: $($_.Exception.Message)") -ForegroundColor Red
+            exit $script:ExitEnvironment
+        }
+    }
+
+    $projectRoot = Split-Path -Parent $PSScriptRoot
+    $logDirectory = Join-Path $projectRoot 'Logs\Brave-Internal-Nightly-Updater'
+    $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+    $logFile = Join-Path $logDirectory ("{0}_{1}.txt" -f $script:ScriptName, $stamp)
+
+    try {
+        if (-not (Test-Path -LiteralPath $logDirectory)) {
+            $null = New-Item -ItemType Directory -Path $logDirectory -Force
+        }
+        if (Test-Path -LiteralPath $logFile) {
+            $logFile = Join-Path $logDirectory ("{0}_{1}_{2}.txt" -f $script:ScriptName, $stamp, $PID)
+        }
+        [IO.File]::WriteAllBytes($logFile, [byte[]](0xEF, 0xBB, 0xBF))
+
+        $indexPath = Join-Path $logDirectory 'index.txt'
+        if (-not (Test-Path -LiteralPath $indexPath)) {
+            [IO.File]::WriteAllText(
+                $indexPath,
+                ("Script: {0} - Dir: {1} - Created: {2}{3}" -f $script:ScriptName, $logDirectory, $stamp, [Environment]::NewLine),
+                $script:LogEncoding
+            )
+        }
+        [IO.File]::AppendAllText(
+            $indexPath,
+            ("{0} {1}{2}" -f $stamp, $logFile, [Environment]::NewLine),
+            $script:LogEncoding
+        )
+
+        $script:LogFile = $logFile
+    } catch {
+        Write-Host (T "[ERROR] Log folder could not be created: $($_.Exception.Message)" "[ERROR] Günlük klasörü oluşturulamadı: $($_.Exception.Message)") -ForegroundColor Red
+        exit $script:ExitEnvironment
+    }
+}
+
+function Stop-Nightly {
+    param(
+        [string]$Message,
+        [int]$Code = 1
+    )
+
+    $exception = New-Object System.Exception($Message)
+    $exception.Data['NightlyExitCode'] = $Code
+    throw $exception
+}
+
+function Get-NightlyLocalAppData {
+    $value = $env:LOCALAPPDATA
+    if ([string]::IsNullOrWhiteSpace($value)) {
+        $value = [Environment]::GetFolderPath('LocalApplicationData')
+    }
+    if ([string]::IsNullOrWhiteSpace($value)) { return $null }
+    return $value
+}
+
+function ConvertTo-BraveVersion {
+    param([string]$Version)
+
+    if ([string]::IsNullOrWhiteSpace($Version)) { return $null }
+    $value = $Version.Trim()
+    if ($value -notmatch '^\d+\.\d+\.\d+(?:\.\d+)?$') { return $null }
+
+    try {
+        $parts = @($value.Split('.') | ForEach-Object { [int]$_ })
+    } catch {
+        return $null
+    }
+
+    # Brave prefixes the Windows file version with the Chromium major version:
+    # 159.1.103.9 -> Brave 1.103.9. The first component is the Chromium prefix when greater than 1.
+    if ($parts.Count -eq 4) {
+        if ($parts[0] -gt 1) {
+            return ('{0}.{1}.{2}' -f $parts[1], $parts[2], $parts[3])
+        }
+        if ($parts[3] -eq 0) {
+            return ('{0}.{1}.{2}' -f $parts[0], $parts[1], $parts[2])
+        }
+    }
+
+    return ($parts -join '.')
+}
+
+function ConvertTo-NightlyVersionParts {
+    param([string]$Version)
+
+    $normalized = ConvertTo-BraveVersion -Version $Version
+    if (-not $normalized) { return $null }
+
+    try {
+        $parts = @($normalized.Split('.') | ForEach-Object { [int]$_ })
+    } catch {
+        return $null
+    }
+    while ($parts.Count -lt 4) { $parts += 0 }
+    return ,$parts
+}
+
+function Compare-NightlyVersion {
+    param(
+        [string]$Left,
+        [string]$Right
+    )
+
+    $leftParts = ConvertTo-NightlyVersionParts -Version $Left
+    $rightParts = ConvertTo-NightlyVersionParts -Version $Right
+    if ($null -eq $leftParts -or $null -eq $rightParts) { return $null }
+
+    for ($i = 0; $i -lt 4; $i++) {
+        if ($leftParts[$i] -lt $rightParts[$i]) { return -1 }
+        if ($leftParts[$i] -gt $rightParts[$i]) { return 1 }
+    }
+    return 0
+}
+
+function Get-NightlyAction {
+    param(
+        [string]$Installed,
+        [string]$Available
+    )
+
+    $comparison = Compare-NightlyVersion -Left $Available -Right $Installed
+    if ($null -eq $comparison) { return 'Unknown' }
+    if ($comparison -gt 0) { return 'Update' }
+    if ($comparison -eq 0) { return 'Current' }
+    return 'Rollback'
+}
+
+function Get-NightlyVersionFromText {
+    param([string]$Text)
+
+    if ($null -eq $Text) { return $null }
+    $value = $Text.TrimStart([char]0xFEFF).Trim()
+    if ($value -notmatch '^\d+\.\d+\.\d+(?:\.\d+)?$') { return $null }
+    return (ConvertTo-BraveVersion -Version $value)
+}
+
+function Get-NightlyVersionPrefix {
+    param([string]$Text)
+
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
+    $match = [regex]::Match($Text, '^\s*(\d+\.\d+\.\d+(?:\.\d+)?)')
+    if (-not $match.Success) { return $null }
+    return (ConvertTo-BraveVersion -Version $match.Groups[1].Value)
+}
+
+function Test-BraveNightlyProductName {
+    param([string]$Name)
+
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $false }
+    if ($Name -notmatch '(?i)\bBrave\b') { return $false }
+    if ($Name -notmatch '(?i)\bNightly\b') { return $false }
+    if ($Name -match '(?i)\bOrigin\b') { return $false }
+    if ($Name -match '(?i)\b(Beta|Dev|Developer|Stable|Release)\b') { return $false }
+    return $true
+}
+
+function Test-BravePublisher {
+    param([string]$CompanyName)
+
+    if ([string]::IsNullOrWhiteSpace($CompanyName)) { return $false }
+    return ($CompanyName -match '(?i)Brave\s+Software')
+}
+
+function Test-SameWindowsPath {
+    param(
+        [string]$Left,
+        [string]$Right
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Left) -or [string]::IsNullOrWhiteSpace($Right)) { return $false }
+    try {
+        $normalizedLeft = [IO.Path]::GetFullPath($Left).TrimEnd('\')
+        $normalizedRight = [IO.Path]::GetFullPath($Right).TrimEnd('\')
+        return [string]::Equals($normalizedLeft, $normalizedRight, [StringComparison]::OrdinalIgnoreCase)
+    } catch {
+        return $false
+    }
+}
+
+function Get-PeArchitecture {
+    param([string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return 'Missing' }
+
+    $stream = $null
+    $reader = $null
+    try {
+        $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        if ($stream.Length -lt 0x40) { return 'Unknown' }
+
+        $reader = New-Object IO.BinaryReader($stream)
+        $stream.Position = 0x3C
+        $peOffset = $reader.ReadInt32()
+        if ($peOffset -lt 0 -or ($peOffset + 6) -gt $stream.Length) { return 'Unknown' }
+
+        $stream.Position = $peOffset
+        $signature = $reader.ReadUInt32()
+        if ($signature -ne 0x00004550) { return 'Unknown' }
+
+        $machine = $reader.ReadUInt16()
+        switch ($machine) {
+            0x014c { return 'x86' }
+            0x8664 { return 'x64' }
+            0xAA64 { return 'ARM64' }
+            0x01c4 { return 'ARM' }
+            default { return 'Unknown' }
+        }
+    } catch {
+        return 'Unknown'
+    } finally {
+        if ($reader) { $reader.Dispose() }
+        elseif ($stream) { $stream.Dispose() }
+    }
+}
+
+function Get-Sha256FromDigest {
+    param([string]$Digest)
+
+    if ([string]::IsNullOrWhiteSpace($Digest)) { return $null }
+    $match = [regex]::Match($Digest.Trim(), '^sha256:([0-9a-fA-F]{64})$')
+    if (-not $match.Success) { return $null }
+    return $match.Groups[1].Value.ToLowerInvariant()
+}
+
+function ConvertFrom-Sha256Sidecar {
+    param([string]$Text)
+
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
+    $match = [regex]::Match($Text.Trim(), '^([0-9a-fA-F]{64})[ \t]+\*?([^\r\n]+)$')
+    if (-not $match.Success) { return $null }
+
+    $fileName = [IO.Path]::GetFileName($match.Groups[2].Value.Trim())
+    if ($fileName -cnotmatch '^BraveBrowserStandaloneNightlySetup(?:_\d+(?:_\d+)*)?\.exe$') { return $null }
+
+    return [pscustomobject]@{
+        Hash     = $match.Groups[1].Value.ToLowerInvariant()
+        FileName = $fileName
+    }
+}
+
+function Test-NightlyInstallerUrl {
+    param(
+        [string]$Url,
+        [string]$Version,
+        [string]$AssetName
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Url)) { return $false }
+    try {
+        $uri = [Uri]$Url
+    } catch {
+        return $false
+    }
+
+    if (-not $uri.IsAbsoluteUri) { return $false }
+    if ($uri.Scheme -cne 'https') { return $false }
+    if ($uri.Host -cne 'github.com') { return $false }
+    if ($uri.Port -ne 443) { return $false }
+    if ($uri.UserInfo) { return $false }
+
+    $expectedPath = '/brave/brave-browser/releases/download/v' + $Version + '/' + $AssetName
+    if ($uri.AbsolutePath -cne $expectedPath) { return $false }
+    if ($uri.Query -or $uri.Fragment) { return $false }
+
+    return $true
+}
+
+function ConvertTo-BraveThumbprint {
+    param([string]$Value)
+
+    # The values Brave publishes are 40-character SHA-1 thumbprints;
+    # the same algorithm as Get-AuthenticodeSignature.SignerCertificate.Thumbprint.
+    # 32-character MD5 values are never compared against this field.
+    if ([string]::IsNullOrWhiteSpace($Value)) { return $null }
+    $thumbprint = $Value.TrimStart([char]0xFEFF).Trim().ToUpperInvariant()
+    if ($thumbprint -notmatch '^[0-9A-F]{40}$') { return $null }
+    return $thumbprint
+}
+
+function Get-HttpStatusCode {
+    param($ErrorRecord)
+
+    if ($null -eq $ErrorRecord -or $null -eq $ErrorRecord.Exception) { return $null }
+    $response = $null
+    try { $response = $ErrorRecord.Exception.Response } catch { return $null }
+    if ($null -eq $response) { return $null }
+
+    try {
+        if ($response.StatusCode -is [int]) { return [int]$response.StatusCode }
+        return [int]$response.StatusCode.value__
+    } catch {
+        return $null
+    }
+}
+
+function Invoke-NightlyRequest {
+    param(
+        [string]$Uri,
+        [int]$TimeoutSec = 30,
+        [int]$MaxAttempts = 3,
+        [hashtable]$Headers = @{}
+    )
+
+    try {
+        $parsed = [Uri]$Uri
+        if ($parsed.Scheme -cne 'https') {
+            throw (T "Only HTTPS requests are supported: $Uri" "Yalnızca HTTPS istekleri desteklenir: $Uri")
+        }
+    } catch {
+        throw
+    }
+
+    $attempt = 0
+    while ($attempt -lt $MaxAttempts) {
+        $attempt++
+        try {
+            $response = Invoke-WebRequest `
+                -Uri $Uri `
+                -UseBasicParsing `
+                -TimeoutSec $TimeoutSec `
+                -Headers $Headers `
+                -Method Get `
+                -ErrorAction Stop
+
+            $content = $response.Content
+            if ($content -is [byte[]]) {
+                $content = [Text.Encoding]::UTF8.GetString($content)
+            }
+
+            return [pscustomobject]@{
+                StatusCode = [int]$response.StatusCode
+                Content    = [string]$content
+                Headers    = $response.Headers
+            }
+        } catch {
+            $status = Get-HttpStatusCode -ErrorRecord $_
+            $retryable = $false
+            if ($null -eq $status) { $retryable = $true }
+            elseif ($status -in @(408, 429, 500, 502, 503, 504)) { $retryable = $true }
+
+            if (-not $retryable -or $attempt -ge $MaxAttempts) {
+                $statusText = if ($null -eq $status) { (T 'none' 'yok') } else { [string]$status }
+                $exception = New-Object System.Exception(
+                    (T ("HTTP request failed: {0} (status: {1})" -f $_.Exception.Message, $statusText) ("HTTP isteği başarısız: {0} (durum: {1})" -f $_.Exception.Message, $statusText))
+                )
+                $exception.Data['HttpStatus'] = $status
+                throw $exception
+            }
+
+            $delay = 2 * $attempt
+            if ($status -eq 429) {
+                $retryAfter = $null
+                try {
+                    $value = $_.Exception.Response.Headers['Retry-After']
+                    if ($value) { $retryAfter = [int]$value }
+                } catch {
+                    $retryAfter = $null
+                }
+                if ($retryAfter -and $retryAfter -gt 0 -and $retryAfter -le 10) { $delay = $retryAfter }
+            }
+
+            $statusValue = if ($null -eq $status) { (T 'none' 'yok') } else { $status }
+            Write-Log (T `
+                ('Transient network error (status: {0}); retrying in {1} seconds.' -f $statusValue, $delay) `
+                ('Geçici ağ hatası (durum: {0}); {1} saniye sonra yeniden denenecek.' -f $statusValue, $delay)) 'WARN'
+            Start-Sleep -Seconds $delay
+        }
+    }
+}
+
+function Get-InternalNightlyVersion {
+    try {
+        $response = Invoke-NightlyRequest -Uri $script:VersionUrl -TimeoutSec 30 -MaxAttempts 3 -Headers @{
+            'Cache-Control' = 'no-cache'
+            'Pragma'        = 'no-cache'
+        }
+    } catch {
+        Stop-Nightly (T ("Internal version source could not be reached: " + $_.Exception.Message) ("Internal sürüm kaynağına ulaşılamadı: " + $_.Exception.Message)) $script:ExitNetwork
+    }
+
+    $version = Get-NightlyVersionFromText -Text $response.Content
+    if (-not $version) {
+        $preview = ([string]$response.Content).Trim()
+        if ($preview.Length -gt 120) { $preview = $preview.Substring(0, 120) + '...' }
+        Stop-Nightly (T ("Internal version response is invalid: '" + $preview + "'") ("Internal sürüm yanıtı geçersiz: '" + $preview + "'")) $script:ExitNetwork
+    }
+
+    return $version
+}
+
+function Get-NightlyRelease {
+    param([string]$Version)
+
+    $uri = $script:GitHubApiBase + 'v' + [Uri]::EscapeDataString($Version)
+    $headers = @{
+        Accept                 = 'application/vnd.github+json'
+        'User-Agent'           = 'Maintenance-Scripts-Brave-Update'
+        'X-GitHub-Api-Version' = '2026-03-10'
+    }
+
+    try {
+        $response = Invoke-NightlyRequest -Uri $uri -TimeoutSec 30 -MaxAttempts 3 -Headers $headers
+    } catch {
+        $status = $null
+        if ($_.Exception.Data.Contains('HttpStatus')) { $status = $_.Exception.Data['HttpStatus'] }
+        if ($status -eq 403 -or $status -eq 429) {
+            Stop-Nightly (T 'GitHub API rate limit reached or the request was rejected. Try again later.' 'GitHub API erişim sınırına ulaşıldı veya istek reddedildi. Daha sonra yeniden deneyin.') $script:ExitRelease
+        }
+        if ($status -eq 404) {
+            Stop-Nightly (T ("No release tagged v" + $Version + " was found on GitHub.") ("GitHub üzerinde v" + $Version + " etiketli sürüm bulunamadı.")) $script:ExitRelease
+        }
+        Stop-Nightly (T ("GitHub release record could not be reached: " + $_.Exception.Message) ("GitHub sürüm kaydına ulaşılamadı: " + $_.Exception.Message)) $script:ExitRelease
+    }
+
+    try {
+        return ($response.Content | ConvertFrom-Json)
+    } catch {
+        Stop-Nightly (T ("GitHub release response could not be read as JSON: " + $_.Exception.Message) ("GitHub sürüm yanıtı JSON olarak okunamadı: " + $_.Exception.Message)) $script:ExitRelease
+    }
+}
+
+function Select-NightlyInstallerAsset {
+    param(
+        $Release,
+        [string]$Version,
+        [string]$AssetName
+    )
+
+    if ($null -eq $Release) { Stop-Nightly (T 'GitHub release record is empty.' 'GitHub sürüm kaydı boş.') $script:ExitRelease }
+
+    $expectedTag = 'v' + $Version
+    if ([string]$Release.tag_name -cne $expectedTag) {
+        Stop-Nightly (T ("GitHub tag mismatch. Expected: {0}; got: {1}" -f $expectedTag, $Release.tag_name) ("GitHub etiketi uyuşmuyor. Beklenen: {0}; gelen: {1}" -f $expectedTag, $Release.tag_name)) $script:ExitRelease
+    }
+    if ($Release.draft -ne $false) {
+        Stop-Nightly (T 'The GitHub release is a draft; installation is not allowed.' 'GitHub sürümü taslak (draft) durumunda; kuruluma izin verilmez.') $script:ExitRelease
+    }
+    # The pre-release flag is not required: Brave marks some Nightly releases
+    # as pre-release and others not, while the tag, the Nightly release name
+    # and the exact full-installer asset below remain the same. Verification
+    # therefore relies on those fields, never on the flag.
+
+    $namePattern = '^Nightly\s+v?' + [regex]::Escape($Version) + '(?=\s|\(|$)'
+    if ([string]$Release.name -notmatch $namePattern) {
+        Stop-Nightly (T ("GitHub release name does not match the Nightly expectation: '" + [string]$Release.name + "'") ("GitHub sürüm adı Nightly beklentisiyle uyuşmuyor: '" + [string]$Release.name + "'")) $script:ExitRelease
+    }
+
+    $assets = @($Release.assets)
+    $nameMatches = @($assets | Where-Object { [string]$_.name -ceq $AssetName })
+    if ($nameMatches.Count -ne 1) {
+        $similar = @(
+            $assets |
+                Where-Object { [string]$_.name -match '(?i)Standalone.*Nightly.*Setup\.exe$' } |
+                ForEach-Object { [string]$_.name }
+        )
+        $similarText = if ($similar.Count -gt 0) { (T ' Similar files: ' ' Benzer dosyalar: ') + ($similar -join ', ') } else { '' }
+        Stop-Nightly (T `
+            ("The full installer '{0}' had to appear exactly once; found: {1}.{2}" -f $AssetName, $nameMatches.Count, $similarText) `
+            ("Tam kurulum paketi '{0}' tam olarak bir kez bulunmalıydı; bulunan: {1}.{2}" -f $AssetName, $nameMatches.Count, $similarText)) $script:ExitRelease
+    }
+
+    $asset = $nameMatches[0]
+    if ([string]$asset.name -cmatch '(?i)silent') {
+        Stop-Nightly (T ("A silent installer was offered ('{0}'); silent setups are never used because they can skip the interactive consent. Only the full interactive installer is accepted." -f [string]$asset.name) ("Sessiz (silent) bir kurulum paketi sunuldu ('{0}'); etkileşimli onayı atlayabildiği için sessiz kurulumlar asla kullanılmaz. Yalnızca tam etkileşimli kurulum paketi kabul edilir." -f [string]$asset.name)) $script:ExitRelease
+    }
+    if ([string]$asset.state -cne 'uploaded') {
+        Stop-Nightly (T ("The installer has not finished uploading (state: " + [string]$asset.state + ").") ("Kurulum paketi henüz tam yüklenmemiş (state: " + [string]$asset.state + ").")) $script:ExitRelease
+    }
+    if ([long]$asset.size -le 0) {
+        Stop-Nightly (T 'The installer size is invalid.' 'Kurulum paketi boyutu geçersiz.') $script:ExitRelease
+    }
+    if (-not (Test-NightlyInstallerUrl -Url ([string]$asset.browser_download_url) -Version $Version -AssetName $AssetName)) {
+        Stop-Nightly (T ("The installer download URL does not belong to the official GitHub release: " + [string]$asset.browser_download_url) ("Kurulum paketi indirme adresi resmî GitHub sürümüne ait değil: " + [string]$asset.browser_download_url)) $script:ExitRelease
+    }
+
+    return $asset
+}
+
+function Get-NightlyExpectedHash {
+    param(
+        $Release,
+        $Asset,
+        [string]$Version
+    )
+
+    $digestText = [string]$Asset.digest
+    $apiHash = $null
+    if (-not [string]::IsNullOrWhiteSpace($digestText)) {
+        $apiHash = Get-Sha256FromDigest -Digest $digestText
+        if (-not $apiHash) {
+            Stop-Nightly (T ("The GitHub API digest field is not in the expected sha256:<64 hex> form: '" + $digestText + "'") ("GitHub API digest alanı beklenen sha256:<64 hex> biçiminde değil: '" + $digestText + "'")) $script:ExitIntegrity
+        }
+    }
+
+    $sidecarName = $script:AssetName + '.sha256'
+    $sidecarMatches = @($Release.assets | Where-Object { [string]$_.name -ceq $sidecarName })
+    $sidecarHash = $null
+
+    if ($sidecarMatches.Count -gt 1) {
+        Stop-Nightly (T 'More than one .sha256 sidecar exists for the same version.' 'Aynı sürümde birden fazla .sha256 yan dosyası var.') $script:ExitIntegrity
+    }
+    if ($sidecarMatches.Count -eq 1) {
+        $sidecar = $sidecarMatches[0]
+        if ([string]$sidecar.state -cne 'uploaded') {
+            Stop-Nightly (T 'The SHA-256 sidecar has not finished uploading.' 'SHA-256 yan dosyası henüz tam yüklenmemiş.') $script:ExitIntegrity
+        }
+        if ([long]$sidecar.size -le 0) {
+            Stop-Nightly (T 'The SHA-256 sidecar size is invalid.' 'SHA-256 yan dosyası boyutu geçersiz.') $script:ExitIntegrity
+        }
+        if (-not (Test-NightlyInstallerUrl -Url ([string]$sidecar.browser_download_url) -Version $Version -AssetName $sidecarName)) {
+            Stop-Nightly (T 'The SHA-256 sidecar download URL does not belong to the official GitHub release.' 'SHA-256 yan dosyasının indirme adresi resmî GitHub sürümüne ait değil.') $script:ExitIntegrity
+        }
+
+        try {
+            $sidecarResponse = Invoke-NightlyRequest -Uri ([string]$sidecar.browser_download_url) -TimeoutSec 30 -MaxAttempts 3
+        } catch {
+            Stop-Nightly (T ("The SHA-256 sidecar could not be downloaded: " + $_.Exception.Message) ("SHA-256 yan dosyası indirilemedi: " + $_.Exception.Message)) $script:ExitIntegrity
+        }
+
+        $parsed = ConvertFrom-Sha256Sidecar -Text $sidecarResponse.Content
+        if ($null -eq $parsed) {
+            Stop-Nightly (T 'The SHA-256 sidecar is malformed or belongs to a different file.' 'SHA-256 yan dosyası beklenen biçimde değil veya yanlış dosyaya ait.') $script:ExitIntegrity
+        }
+        $sidecarHash = $parsed.Hash
+    }
+
+    if ($apiHash -and $sidecarHash -and $apiHash -cne $sidecarHash) {
+        Stop-Nightly (T 'The GitHub API digest and the .sha256 sidecar do not match.' 'GitHub API digest değeri ile .sha256 yan dosyası uyuşmuyor.') $script:ExitIntegrity
+    }
+
+    $expected = $apiHash
+    if (-not $expected) { $expected = $sidecarHash }
+    if (-not $expected) {
+        Stop-Nightly (T 'No SHA-256 verification was found for the installer; installation is not allowed.' 'Kurulum paketi için SHA-256 doğrulaması bulunamadı; kuruluma izin verilmez.') $script:ExitIntegrity
+    }
+
+    return [pscustomobject]@{
+        Hash           = $expected
+        ApiHash        = $apiHash
+        SidecarHash    = $sidecarHash
+        SidecarPresent = ($sidecarMatches.Count -eq 1)
+    }
+}
+
+function Get-BraveThumbprints {
+    $values = @()
+    $errors = @()
+
+    foreach ($uri in @($script:MainThumbprintUrl, $script:AltThumbprintUrl)) {
+        try {
+            $response = Invoke-NightlyRequest -Uri $uri -TimeoutSec 30 -MaxAttempts 2
+            $values += $response.Content
+        } catch {
+            $errors += ("{0}: {1}" -f $uri, $_.Exception.Message)
+        }
+    }
+
+    $thumbprints = @()
+    foreach ($value in $values) {
+        $thumbprint = ConvertTo-BraveThumbprint -Value $value
+        if (-not $thumbprint) {
+            Stop-Nightly (T ("The Brave signature thumbprint source is not in the expected 40-character SHA-1 form: '" + ([string]$value).Trim() + "'") ("Brave imza parmak izi kaynağı beklenen 40 karakterlik SHA-1 biçiminde değil: '" + ([string]$value).Trim() + "'")) $script:ExitIntegrity
+        }
+        $thumbprints += $thumbprint
+    }
+
+    $thumbprints = @($thumbprints | Sort-Object -Unique)
+    if ($thumbprints.Count -eq 0) {
+        $detail = if ($errors.Count -gt 0) { (T ' Detail: ' ' Ayrıntı: ') + ($errors -join ' | ') } else { '' }
+        Stop-Nightly ((T 'Brave official signature thumbprints could not be retrieved.' 'Brave resmî imza parmak izleri alınamadı.') + $detail) $script:ExitIntegrity
+    }
+
+    return $thumbprints
+}
+
+function Get-BraveSignatureEvidence {
+    param(
+        [string]$Path,
+        [string[]]$Thumbprints
+    )
+
+    try {
+        $signature = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
+    } catch {
+        return [pscustomobject]@{
+            Valid      = $false
+            Status     = 'Error'
+            Thumbprint = ''
+            Subject    = ''
+            Message    = $_.Exception.Message
+        }
+    }
+
+    $thumbprint = ''
+    $subject = ''
+    if ($signature.SignerCertificate) {
+        if ($signature.SignerCertificate.Thumbprint) {
+            $thumbprint = $signature.SignerCertificate.Thumbprint.ToUpperInvariant()
+        }
+        $subject = [string]$signature.SignerCertificate.Subject
+    }
+
+    $thumbprintMatches = ($Thumbprints -contains $thumbprint)
+    $valid = ($signature.Status -eq 'Valid') -and $thumbprintMatches
+
+    $message = if ($signature.Status -ne 'Valid') {
+        (T ('Signature status: ' + [string]$signature.Status) ('İmza durumu: ' + [string]$signature.Status))
+    } elseif (-not $thumbprintMatches) {
+        (T 'The signature certificate does not match the official Brave thumbprints.' 'İmza sertifikası Brave resmî parmak izleriyle eşleşmiyor.')
+    } else {
+        (T 'The signature is valid and matches the official Brave certificate.' 'İmza geçerli ve Brave resmî sertifikasıyla eşleşiyor.')
+    }
+
+    return [pscustomobject]@{
+        Valid      = $valid
+        Status     = [string]$signature.Status
+        Thumbprint = $thumbprint
+        Subject    = $subject
+        Message    = $message
+    }
+}
+
+function Get-FileSha256 {
+    param([string]$Path)
+
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+}
+
+function Test-NightlyInstallerFile {
+    param(
+        [string]$Path,
+        [long]$Size,
+        [string]$Sha256,
+        [string[]]$Thumbprints
+    )
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        return [pscustomobject]@{ Valid = $false; Reason = (T 'File not found.' 'Dosya bulunamadı.'); Signature = $null }
+    }
+
+    $item = Get-Item -LiteralPath $Path
+    if ($item.Length -ne $Size) {
+        return [pscustomobject]@{ Valid = $false; Reason = (T ("Size mismatch: {0} / {1}" -f $item.Length, $Size) ("Boyut uyuşmuyor: {0} / {1}" -f $item.Length, $Size)); Signature = $null }
+    }
+
+    try {
+        $actualHash = Get-FileSha256 -Path $Path
+    } catch {
+        return [pscustomobject]@{ Valid = $false; Reason = ((T 'SHA-256 could not be computed: ' 'SHA-256 hesaplanamadı: ') + $_.Exception.Message); Signature = $null }
+    }
+
+    if ($actualHash -cne $Sha256) {
+        return [pscustomobject]@{ Valid = $false; Reason = (T 'SHA-256 mismatch.' 'SHA-256 uyuşmuyor.'); Signature = $null }
+    }
+
+    $signature = Get-BraveSignatureEvidence -Path $Path -Thumbprints $Thumbprints
+    if (-not $signature.Valid) {
+        return [pscustomobject]@{ Valid = $false; Reason = $signature.Message; Signature = $signature }
+    }
+
+    return [pscustomobject]@{ Valid = $true; Reason = (T 'File size, SHA-256, and Authenticode verified.' 'Dosya boyutu, SHA-256 ve Authenticode doğrulandı.'); Signature = $signature }
+}
+
+function Get-NightlyInstaller {
+    param(
+        $Asset,
+        [string]$Version,
+        [string]$Sha256,
+        [string[]]$Thumbprints
+    )
+
+    $localAppData = Get-NightlyLocalAppData
+    if (-not $localAppData) {
+        Stop-Nightly (T 'LOCALAPPDATA was not found; the cache location cannot be determined.' 'LOCALAPPDATA bulunamadı; önbellek konumu belirlenemiyor.') $script:ExitEnvironment
+    }
+
+    $script:CacheRoot = Join-Path $localAppData 'BraveInternalNightlyUpdater\Cache'
+    try {
+        if (-not (Test-Path -LiteralPath $script:CacheRoot)) {
+            $null = New-Item -ItemType Directory -Path $script:CacheRoot -Force
+        }
+    } catch {
+        Stop-Nightly (T ("The cache folder could not be created: " + $_.Exception.Message) ("Önbellek klasörü oluşturulamadı: " + $_.Exception.Message)) $script:ExitEnvironment
+    }
+
+    $fileName = 'BraveBrowserStandaloneNightlySetup_{0}.exe' -f $Version
+    $finalPath = Join-Path $script:CacheRoot $fileName
+    $partialPath = $finalPath + '.part'
+
+    if (Test-Path -LiteralPath $partialPath) {
+        Remove-Item -LiteralPath $partialPath -Force -ErrorAction SilentlyContinue
+    }
+
+    if (Test-Path -LiteralPath $finalPath) {
+        $cached = Test-NightlyInstallerFile -Path $finalPath -Size ([long]$Asset.size) -Sha256 $Sha256 -Thumbprints $Thumbprints
+        if ($cached.Valid) {
+            Write-Log ((T 'Cached package re-verified: ' 'Önbellekteki paket yeniden doğrulandı: ') + $finalPath) 'OK'
+            return $finalPath
+        }
+        Write-Log ((T 'Cached package is invalid (' 'Önbellekteki paket geçersiz (') + $cached.Reason + (T '); deleting.' '); siliniyor.')) 'WARN'
+        Remove-Item -LiteralPath $finalPath -Force -ErrorAction SilentlyContinue
+    }
+
+    Write-Log ((T 'Downloading: ' 'İndiriliyor: ') + $fileName) 'STEP'
+    Write-Log ((T 'URL: ' 'Adres: ') + [string]$Asset.browser_download_url) 'DEBUG'
+
+    $downloadError = $null
+    try {
+        Invoke-WebRequest `
+            -Uri ([string]$Asset.browser_download_url) `
+            -OutFile $partialPath `
+            -UseBasicParsing `
+            -TimeoutSec 1800 `
+            -ErrorAction Stop
+    } catch {
+        $downloadError = $_
+    }
+
+    if ($downloadError) {
+        if (Test-Path -LiteralPath $partialPath) {
+            Remove-Item -LiteralPath $partialPath -Force -ErrorAction SilentlyContinue
+        }
+        Stop-Nightly (T ("The package could not be downloaded: " + $downloadError.Exception.Message) ("Paket indirilemedi: " + $downloadError.Exception.Message)) $script:ExitNetwork
+    }
+
+    if (-not (Test-Path -LiteralPath $partialPath -PathType Leaf)) {
+        Stop-Nightly (T 'The download produced no file.' 'İndirme işlemi bir dosya oluşturmadı.') $script:ExitNetwork
+    }
+
+    $downloaded = Test-NightlyInstallerFile -Path $partialPath -Size ([long]$Asset.size) -Sha256 $Sha256 -Thumbprints $Thumbprints
+    if (-not $downloaded.Valid) {
+        Remove-Item -LiteralPath $partialPath -Force -ErrorAction SilentlyContinue
+        Stop-Nightly (T ("The downloaded package could not be verified: " + $downloaded.Reason) ("İndirilen paket doğrulanamadı: " + $downloaded.Reason)) $script:ExitIntegrity
+    }
+
+    try {
+        Move-Item -LiteralPath $partialPath -Destination $finalPath -Force
+    } catch {
+        Remove-Item -LiteralPath $partialPath -Force -ErrorAction SilentlyContinue
+        Stop-Nightly (T ("The verified package could not be moved into the cache: " + $_.Exception.Message) ("Doğrulanmış paket önbelleğe taşınamadı: " + $_.Exception.Message)) $script:ExitIntegrity
+    }
+
+    Write-Log (T 'Package downloaded and all integrity checks passed.' 'Paket indirildi ve bütünlük kontrolleri geçti.') 'OK'
+    return $finalPath
+}
+
+function Clear-NightlyCache {
+    # The job is done: the verified installer is no longer needed. Only the
+    # contents of the updater's own cache folder are removed; the folder
+    # itself stays so a failed later run can still reuse it.
+    if (-not $script:CacheRoot) { return }
+    if (-not (Test-Path -LiteralPath $script:CacheRoot -PathType Container)) { return }
+
+    $cleared = $true
+    foreach ($child in @(Get-ChildItem -LiteralPath $script:CacheRoot -Force -ErrorAction SilentlyContinue)) {
+        try {
+            Remove-Item -LiteralPath $child.FullName -Recurse -Force -ErrorAction Stop
+        } catch {
+            $cleared = $false
+            Write-Log ((T 'A cached file could not be removed: ' 'Önbellekteki bir dosya kaldırılamadı: ') + $_.Exception.Message) 'WARN'
+        }
+    }
+    if ($cleared) {
+        Write-Log ((T 'Cache cleared after the completed run: ' 'Koşu tamamlandıktan sonra önbellek temizlendi: ') + $script:CacheRoot) 'OK'
+    }
+}
+
+function Get-BraveNightlyRegistryEntries {
+    $roots = @(
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
+        'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+    )
+
+    $entries = @()
+    foreach ($root in $roots) {
+        if (-not (Test-Path -LiteralPath $root)) { continue }
+        foreach ($key in @(Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue)) {
+            $properties = $null
+            try {
+                $properties = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction Stop
+            } catch {
+                continue
+            }
+
+            if (-not (Test-BraveNightlyProductName -Name ([string]$properties.DisplayName))) { continue }
+
+            $entries += [pscustomobject]@{
+                DisplayName     = [string]$properties.DisplayName
+                DisplayVersion  = [string]$properties.DisplayVersion
+                Publisher       = [string]$properties.Publisher
+                InstallLocation = [string]$properties.InstallLocation
+                DisplayIcon     = [string]$properties.DisplayIcon
+                KeyPath         = [string]$key.PSPath
+            }
+        }
+    }
+
+    return $entries
+}
+
+function Get-ExecutableFromDisplayIcon {
+    param([string]$DisplayIcon)
+
+    if ([string]::IsNullOrWhiteSpace($DisplayIcon)) { return $null }
+    $value = $DisplayIcon.Trim()
+
+    if ($value.StartsWith('"')) {
+        $end = $value.IndexOf('"', 1)
+        if ($end -gt 1) { return $value.Substring(1, $end - 1) }
+    }
+
+    $comma = $value.LastIndexOf(',')
+    if ($comma -gt 0) { $value = $value.Substring(0, $comma) }
+    return $value.Trim()
+}
+
+function Get-NightlyFileVersionInfo {
+    param([string]$Path)
+
+    return [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
+}
+
+function Read-BraveNightlyExecutable {
+    param(
+        [string]$Path,
+        [string]$RegistryDisplayName,
+        [string]$RegistryVersion,
+        [string]$RegistryPublisher
+    )
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+
+    $info = $null
+    try {
+        $info = Get-NightlyFileVersionInfo -Path $Path
+    } catch {
+        return $null
+    }
+
+    $productName = [string]$info.ProductName
+    $fileDescription = [string]$info.FileDescription
+    $companyName = [string]$info.CompanyName
+    $productVersion = Get-NightlyVersionPrefix -Text ([string]$info.ProductVersion)
+    $fileVersion = Get-NightlyVersionPrefix -Text ([string]$info.FileVersion)
+
+    if (-not (Test-BravePublisher -CompanyName $companyName)) { return $null }
+    if ($RegistryPublisher -and -not (Test-BravePublisher -CompanyName $RegistryPublisher)) { return $null }
+
+    # The registry name alone is not treated as evidence; the product and file
+    # description must be Nightly. This way a Stable/Beta/Dev installation that
+    # happens to match a Nightly record is still not accepted as the target.
+    $nightlyEvidence = (Test-BraveNightlyProductName -Name $productName) -or
+        (Test-BraveNightlyProductName -Name $fileDescription)
+
+    if (-not $nightlyEvidence) { return $null }
+
+    if ($productVersion -and $fileVersion) {
+        if ((Compare-NightlyVersion -Left $productVersion -Right $fileVersion) -ne 0) {
+            Stop-Nightly (T ("brave.exe version information conflicts: ProductVersion={0}, FileVersion={1}" -f $productVersion, $fileVersion) ("brave.exe sürüm bilgileri çelişiyor: ProductVersion={0}, FileVersion={1}" -f $productVersion, $fileVersion)) $script:ExitDetection
+        }
+    }
+
+    $version = $null
+    if ($productVersion) {
+        $version = $productVersion
+    } elseif ($fileVersion) {
+        $version = $fileVersion
+    }
+
+    if (-not $version) {
+        Stop-Nightly (T ("brave.exe version could not be read: " + $Path) ("brave.exe sürümü okunamadı: " + $Path)) $script:ExitDetection
+    }
+
+    if ($RegistryVersion) {
+        $registryNumeric = Get-NightlyVersionPrefix -Text $RegistryVersion
+        if ($registryNumeric -and (Compare-NightlyVersion -Left $registryNumeric -Right $version) -ne 0) {
+            Stop-Nightly (T ("Registry version ({0}) does not match brave.exe version ({1})." -f $registryNumeric, $version) ("Kayıt defteri sürümü ({0}) ile brave.exe sürümü ({1}) uyuşmuyor." -f $registryNumeric, $version)) $script:ExitDetection
+        }
+    }
+
+    $architecture = Get-PeArchitecture -Path $Path
+    if ($architecture -ne 'x64') {
+        Stop-Nightly (T ("Brave Nightly is not x64 (architecture: " + $architecture + "); installation stopped.") ("Brave Nightly x64 değil (mimari: " + $architecture + "); kurulum durduruldu.")) $script:ExitDetection
+    }
+
+    return [pscustomobject]@{
+        ExePath      = [IO.Path]::GetFullPath($Path)
+        InstallDir   = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path))
+        Version      = $version
+        ProductName  = $productName
+        CompanyName  = $companyName
+        Architecture = $architecture
+        DisplayName  = $RegistryDisplayName
+        Publisher    = $companyName
+    }
+}
+
+function Split-NightlyCommandLine {
+    param([string]$CommandLine)
+
+    if ([string]::IsNullOrWhiteSpace($CommandLine)) { return @() }
+
+    $tokens = New-Object System.Collections.ArrayList
+    $current = New-Object System.Text.StringBuilder
+    $inQuotes = $false
+    $started = $false
+
+    foreach ($character in $CommandLine.ToCharArray()) {
+        if ($character -eq '"') {
+            $inQuotes = -not $inQuotes
+            $started = $true
+            continue
+        }
+        if (-not $inQuotes -and [char]::IsWhiteSpace($character)) {
+            if ($started) {
+                $null = $tokens.Add($current.ToString())
+                $null = $current.Clear()
+                $started = $false
+            }
+            continue
+        }
+        $null = $current.Append($character)
+        $started = $true
+    }
+
+    if ($started) { $null = $tokens.Add($current.ToString()) }
+    return @($tokens.ToArray())
+}
+
+function Get-NightlyUserDataDirArgument {
+    param([string]$CommandLine)
+
+    $isHelperProcess = $false
+    $value = $null
+
+    foreach ($token in @(Split-NightlyCommandLine -CommandLine $CommandLine)) {
+        if ($token -match '^--type=') {
+            $isHelperProcess = $true
+            continue
+        }
+        if ($token -match '^--user-data-dir=(.+)$') {
+            $candidate = $Matches[1].Trim()
+            if (-not [string]::IsNullOrWhiteSpace($candidate)) { $value = $candidate }
+        }
+    }
+
+    # Helper processes (crashpad, renderer, gpu-process, utility) inherit the
+    # browser switch, so only the main process may define the profile path.
+    if ($isHelperProcess) { return $null }
+    return $value
+}
+
+function Get-BraveNightlyProfilePath {
+    param([string]$ExePath)
+
+    $defaultPath = $null
+    $localAppData = Get-NightlyLocalAppData
+    if ($localAppData) {
+        $defaultPath = Join-Path $localAppData 'BraveSoftware\Brave-Browser-Nightly\User Data'
+    }
+
+    $customPaths = @()
+    try {
+        $processes = @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'brave.exe'" -ErrorAction Stop)
+        foreach ($process in $processes) {
+            if (-not (Test-SameWindowsPath -Left ([string]$process.ExecutablePath) -Right $ExePath)) { continue }
+            $value = Get-NightlyUserDataDirArgument -CommandLine ([string]$process.CommandLine)
+            if (-not [string]::IsNullOrWhiteSpace($value)) { $customPaths += $value }
+        }
+    } catch {
+        # When process information cannot be read, the default profile path is used.
+    }
+
+    $unique = @()
+    foreach ($path in $customPaths) {
+        $known = $false
+        foreach ($existing in $unique) {
+            if (Test-SameWindowsPath -Left $existing -Right $path) {
+                $known = $true
+                break
+            }
+        }
+        if (-not $known) { $unique += $path }
+    }
+
+    if ($unique.Count -gt 1) {
+        Stop-Nightly (T 'More than one --user-data-dir path was found; the profile location is ambiguous.' 'Birden fazla --user-data-dir yolu bulundu; profil konumu belirsiz.') $script:ExitDetection
+    }
+    if ($unique.Count -eq 1) {
+        return $unique[0]
+    }
+    return $defaultPath
+}
+
+function Get-BraveNightlyBackupPath {
+    param(
+        [string]$ProfilePath,
+        [datetime]$Timestamp
+    )
+
+    if ([string]::IsNullOrWhiteSpace($ProfilePath)) { return $null }
+    $localAppData = Get-NightlyLocalAppData
+    if (-not $localAppData) { return $null }
+
+    $backupRoot = Join-Path $localAppData 'BraveInternalNightlyUpdater\Full-Backup'
+    $baseName = 'UserData_' + $Timestamp.ToString('yyyyMMdd_HHmmss')
+    $candidate = Join-Path $backupRoot $baseName
+    $suffix = 1
+    while (Test-Path -LiteralPath $candidate) {
+        $suffix++
+        $candidate = Join-Path $backupRoot ($baseName + '_' + $suffix)
+        if ($suffix -gt 100) { return $null }
+    }
+    return $candidate
+}
+
+function Measure-NightlyTree {
+    param([string]$Path)
+
+    $files = @(Get-ChildItem -LiteralPath $Path -Recurse -Force -File -ErrorAction Stop)
+    $bytes = [long]0
+    foreach ($file in $files) { $bytes += $file.Length }
+    return [pscustomobject]@{
+        FileCount  = $files.Count
+        TotalBytes = $bytes
+    }
+}
+
+function Copy-BraveNightlyProfileBackup {
+    param(
+        [string]$ProfilePath,
+        [string]$Destination
+    )
+
+    if (-not (Test-Path -LiteralPath $ProfilePath -PathType Container)) {
+        return [pscustomobject]@{ Created = $false; Message = (T 'Profile folder not found.' 'Profil klasörü bulunamadı.'); Destination = $Destination }
+    }
+    if (Test-Path -LiteralPath $Destination) {
+        return [pscustomobject]@{ Created = $false; Message = (T 'The backup destination already exists; nothing was overwritten.' 'Yedek hedefi zaten var; üzerine yazılmadı.'); Destination = $Destination }
+    }
+
+    try {
+        $sourceMeasure = Measure-NightlyTree -Path $ProfilePath
+        $null = New-Item -ItemType Directory -Path $Destination -Force
+
+        foreach ($child in @(Get-ChildItem -LiteralPath $ProfilePath -Force -ErrorAction Stop)) {
+            Copy-Item -LiteralPath $child.FullName -Destination $Destination -Recurse -Force -ErrorAction Stop
+        }
+
+        $targetMeasure = Measure-NightlyTree -Path $Destination
+        if ($sourceMeasure.FileCount -ne $targetMeasure.FileCount -or $sourceMeasure.TotalBytes -ne $targetMeasure.TotalBytes) {
+            throw (T ("Backup verification failed. Source: {0} files / {1} bytes; destination: {2} files / {3} bytes." -f `
+                $sourceMeasure.FileCount, $sourceMeasure.TotalBytes, $targetMeasure.FileCount, $targetMeasure.TotalBytes) ("Yedek doğrulanamadı. Kaynak: {0} dosya / {1} bayt; hedef: {2} dosya / {3} bayt." -f `
+                $sourceMeasure.FileCount, $sourceMeasure.TotalBytes, $targetMeasure.FileCount, $targetMeasure.TotalBytes))
+        }
+
+        return [pscustomobject]@{
+            Created     = $true
+            Message     = (T ("Backup verified: {0} files / {1} bytes." -f $targetMeasure.FileCount, $targetMeasure.TotalBytes) ("Yedek doğrulandı: {0} dosya / {1} bayt." -f $targetMeasure.FileCount, $targetMeasure.TotalBytes))
+            Destination = $Destination
+        }
+    } catch {
+        if (Test-Path -LiteralPath $Destination) {
+            Remove-Item -LiteralPath $Destination -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        return [pscustomobject]@{ Created = $false; Message = $_.Exception.Message; Destination = $Destination }
+    }
+}
+
+function Remove-OldNightlyBackups {
+    param(
+        [string]$BackupRoot,
+        [string]$CurrentDestination
+    )
+
+    # Controlled rotation: only timestamped UserData_* folders that sit
+    # directly inside the Full-Backup root and are not the freshly created
+    # backup are removed. Anything else inside that folder is left untouched.
+    if ([string]::IsNullOrWhiteSpace($BackupRoot)) { return }
+    if (-not (Test-Path -LiteralPath $BackupRoot -PathType Container)) { return }
+
+    $currentFullPath = $CurrentDestination
+    try { $currentFullPath = [IO.Path]::GetFullPath($CurrentDestination).TrimEnd('\') } catch { }
+
+    foreach ($child in @(Get-ChildItem -LiteralPath $BackupRoot -Directory -Force -ErrorAction SilentlyContinue)) {
+        if ($child.Name -cnotmatch '^UserData_\d{8}_\d{6}(_\d+)?$') { continue }
+        $childFullPath = $child.FullName
+        try { $childFullPath = [IO.Path]::GetFullPath($child.FullName).TrimEnd('\') } catch { }
+        if ([string]::Equals($childFullPath, $currentFullPath, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        try {
+            Remove-Item -LiteralPath $child.FullName -Recurse -Force -ErrorAction Stop
+            Write-Log ((T 'Previous full backup removed: ' 'Önceki tam yedek kaldırıldı: ') + $child.FullName) 'INFO'
+        } catch {
+            Write-Log ((T 'The previous full backup could not be removed: ' 'Önceki tam yedek kaldırılamadı: ') + $_.Exception.Message) 'WARN'
+        }
+    }
+}
+
+function Get-NightlyCriticalFileNames {
+    # The installer must never touch these profile files; they are copied out
+    # before installation and compared by SHA-256 afterwards.
+    return @(
+        'Bookmarks',
+        'Bookmarks.bak',
+        'Favicons',
+        'Favicons-journal',
+        'Preferences',
+        'Secure Preferences'
+    )
+}
+
+function Get-NightlyCriticalBackupRoot {
+    $localAppData = Get-NightlyLocalAppData
+    if (-not $localAppData) { return $null }
+    return (Join-Path $localAppData 'BraveInternalNightlyUpdater\Temp-Backup')
+}
+
+function Copy-NightlyCriticalFiles {
+    param([string]$ProfilePath)
+
+    $root = Get-NightlyCriticalBackupRoot
+    if (-not $root) {
+        Write-Log (T 'LOCALAPPDATA was not found; the critical-file backup could not be created.' 'LOCALAPPDATA bulunamadı; kritik dosya yedeği oluşturulamadı.') 'WARN'
+        return $null
+    }
+
+    $sourceDir = Join-Path $ProfilePath 'Default'
+    if (-not (Test-Path -LiteralPath $sourceDir -PathType Container)) {
+        Write-Log ((T 'The Default profile folder was not found; no critical files were copied: ' 'Default profil klasörü bulunamadı; kritik dosyalar kopyalanmadı: ') + $sourceDir) 'WARN'
+        return $null
+    }
+
+    # The Temp-Backup folder belongs to this tool alone, so a fresh run starts
+    # from a clean folder instead of mixing copies from different runs.
+    try {
+        if (Test-Path -LiteralPath $root) {
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop
+        }
+        $null = New-Item -ItemType Directory -Path $root -Force -ErrorAction Stop
+    } catch {
+        Write-Log ((T 'The critical-file backup folder could not be prepared: ' 'Kritik dosya yedeği klasörü hazırlanamadı: ') + $_.Exception.Message) 'WARN'
+        return $null
+    }
+
+    Write-Log ((T 'Backing up critical profile files to: ' 'Kritik profil dosyaları yedekleniyor: ') + $root) 'STEP'
+    $manifest = @()
+    foreach ($name in (Get-NightlyCriticalFileNames)) {
+        $sourcePath = Join-Path $sourceDir $name
+        $entry = [pscustomobject]@{
+            Name          = $name
+            SourcePath    = $sourcePath
+            ExistedBefore = $false
+            Sha256        = $null
+            BackupPath    = $null
+            Note          = $null
+        }
+        if (Test-Path -LiteralPath $sourcePath -PathType Leaf) {
+            $entry.ExistedBefore = $true
+            $entry.BackupPath = (Join-Path $root $name)
+            try {
+                Copy-Item -LiteralPath $sourcePath -Destination $entry.BackupPath -Force -ErrorAction Stop
+                $entry.Sha256 = (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256 -ErrorAction Stop).Hash
+            } catch {
+                $entry.Note = (T ("could not be copied or hashed: " + $_.Exception.Message) ("kopyalanamadı veya özeti alınamadı: " + $_.Exception.Message))
+                Write-Log ((T "Critical file '" 'Kritik dosya ''') + $name + (T "' could not be backed up: " "' yedeklenemedi: ") + $_.Exception.Message) 'WARN'
+            }
+        }
+        $manifest += $entry
+    }
+
+    $present = @($manifest | Where-Object { $_.ExistedBefore -and -not $_.Note }).Count
+    $absent = @($manifest | Where-Object { -not $_.ExistedBefore }).Count
+    Write-Log ((T 'Critical profile files recorded with SHA-256: ' 'Kritik profil dosyaları SHA-256 ile kaydedildi: ') + $present + (T ' present, ' ' mevcut, ') + $absent + (T ' absent.' ' yok.')) 'OK'
+    return $manifest
+}
+
+function Test-NightlyCriticalFilesUnchanged {
+    param($Manifest)
+
+    $problems = @()
+    foreach ($entry in @($Manifest)) {
+        if (-not $entry.ExistedBefore) {
+            if (Test-Path -LiteralPath $entry.SourcePath -PathType Leaf) {
+                $problems += ((T "Critical file '" "Kritik dosya '") + $entry.Name + (T "' did not exist before installation but exists now." "' kurulumdan önce yoktu ama şimdi var."))
+            }
+            continue
+        }
+        if ($entry.Note) {
+            $problems += ((T "Critical file '" "Kritik dosya '") + $entry.Name + (T "' " "' ") + $entry.Note)
+            continue
+        }
+        if (-not (Test-Path -LiteralPath $entry.SourcePath -PathType Leaf)) {
+            $problems += ((T "Critical file '" "Kritik dosya '") + $entry.Name + (T "' existed before installation but is missing now." "' kurulumdan önce vardı ama şimdi yok."))
+            continue
+        }
+        try {
+            $currentHash = (Get-FileHash -LiteralPath $entry.SourcePath -Algorithm SHA256 -ErrorAction Stop).Hash
+        } catch {
+            $problems += ((T "Critical file '" "Kritik dosya '") + $entry.Name + (T "' could not be verified: " "' doğrulanamadı: ") + $_.Exception.Message)
+            continue
+        }
+        if (-not [string]::Equals($currentHash, $entry.Sha256, [StringComparison]::OrdinalIgnoreCase)) {
+            $problems += ((T "Critical file '" "Kritik dosya '") + $entry.Name + (T "' changed during installation (SHA-256 mismatch)." "' kurulum sırasında değişti (SHA-256 uyuşmazlığı)."))
+        }
+    }
+
+    return [pscustomobject]@{
+        Verified = ($problems.Count -eq 0)
+        Problems = $problems
+    }
+}
+
+function Remove-NightlyCriticalBackup {
+    param([string]$Root)
+
+    if ([string]::IsNullOrWhiteSpace($Root)) { return }
+    if (-not (Test-Path -LiteralPath $Root)) { return }
+    try {
+        Remove-Item -LiteralPath $Root -Recurse -Force -ErrorAction Stop
+        Write-Log ((T 'Critical profile files verified unchanged by SHA-256 after installation; the temporary copy was removed: ' 'Kritik profil dosyaları kurulumdan sonra SHA-256 ile değişmeden doğrulandı; geçici kopya kaldırıldı: ') + $Root) 'OK'
+    } catch {
+        Write-Log ((T 'The verified critical-file backup could not be removed: ' 'Doğrulanmış kritik dosya yedeği kaldırılamadı: ') + $_.Exception.Message) 'WARN'
+    }
+}
+
+function Resolve-BraveNightlyInstallation {
+    $paths = @()
+    $registryByPath = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
+
+    $entries = @(Get-BraveNightlyRegistryEntries)
+    foreach ($entry in $entries) {
+        $candidatePaths = @()
+        if (-not [string]::IsNullOrWhiteSpace($entry.InstallLocation)) {
+            $location = $entry.InstallLocation.Trim().Trim('"')
+            $candidatePaths += (Join-Path $location 'Application\brave.exe')
+            $candidatePaths += (Join-Path $location 'brave.exe')
+        }
+        $icon = Get-ExecutableFromDisplayIcon -DisplayIcon $entry.DisplayIcon
+        if ($icon) { $candidatePaths += $icon }
+
+        foreach ($candidate in $candidatePaths) {
+            if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+            $full = [IO.Path]::GetFullPath($candidate)
+            if ($registryByPath.ContainsKey($full)) {
+                $existing = $registryByPath[$full]
+                if (-not [string]::Equals([string]$existing.DisplayVersion, [string]$entry.DisplayVersion, [StringComparison]::OrdinalIgnoreCase)) {
+                    Stop-Nightly (T ("Conflicting registry versions for the same install path: {0} / {1}" -f $existing.DisplayVersion, $entry.DisplayVersion) ("Aynı kurulum yolu için çelişkili kayıt defteri sürümleri: {0} / {1}" -f $existing.DisplayVersion, $entry.DisplayVersion)) $script:ExitDetection
+                }
+            } else {
+                $registryByPath[$full] = $entry
+            }
+            $paths += $full
+        }
+    }
+
+    $standardPaths = @()
+    $localAppData = Get-NightlyLocalAppData
+    if ($localAppData) {
+        $standardPaths += (Join-Path $localAppData 'BraveSoftware\Brave-Browser-Nightly\Application\brave.exe')
+    }
+    if ($env:ProgramFiles) {
+        $standardPaths += (Join-Path $env:ProgramFiles 'BraveSoftware\Brave-Browser-Nightly\Application\brave.exe')
+    }
+    $programFilesX86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+    if ($programFilesX86) {
+        $standardPaths += (Join-Path $programFilesX86 'BraveSoftware\Brave-Browser-Nightly\Application\brave.exe')
+    }
+
+    foreach ($candidate in $standardPaths) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            $paths += [IO.Path]::GetFullPath($candidate)
+        }
+    }
+
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $installations = @()
+    foreach ($path in $paths) {
+        if (-not $seen.Add($path)) { continue }
+
+        $registryName = ''
+        $registryVersion = ''
+        $registryPublisher = ''
+        if ($registryByPath.ContainsKey($path)) {
+            $registryName = [string]$registryByPath[$path].DisplayName
+            $registryVersion = [string]$registryByPath[$path].DisplayVersion
+            $registryPublisher = [string]$registryByPath[$path].Publisher
+        }
+
+        $installation = Read-BraveNightlyExecutable `
+            -Path $path `
+            -RegistryDisplayName $registryName `
+            -RegistryVersion $registryVersion `
+            -RegistryPublisher $registryPublisher
+        if ($installation) { $installations += $installation }
+    }
+
+    if ($installations.Count -eq 0) {
+        Stop-Nightly (T 'No installed Brave Nightly (Windows x64) was found. This tool only updates an existing Nightly installation.' 'Kurulu Brave Nightly (Windows x64) bulunamadı. Bu araç yalnızca mevcut bir Nightly kurulumunu günceller.') $script:ExitDetection
+    }
+    if ($installations.Count -gt 1) {
+        $list = ($installations | ForEach-Object { $_.ExePath }) -join ' | '
+        Stop-Nightly ((T 'Multiple Brave Nightly installations were found; the target is ambiguous: ' 'Birden fazla Brave Nightly kurulumu bulundu; hedef belirsiz: ') + $list) $script:ExitDetection
+    }
+
+    $installation = $installations[0]
+    $profilePath = Get-BraveNightlyProfilePath -ExePath $installation.ExePath
+    $profileExisted = $false
+    if ($profilePath) {
+        $profileExisted = Test-Path -LiteralPath $profilePath -PathType Container
+    }
+    $installation | Add-Member -MemberType NoteProperty -Name ProfilePath -Value $profilePath
+    $installation | Add-Member -MemberType NoteProperty -Name ProfileExisted -Value $profileExisted
+    return $installation
+}
+
+function Get-BraveNightlyProcesses {
+    param([string]$ExePath)
+
+    $installDir = [IO.Path]::GetDirectoryName($ExePath)
+    $installPrefix = $installDir.TrimEnd('\') + '\'
+    $found = @()
+
+    try {
+        $processes = @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'brave.exe' OR Name = 'brave_crashpad_handler.exe'" -ErrorAction Stop)
+        foreach ($process in $processes) {
+            $path = [string]$process.ExecutablePath
+            if ([string]::IsNullOrWhiteSpace($path)) {
+                Write-Log (T 'The path of a Brave process could not be read; staying on the safe side and counting it as a target process.' 'Bir Brave sürecinin yolu okunamadı; güvenli tarafta kalınıp hedef süreç sayılıyor.') 'WARN'
+                $found += $process
+                continue
+            }
+            if (Test-SameWindowsPath -Left $path -Right $ExePath) {
+                $found += $process
+                continue
+            }
+            if ($path.StartsWith($installPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                $found += $process
+            }
+        }
+    } catch {
+        foreach ($process in @(Get-Process -Name 'brave', 'brave_crashpad_handler' -ErrorAction SilentlyContinue)) {
+            $path = $null
+            try { $path = [string]$process.Path } catch { $path = $null }
+            if ([string]::IsNullOrWhiteSpace($path)) { continue }
+            if (Test-SameWindowsPath -Left $path -Right $ExePath) {
+                $found += $process
+                continue
+            }
+            if ($path.StartsWith($installPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                $found += $process
+            }
+        }
+    }
+    return $found
+}
+
+function Test-BraveNightlyRunning {
+    param([string]$ExePath)
+
+    return (@(Get-BraveNightlyProcesses -ExePath $ExePath).Count -gt 0)
+}
+
+function Get-NightlyProcessId {
+    param($Process)
+
+    if ($null -eq $Process) { return 0 }
+    if ($Process.PSObject.Properties['ProcessId']) { return [int]$Process.ProcessId }
+    if ($Process.PSObject.Properties['Id']) { return [int]$Process.Id }
+    return 0
+}
+
+function Stop-BraveNightlyProcesses {
+    param(
+        [string]$ExePath,
+        [int]$GracefulTimeoutSeconds = 15,
+        [int]$ForceTimeoutSeconds = 10
+    )
+
+    $targets = @(Get-BraveNightlyProcesses -ExePath $ExePath)
+    if ($targets.Count -eq 0) {
+        return [pscustomobject]@{ Stopped = $true; AlreadyStopped = $true; Forced = $false }
+    }
+
+    $processIds = @()
+    foreach ($target in $targets) {
+        $processId = Get-NightlyProcessId -Process $target
+        if ($processId -gt 0 -and $processIds -notcontains $processId) { $processIds += $processId }
+    }
+    if ($processIds.Count -eq 0) {
+        return [pscustomobject]@{ Stopped = $false; AlreadyStopped = $false; Forced = $false }
+    }
+
+    # Prefer an orderly close: CloseMainWindow sends the same close request as
+    # the window's X button and lets the browser save its state. This is not a
+    # forced kill. Processes without a window (for example the crash handler)
+    # are handled by the force stage after the grace period.
+    $closeRequests = 0
+    foreach ($processId in $processIds) {
+        try {
+            $process = Get-Process -Id $processId -ErrorAction Stop
+            if ($process.CloseMainWindow()) { $closeRequests++ }
+        } catch {
+            # The force stage below handles processes that cannot be asked.
+        }
+    }
+
+    if ($closeRequests -gt 0) {
+        $deadline = (Get-Date).AddSeconds($GracefulTimeoutSeconds)
+        do {
+            $remaining = @()
+            foreach ($processId in $processIds) {
+                if (Get-Process -Id $processId -ErrorAction SilentlyContinue) { $remaining += $processId }
+            }
+            if ($remaining.Count -eq 0) {
+                return [pscustomobject]@{ Stopped = $true; AlreadyStopped = $false; Forced = $false }
+            }
+            if ((Get-Date) -ge $deadline) { break }
+            Start-Sleep -Milliseconds 500
+        } while ($true)
+    } else {
+        $remaining = @()
+        foreach ($processId in $processIds) {
+            if (Get-Process -Id $processId -ErrorAction SilentlyContinue) { $remaining += $processId }
+        }
+        if ($remaining.Count -eq 0) {
+            return [pscustomobject]@{ Stopped = $true; AlreadyStopped = $false; Forced = $false }
+        }
+    }
+
+    Write-Log (T 'Brave Nightly did not close through a normal window close; terminating the remaining Nightly processes after the approved request.' 'Brave Nightly normal pencere kapatmasıyla kapanmadı; onaylanan istek sonrasında kalan Nightly süreçleri sonlandırılıyor.') 'WARN'
+    foreach ($processId in $remaining) {
+        try {
+            Stop-Process -Id $processId -Force -ErrorAction Stop
+        } catch {
+            Write-Log ((T 'A Nightly process could not be terminated: ' 'Bir Nightly süreci sonlandırılamadı: ') + $_.Exception.Message) 'WARN'
+        }
+    }
+
+    $forceDeadline = (Get-Date).AddSeconds($ForceTimeoutSeconds)
+    do {
+        $stillRunning = @(Get-BraveNightlyProcesses -ExePath $ExePath)
+        if ($stillRunning.Count -eq 0) {
+            return [pscustomobject]@{ Stopped = $true; AlreadyStopped = $false; Forced = $true }
+        }
+        if ((Get-Date) -ge $forceDeadline) { break }
+        Start-Sleep -Milliseconds 500
+    } while ($true)
+
+    return [pscustomobject]@{ Stopped = $false; AlreadyStopped = $false; Forced = $true }
+}
+
+function Start-BraveNightly {
+    param(
+        [string]$ExePath,
+        [string]$ProfilePath
+    )
+
+    if (Test-BraveNightlyRunning -ExePath $ExePath) {
+        Write-Log (T 'Brave Nightly is already running; no second instance was started.' 'Brave Nightly zaten çalışıyor; ikinci bir örnek başlatılmadı.') 'INFO'
+        return $false
+    }
+
+    try {
+        if ($ProfilePath) {
+            # Start-Process joins an array with spaces, so one quoted argument
+            # is the reliable form for a path that may contain spaces.
+            $arguments = '--user-data-dir="' + $ProfilePath + '"'
+            $null = Start-Process -FilePath $ExePath -ArgumentList $arguments -ErrorAction Stop
+        } else {
+            $null = Start-Process -FilePath $ExePath -ErrorAction Stop
+        }
+        return $true
+    } catch {
+        Write-Log ((T 'Brave Nightly could not be reopened: ' 'Brave Nightly yeniden açılamadı: ') + $_.Exception.Message) 'WARN'
+        return $false
+    }
+}
+
+function Test-NightlyInteractiveSession {
+    return [Environment]::UserInteractive
+}
+
+function Resolve-NightlyChoice {
+    param([ConsoleKeyInfo]$Key)
+
+    if ($Key.Key -eq [ConsoleKey]::Enter) { return $true }
+    if ($Key.Key -eq [ConsoleKey]::Backspace) { return $false }
+
+    $character = [char]::ToUpperInvariant($Key.KeyChar)
+    if ($character -eq [char]'Y' -or $character -eq [char]'E') { return $true }
+    if ($character -eq [char]'N' -or $character -eq [char]'H') { return $false }
+    return $null
+}
+
+function Read-NightlyKey {
+    return [Console]::ReadKey($true)
+}
+
+function Test-NightlyConsentAnswer {
+    param([string]$Answer)
+
+    if ([string]::IsNullOrWhiteSpace($Answer)) { return $false }
+    $normalized = $Answer.Trim().ToUpperInvariant()
+    return ($normalized -in @('E', 'EVET', 'Y', 'YES'))
+}
+
+function Read-NightlyChoice {
+    param([string]$Prompt)
+
+    if (-not (Test-NightlyInteractiveSession)) {
+        Stop-Nightly (T 'No interactive session; user consent cannot be obtained.' 'Etkileşimli oturum yok; kullanıcı onayı alınamaz.') $script:ExitCancelled
+    }
+
+    while ($true) {
+        Write-Host $Prompt -NoNewline
+        try {
+            $key = Read-NightlyKey
+        } catch {
+            # Console input can be redirected or unavailable in host applications.
+            # Fall back to a text answer; an empty line means Enter, which is Yes.
+            Write-Host ''
+            $answer = Read-Host
+            if ([string]::IsNullOrEmpty($answer)) { return $true }
+            return (Test-NightlyConsentAnswer -Answer $answer)
+        }
+
+        $decision = Resolve-NightlyChoice -Key $key
+        if ($decision -ne $null) {
+            if ($decision) {
+                Write-Host (T 'Yes' 'Evet') -ForegroundColor Green
+            } else {
+                Write-Host (T 'No' 'Hayır') -ForegroundColor Yellow
+            }
+            return $decision
+        }
+
+        Write-Host ''
+        Write-Host (T 'Press Y or Enter for yes, N or Backspace for no.' 'Evet için E veya Enter, hayır için H veya Backspace tuşuna basın.') -ForegroundColor Yellow
+    }
+}
+
+function Read-NightlyYesNo {
+    param([string]$Prompt)
+
+    return (Read-NightlyChoice -Prompt $Prompt)
+}
+
+function Read-NightlyCloseConsent {
+    Write-Host ''
+    Write-Host (T 'Brave Nightly is open or a related background process is running.' 'Brave Nightly açık veya ilgili arka plan işlemi çalışıyor.') -ForegroundColor Yellow
+    Write-Host (T 'The updater needs it closed for the profile backup and installation.' 'Güncelleyici, profil yedeği ve kurulum için kapatılmasını gerektiriyor.') -ForegroundColor Yellow
+    Write-Host (T 'Other Brave channels (Stable, Beta, Dev, Origin) are not touched.' 'Diğer Brave kanallarına (Stable, Beta, Dev, Origin) dokunulmaz.') -ForegroundColor Yellow
+    return (Read-NightlyYesNo -Prompt (T `
+        'May I close Brave Nightly for this update? [Y/N] (Enter=Yes, Backspace=No)' `
+        'Brave Nightly bu güncelleme için kapatılsın mı? [E/H] (Enter=Evet, Backspace=Hayır)'))
+}
+
+function Read-NightlyConsent {
+    return (Read-NightlyYesNo -Prompt (T `
+        'Do you want to install this update now? [Y/N] (Enter=Yes, Backspace=No)' `
+        'Bu güncellemeyi şimdi kurmak istiyor musunuz? [E/H] (Enter=Evet, Backspace=Hayır)'))
+}
+
+function Read-NightlyBackupConsent {
+    param([string]$BackupPath)
+
+    Write-Host ''
+    Write-Host (T 'A dated copy of your user profile can be saved before installation.' 'Kurulumdan önce kullanıcı profilinizin tarihli bir kopyası kaydedilebilir.') -ForegroundColor Cyan
+    return (Read-NightlyYesNo -Prompt (T `
+        ('Create this backup at {0} before installation? [Y/N] (Enter=Yes, Backspace=No)' -f $BackupPath) `
+        ('Kurulumdan önce bu yedeği {0} konumuna almak ister misiniz? [E/H] (Enter=Evet, Backspace=Hayır)' -f $BackupPath)))
+}
+
+function Read-NightlyContinueWithoutBackup {
+    return (Read-NightlyYesNo -Prompt (T `
+        'The backup could not be created. Do you want to continue without a backup? [Y/N] (Enter=Yes, Backspace=No)' `
+        'Yedek alınamadı. Yedek olmadan devam etmek istiyor musunuz? [E/H] (Enter=Evet, Backspace=Hayır)'))
+}
+
+
+function Get-NightlyInstallScope {
+    param([string]$InstallDir)
+
+    if ([string]::IsNullOrWhiteSpace($InstallDir)) { return (T 'Unknown' 'Bilinmiyor') }
+    $programFiles = [Environment]::GetFolderPath('ProgramFiles')
+    $programFilesX86 = [Environment]::GetFolderPath('ProgramFilesX86')
+    if ($programFiles -and $InstallDir.StartsWith($programFiles, [StringComparison]::OrdinalIgnoreCase)) {
+        return (T 'Machine-wide (administrator approval may be required)' 'Makine genelinde (yönetici onayı gerekebilir)')
+    }
+    if ($programFilesX86 -and $InstallDir.StartsWith($programFilesX86, [StringComparison]::OrdinalIgnoreCase)) {
+        return (T 'Machine-wide (administrator approval may be required)' 'Makine genelinde (yönetici onayı gerekebilir)')
+    }
+    return (T 'Per-user' 'Kullanıcıya özel')
+}
+
+function Show-NightlyPlan {
+    param(
+        $Installed,
+        [string]$Available,
+        $Asset,
+        $HashInfo,
+        $Signature,
+        [switch]$CheckMode
+    )
+
+    Write-Host ''
+    Write-Log ((T 'Installed version : ' 'Kurulu sürüm      : ') + $Installed.Version)
+    Write-Log ((T 'Target version    : ' 'Hedef sürüm       : ') + $Available)
+    Write-Log ((T 'Install location  : ' 'Kurulum konumu    : ') + $Installed.InstallDir)
+    Write-Log ((T 'Install scope     : ' 'Kurulum kapsamı   : ') + (Get-NightlyInstallScope -InstallDir $Installed.InstallDir))
+    Write-Log ((T 'Profile location  : ' 'Profil konumu     : ') + $Installed.ProfilePath)
+    Write-Log ((T 'Package size      : ' 'Paket boyutu      : ') + (T ('{0:N0} bytes' -f [long]$Asset.size) ('{0:N0} bayt' -f [long]$Asset.size)))
+    Write-Log (T 'Installer type    : Full interactive; silent packages are rejected' 'Paket türü        : Tam etkileşimli; sessiz paketler reddedilir')
+
+    if ($CheckMode) {
+        if ($HashInfo -and $HashInfo.ApiHash) {
+            Write-Log ((T 'SHA-256 (API)     : ' 'SHA-256 (API)     : ') + $HashInfo.ApiHash)
+        } else {
+            Write-Log (T 'SHA-256 (API)     : not found' 'SHA-256 (API)     : bulunamadı')
+        }
+        Write-Log (T 'SHA-256           : no download in check mode' 'SHA-256           : kontrol modunda indirme yapılmadı')
+        Write-Log (T 'Authenticode      : no download in check mode' 'Authenticode      : kontrol modunda indirme yapılmadı')
+    } else {
+        Write-Log ((T 'SHA-256           : VERIFIED (' 'SHA-256           : DOĞRULANDI (') + $HashInfo.Hash + ')')
+        Write-Log ((T 'Authenticode      : VERIFIED (' 'Authenticode      : DOĞRULANDI (') + $Signature.Thumbprint + ')')
+    }
+
+    Write-Log (T 'User data         : This tool does not write to the profile folder; the installer updates program files, and the profile folder is checked after installation.' 'Kullanıcı verileri: Bu araç profil klasörüne yazmaz; kurulum program dosyalarını günceller ve profil klasörünün varlığı kurulum sonrası denetlenir.')
+    Write-Log (T 'Omaha             : Automatic update records are not modified. Internal Nightly is not pinned to a permanent channel; a newer Public Nightly can be installed through Omaha.' 'Omaha             : Otomatik güncelleme kayıtları değiştirilmez. Internal Nightly kalıcı bir kanala sabitlenmez; daha yeni bir Public Nightly Omaha üzerinden kurulabilir.')
+}
+
+function Wait-NightlyInstalledVersion {
+    param(
+        [string]$TargetVersion,
+        [int]$TimeoutSeconds = 90
+    )
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    do {
+        try {
+            $current = Resolve-BraveNightlyInstallation
+            if ((Compare-NightlyVersion -Left $current.Version -Right $TargetVersion) -eq 0) {
+                return $current
+            }
+        } catch {
+            # Transient detection errors are ignored until the installation completes.
+        }
+
+        if ((Get-Date) -ge $deadline) { break }
+        Start-Sleep -Seconds 2
+    } while ($true)
+
+    return $null
+}
+
+function Install-NightlyPackage {
+    param(
+        [string]$InstallerPath,
+        $Installed,
+        [string]$TargetVersion
+    )
+
+    Write-Log ((T 'Installing: ' 'Kurulum başlatılıyor: ') + $InstallerPath) 'STEP'
+    Write-Log (T 'The installer is a full interactive package; no silent parameters are used.' 'Kurulum programı etkileşimli tam pakettir; sessiz parametre kullanılmaz.') 'DEBUG'
+    Write-Log (T 'This script does not request administrator rights itself; Windows may prompt if the installer requires it.' 'Bu betik kendiliğinden yönetici yetkisi istemez; yükleyici gerekirse Windows onayı gösterebilir.') 'INFO'
+
+    $profileBefore = $null
+    if ($Installed.ProfileExisted -and $Installed.ProfilePath) {
+        try {
+            $profileBefore = Measure-NightlyTree -Path $Installed.ProfilePath
+        } catch {
+            Write-Log ((T 'Pre-install profile measurement failed: ' 'Kurulum öncesi profil ölçümü alınamadı: ') + $_.Exception.Message) 'DEBUG'
+        }
+    }
+
+    try {
+        $process = Start-Process `
+            -FilePath $InstallerPath `
+            -WorkingDirectory $script:CacheRoot `
+            -PassThru `
+            -Wait `
+            -ErrorAction Stop
+    } catch {
+        Stop-Nightly (T ("The installer could not be started: " + $_.Exception.Message) ("Kurulum programı başlatılamadı: " + $_.Exception.Message)) $script:ExitInstall
+    }
+
+    if ($null -eq $process) {
+        Stop-Nightly (T 'The installation process could not be started.' 'Kurulum süreci başlatılamadı.') $script:ExitInstall
+    }
+
+    $installerExitCode = [int]$process.ExitCode
+    Write-Log ((T 'Installer exit code: ' 'Kurulum çıkış kodu: ') + $installerExitCode) 'INFO'
+
+    $after = Wait-NightlyInstalledVersion -TargetVersion $TargetVersion -TimeoutSeconds 90
+    if ($null -eq $after) {
+        Stop-Nightly ((T 'The target version could not be verified after installation. Expected: ' 'Kurulum sonrası hedef sürüm doğrulanamadı. Beklenen: ') + $TargetVersion) $script:ExitPostInstall
+    }
+
+    if (-not (Test-SameWindowsPath -Left $after.InstallDir -Right $Installed.InstallDir)) {
+        Stop-Nightly (T ('Installation path changed. Before: {0}; after: {1}' -f $Installed.InstallDir, $after.InstallDir) ('Kurulum yolu değişti. Önce: {0}; sonra: {1}' -f $Installed.InstallDir, $after.InstallDir)) $script:ExitPostInstall
+    }
+
+    if ($after.Architecture -ne 'x64') {
+        Stop-Nightly ((T 'Post-install architecture is not x64: ' 'Kurulum sonrası mimari x64 değil: ') + $after.Architecture) $script:ExitPostInstall
+    }
+
+    if ($Installed.ProfilePath) {
+        if (-not (Test-Path -LiteralPath $Installed.ProfilePath -PathType Container)) {
+            if ($Installed.ProfileExisted) {
+                Stop-Nightly (T 'The user profile folder was not found after installation.' 'Kullanıcı profil klasörü kurulum sonrası bulunamadı.') $script:ExitPostInstall
+            }
+            Write-Log ((T 'The profile folder did not exist before installation and was not created: ' 'Kurulum öncesi profil klasörü yoktu; oluşturulmadı: ') + $Installed.ProfilePath) 'WARN'
+        } else {
+            Write-Log ((T 'The user profile folder still exists: ' 'Kullanıcı profil klasörü hâlâ mevcut: ') + $Installed.ProfilePath) 'OK'
+            if ($profileBefore) {
+                try {
+                    $profileAfter = Measure-NightlyTree -Path $Installed.ProfilePath
+                    if ($profileBefore.FileCount -ne $profileAfter.FileCount -or $profileBefore.TotalBytes -ne $profileAfter.TotalBytes) {
+                        Write-Log (T `
+                            ('Profile file count or size changed. Before: {0} files / {1} bytes; after: {2} files / {3} bytes. Content immutability could not be verified.' -f `
+                                $profileBefore.FileCount, $profileBefore.TotalBytes, $profileAfter.FileCount, $profileAfter.TotalBytes) `
+                            ('Profil dosya sayısı veya boyutu değişti. Önce: {0} dosya / {1} bayt; sonra: {2} dosya / {3} bayt. İçerik değişmezliği doğrulanamadı.' -f `
+                                $profileBefore.FileCount, $profileBefore.TotalBytes, $profileAfter.FileCount, $profileAfter.TotalBytes)) 'WARN'
+                    } else {
+                        Write-Log (T 'Profile file count and size did not change.' 'Profil dosya sayısı ve boyutu değişmedi.') 'OK'
+                    }
+                } catch {
+                    Write-Log ((T 'Post-install profile measurement failed: ' 'Kurulum sonrası profil ölçümü alınamadı: ') + $_.Exception.Message) 'WARN'
+                }
+            }
+            Write-Log (T 'The immutability of the profile content cannot be fully proven; this tool did not write to the profile folder.' 'Profil içeriğinin değişmezliği tam olarak kanıtlanamaz; bu araç profil klasörüne yazmadı.') 'INFO'
+        }
+    }
+
+    Write-Log ((T 'Post-install version verified: ' 'Kurulum sonrası sürüm doğrulandı: ') + $after.Version) 'OK'
+    if ($installerExitCode -ne 0) {
+        Write-Log (T 'The installer reported a non-zero exit code, but the target version is installed. The result rests on version verification.' 'Kurulum sıfır dışı çıkış kodu bildirdi, ancak hedef sürüm kurulu. Sonuç sürüm doğrulamasına dayanır.') 'WARN'
+    }
+
+    return [pscustomobject]@{
+        InstallerExitCode = $installerExitCode
+        Installed         = $after
+    }
+}
+
+function Invoke-BraveInternalNightlyUpdate {
+    param([switch]$CheckMode)
+
+    Write-Log '========================================'
+    Write-Log (T 'Brave Internal Nightly Updater' 'Brave Internal Nightly Güncelleyici')
+    Write-Log '========================================'
+    Write-Log ((T 'Mode: ' 'Mod: ') + $(if ($CheckMode) { (T 'Check (no download or install)' 'Kontrol (indirme ve kurulum yok)') } else { (T 'Update' 'Güncelleme') }))
+
+    try {
+        Write-Log (T '[1/5] Checking the installed Brave Nightly...' '[1/5] Kurulu Brave Nightly denetleniyor...') 'STEP'
+        $installed = Resolve-BraveNightlyInstallation
+        Write-Log ((T 'Installed version: ' 'Kurulu sürüm: ') + $installed.Version) 'OK'
+        Write-Log ((T 'Install path: ' 'Kurulum yolu: ') + $installed.ExePath)
+        Write-Log ((T 'Profile path: ' 'Profil yolu: ') + $installed.ProfilePath)
+
+        $braveWasRunningAtStart = Test-BraveNightlyRunning -ExePath $installed.ExePath
+        if ($braveWasRunningAtStart) {
+            Write-Log (T 'Brave Nightly is running; it will only be closed with your consent and will be reopened afterwards.' 'Brave Nightly çalışıyor; yalnızca onayınızla kapatılacak ve sonrasında yeniden açılacak.') 'INFO'
+        }
+
+        Write-Log (T '[2/5] Checking the Internal version...' '[2/5] Internal sürümü kontrol ediliyor...') 'STEP'
+        $available = Get-InternalNightlyVersion
+        Write-Log ((T 'Internal version: ' 'Internal sürüm: ') + $available) 'OK'
+
+        $action = Get-NightlyAction -Installed $installed.Version -Available $available
+        if ($action -eq 'Unknown') {
+            Stop-Nightly (T 'Version comparison could not be performed.' 'Sürüm karşılaştırması yapılamadı.') $script:ExitNetwork
+        }
+        if ($action -eq 'Current') {
+            Write-Log ((T 'Installed Brave Nightly is current: ' 'Kurulu Brave Nightly güncel: ') + $installed.Version) 'OK'
+            return $script:ExitSuccess
+        }
+        if ($action -eq 'Rollback') {
+            Write-Log (T ('Target version ({0}) is older than the installed version ({1}). The rollback path was blocked; nothing was installed.' -f $available, $installed.Version) ('Hedef sürüm ({0}) kurulu sürümden ({1}) eski. Geri alma girişi engellendi; hiçbir kurulum yapılmadı.' -f $available, $installed.Version)) 'ERROR'
+            return $script:ExitRollback
+        }
+
+        Write-Log (T '[3/5] Verifying the GitHub release and installer...' '[3/5] GitHub sürüm ve kurulum paketi doğrulanıyor...') 'STEP'
+        $release = Get-NightlyRelease -Version $available
+        $asset = Select-NightlyInstallerAsset -Release $release -Version $available -AssetName $script:AssetName
+        Write-Log ((T 'GitHub release verified: ' 'GitHub sürümü doğrulandı: ') + $release.tag_name) 'OK'
+        $sizeText = '{0:N0}' -f [long]$asset.size
+        Write-Log ((T 'Installer: ' 'Kurulum paketi: ') + $asset.name + ' (' + $sizeText + (T ' bytes)' ' bayt)'))
+        Write-Log (T 'Installer type: full interactive package; silent installers are rejected and never run.' 'Kurulum paketi türü: tam etkileşimli paket; sessiz (silent) kurulumlar reddedilir ve asla çalıştırılmaz.') 'OK'
+
+        $apiHash = Get-Sha256FromDigest -Digest ([string]$asset.digest)
+        $hashInfo = [pscustomobject]@{
+            Hash           = $apiHash
+            ApiHash        = $apiHash
+            SidecarHash    = $null
+            SidecarPresent = $false
+        }
+
+        if ($CheckMode) {
+            Show-NightlyPlan -Installed $installed -Available $available -Asset $asset -HashInfo $hashInfo -CheckMode
+            Write-Log (T 'Check completed; no package was downloaded and no installation was started.' 'Kontrol tamamlandı; hiçbir paket indirilmedi ve kurulum başlatılmadı.') 'OK'
+            return $script:ExitSuccess
+        }
+
+        Write-Log (T '[4/5] Downloading and verifying the package...' '[4/5] Paket indiriliyor ve doğrulanıyor...') 'STEP'
+        $hashInfo = Get-NightlyExpectedHash -Release $release -Asset $asset -Version $available
+        Write-Log ((T 'SHA-256 source verified: ' 'SHA-256 kaynağı doğrulandı: ') + $hashInfo.Hash) 'OK'
+        if ($hashInfo.SidecarPresent) {
+            Write-Log (T 'The GitHub API digest was compared with the .sha256 sidecar.' 'GitHub API digest değeri ile .sha256 yan dosyası karşılaştırıldı.') 'OK'
+        }
+
+        $thumbprints = Get-BraveThumbprints
+        Write-Log ((T 'Brave signature thumbprint count: ' 'Brave imza parmak izi sayısı: ') + $thumbprints.Count) 'OK'
+
+        $installerPath = Get-NightlyInstaller -Asset $asset -Version $available -Sha256 $hashInfo.Hash -Thumbprints $thumbprints
+        $verifiedSignature = Get-BraveSignatureEvidence -Path $installerPath -Thumbprints $thumbprints
+        if (-not $verifiedSignature.Valid) {
+            Stop-Nightly ((T 'Final signature check failed: ' 'Son imza kontrolü başarısız: ') + $verifiedSignature.Message) $script:ExitIntegrity
+        }
+
+        Show-NightlyPlan -Installed $installed -Available $available -Asset $asset -HashInfo $hashInfo -Signature $verifiedSignature
+
+        Write-Log (T '[5/5] Confirming the installation...' '[5/5] Kurulum onayı alınıyor...') 'STEP'
+
+        if (-not (Read-NightlyConsent)) {
+            Write-Log (T 'The user cancelled the operation; nothing was installed. The verified package was kept in the cache.' 'Kullanıcı işlemi iptal etti; hiçbir kurulum yapılmadı. Doğrulanmış paket önbellekte tutuldu.') 'WARN'
+            return $script:ExitCancelled
+        }
+
+        $braveWasTerminated = $false
+        $criticalManifest = $null
+        try {
+            if (Test-BraveNightlyRunning -ExePath $installed.ExePath) {
+                Write-Log (T 'Brave Nightly is open; it must be closed for the profile backup and installation.' 'Brave Nightly açık; profil yedeği ve kurulum için kapatılması gerekiyor.') 'WARN'
+                if (-not (Read-NightlyCloseConsent)) {
+                    Write-Log (T 'The user declined to close Brave Nightly; nothing was installed and no process was terminated.' 'Kullanıcı Brave Nightly uygulamasını kapatmayı reddetti; hiçbir kurulum yapılmadı ve hiçbir süreç sonlandırılmadı.') 'WARN'
+                    return $script:ExitCancelled
+                }
+
+                Write-Log (T 'Closing Brave Nightly...' 'Brave Nightly kapatılıyor...') 'STEP'
+                $closeResult = Stop-BraveNightlyProcesses -ExePath $installed.ExePath
+                if (-not $closeResult.Stopped) {
+                    Write-Log (T 'Brave Nightly could not be closed; installation was cancelled.' 'Brave Nightly kapatılamadı; kurulum iptal edildi.') 'ERROR'
+                    return $script:ExitCancelled
+                }
+                $braveWasTerminated = $true
+                Write-Log (T 'Brave Nightly was closed with the user approval for this run.' 'Brave Nightly bu çalışma için kullanıcı onayıyla kapatıldı.') 'OK'
+            }
+
+            if ($installed.ProfileExisted) {
+                Write-Log (T 'Brave Nightly must be closed for the profile backup; the backup only reads data.' 'Profil yedeği için Brave Nightly kapalı olmalıdır; yedekleme yalnızca okuma yapar.') 'INFO'
+                $backupPath = Get-BraveNightlyBackupPath -ProfilePath $installed.ProfilePath -Timestamp (Get-Date)
+                if (-not $backupPath) {
+                    Write-Log (T 'A destination path for the profile backup could not be created.' 'Profil yedeği için hedef yol oluşturulamadı.') 'ERROR'
+                    if (-not (Read-NightlyContinueWithoutBackup)) {
+                        Write-Log (T 'The user refused to continue without a backup; nothing was installed.' 'Kullanıcı yedeksiz devam etmeyi reddetti; kurulum yapılmadı.') 'WARN'
+                        return $script:ExitCancelled
+                    }
+                } elseif (Read-NightlyBackupConsent -BackupPath $backupPath) {
+                    Write-Log ((T 'Backing up the profile to: ' 'Profil yedeği alınıyor: ') + $backupPath) 'STEP'
+                    Write-Log (T 'This can take a few minutes depending on the profile size.' 'Bu işlem profil boyutuna göre birkaç dakika sürebilir.') 'INFO'
+                    $backup = Copy-BraveNightlyProfileBackup -ProfilePath $installed.ProfilePath -Destination $backupPath
+                    if ($backup.Created) {
+                        Write-Log $backup.Message 'OK'
+                        Write-Log ((T 'Backup location: ' 'Yedek konumu: ') + $backup.Destination) 'OK'
+                        Remove-OldNightlyBackups -BackupRoot (Split-Path -Parent $backup.Destination) -CurrentDestination $backup.Destination
+                    } else {
+                        Write-Log ((T 'The profile backup could not be created: ' 'Profil yedeği alınamadı: ') + $backup.Message) 'ERROR'
+                        if (-not (Read-NightlyContinueWithoutBackup)) {
+                            Write-Log (T 'The user refused to continue without a backup; nothing was installed.' 'Kullanıcı yedeksiz devam etmeyi reddetti; kurulum yapılmadı.') 'WARN'
+                            return $script:ExitCancelled
+                        }
+                    }
+                } else {
+                    Write-Log (T 'The user declined the profile backup.' 'Kullanıcı profil yedeği almadı.') 'INFO'
+                }
+                $criticalManifest = Copy-NightlyCriticalFiles -ProfilePath $installed.ProfilePath
+            } else {
+                Write-Log (T 'The profile folder does not exist yet; there is no user data to back up.' 'Profil klasörü henüz yok; yedeklenecek kullanıcı verisi bulunmuyor.') 'INFO'
+            }
+
+            if (Test-BraveNightlyRunning -ExePath $installed.ExePath) {
+                Write-Log (T 'Brave Nightly was reopened before installation. Installation was cancelled; the verified package was kept in the cache.' 'Kurulumdan önce Brave Nightly yeniden açıldı. Kurulum iptal edildi; doğrulanmış paket önbellekte tutuldu.') 'WARN'
+                return $script:ExitCancelled
+            }
+
+            $result = Install-NightlyPackage -InstallerPath $installerPath -Installed $installed -TargetVersion $available
+            Write-Log ((T 'Update completed: ' 'Güncelleme tamamlandı: ') + $result.Installed.Version) 'OK'
+            Write-Log (T 'Omaha records were not modified.' 'Omaha kayıtları değiştirilmedi.') 'INFO'
+            if ($criticalManifest) {
+                $criticalCheck = Test-NightlyCriticalFilesUnchanged -Manifest $criticalManifest
+                if ($criticalCheck.Verified) {
+                    Remove-NightlyCriticalBackup -Root (Get-NightlyCriticalBackupRoot)
+                } else {
+                    foreach ($problem in $criticalCheck.Problems) {
+                        Write-Log $problem 'WARN'
+                    }
+                    Write-Log ((T 'The critical profile files could not be proven unchanged; the temporary backup was kept for manual comparison at: ' 'Kritik profil dosyalarının değişmediği kanıtlanamadı; geçici yedek elle karşılaştırma için şu konumda tutuldu: ') + (Get-NightlyCriticalBackupRoot)) 'WARN'
+                }
+            }
+            Clear-NightlyCache
+            return $script:ExitSuccess
+        } finally {
+            if ($braveWasRunningAtStart -and $braveWasTerminated) {
+                Write-Log (T 'Restoring the browser state: Brave Nightly was open when this run started.' 'Tarayıcı durumu geri yükleniyor: Brave Nightly bu çalışma başladığında açıktı.') 'INFO'
+                if (Start-BraveNightly -ExePath $installed.ExePath -ProfilePath $installed.ProfilePath) {
+                    Write-Log (T 'Brave Nightly was reopened after the update.' 'Brave Nightly güncellemeden sonra yeniden açıldı.') 'OK'
+                } elseif (Test-BraveNightlyRunning -ExePath $installed.ExePath) {
+                    Write-Log (T 'Brave Nightly is already running; no second instance was started.' 'Brave Nightly zaten çalışıyor; ikinci bir örnek başlatılmadı.') 'INFO'
+                } else {
+                    Write-Log (T 'Brave Nightly was not reopened; start it manually if needed.' 'Brave Nightly yeniden açılmadı; gerekirse elle başlatın.') 'WARN'
+                }
+            }
+        }
+    } catch {
+        $exitCode = $script:ExitEnvironment
+        if ($_.Exception.Data.Contains('NightlyExitCode')) {
+            $exitCode = [int]$_.Exception.Data['NightlyExitCode']
+        }
+        Write-Log ((T 'Operation failed: ' 'İşlem başarısız: ') + $_.Exception.Message) 'ERROR'
+        return $exitCode
+    } finally {
+        $elapsed = (Get-Date) - $script:StartedAt
+        Write-Log (T ('Total time: {0:N1} seconds' -f $elapsed.TotalSeconds) ('Toplam süre: {0:N1} saniye' -f $elapsed.TotalSeconds))
+        if ($script:LogFile) {
+            Write-Log ((T 'Log: ' 'Günlük: ') + $script:LogFile)
+        }
+    }
+}
+
+Initialize-NightlyLog -RequestedLogPath $LogPath
+$exitCode = Invoke-BraveInternalNightlyUpdate -CheckMode:$Check
+
+if ($script:LogWriteFailed -and $exitCode -eq 0) {
+    $exitCode = $script:ExitEnvironment
+    Write-Host (T '[WARN] The operation completed, but the log was written incompletely.' '[WARN] İşlem tamamlandı ancak günlük eksik yazıldı.') -ForegroundColor Yellow
+}
+
+exit $exitCode
