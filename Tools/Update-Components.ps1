@@ -365,7 +365,10 @@ function Resolve-PythonWingetPackage {
     if ($current -and $current -match '^(\d+\.\d+)') { $mm = $matches[1] }
     $candidates = @()
     if ($mm) { $candidates += "Python.Python.$mm" }
-    $candidates += @('Python.Python.3', 'Python.PythonInstallManager')
+    $candidates += @('Python.Python.3')
+    # The Python install manager's winget package describes the manager itself;
+    # its version is never a runtime target. Runtimes the manager installs are
+    # resolved through its own index in Get-PyManagerRuntimeLatest.
     $query = if ($mm) { "Python $mm" } else { 'Python' }
     $pkg = Resolve-WingetPackage -CandidateIds $candidates -NameQuery $query -ExpectedVersion $current
     if ($pkg.Found) { return $pkg }
@@ -390,6 +393,33 @@ function Get-PythonVersion {
     $ver = py --version 2>&1 | Select-String -Pattern 'Python (\d+\.\d+\.\d+)'
     if ($ver) { return $ver.Matches[0].Groups[1].Value }
     return 'unknown'
+}
+
+function Get-PyManagerRuntimeLatest {
+    # Latest runtime for a major.minor family from the Python install manager's
+    # own online index - the same source `pymanager install` installs from.
+    # The manager's winget package version is the manager's own version and must
+    # never be used as the runtime target (regression: 3.15.2 -> 26.5.240.0).
+    param([string]$Family)
+    if (-not $Family -or -not (Test-Command 'pymanager')) { return $null }
+    # Windows PowerShell 5.1 turns native stderr lines into terminating errors
+    # under ErrorActionPreference=Stop; the manager writes proxy warnings to
+    # stderr on every run, so relax the preference around the call only.
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $raw = & pymanager @('list', '--online', '-1', '-f', 'jsonl', $Family) 2>&1
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $jsonLine = @($raw | Out-String) -split "`r?`n" |
+        Where-Object { $_.TrimStart().StartsWith('{') } | Select-Object -First 1
+    if (-not $jsonLine) { return $null }
+    try { $record = $jsonLine | ConvertFrom-Json } catch { return $null }
+    $version = [string]$record.'sort-version'
+    if (-not $version) { return $null }
+    return [pscustomobject]@{ Version = $version; Tag = [string]$record.tag; Source = 'pymanager index' }
 }
 
 function Get-PipVersion {
@@ -755,27 +785,67 @@ if ($Check) { Write-Log (T 'CHECK MODE: no changes will be made' 'DENETİM MODU:
 Write-Log (T '1/2 Checking...' '1/2 Denetleniyor...') 'STEP'
 
 # --- Python runtime ---
-Write-Log "  - Python/winget" 'INFO'
+Write-Log "  - Python (winget/pymanager)" 'INFO'
 
 $pyWingetId = $null
 $pyCurrent = 'unknown'
+$script:PyUpdateVia = 'winget'
+$script:PyManagerTag = $null
 if (Test-Command 'winget' -and (Test-Command 'py')) {
     $pyCurrent = Get-PythonVersion
     $pyPkg = Resolve-PythonWingetPackage
     $pyWingetId = $pyPkg.Id
-    $pyStatus = Get-WingetPackageStatus -CandidateIds @($pyWingetId, 'Python.PythonInstallManager') -NameQuery $(if ($pyCurrent -match '^(\d+\.\d+)') { "Python $($matches[1])" } else { 'Python' }) -ExpectedVersion $pyCurrent
-    if ($pyStatus.Id) { $pyWingetId = $pyStatus.Id }
-    $pyDetail = "winget: $pyWingetId"
-    if ($pyStatus.Source) { $pyDetail += (T ('; source: {0}' -f $pyStatus.Source) ('; kaynak: {0}' -f $pyStatus.Source)) }
-    $pyCmp = Compare-ToolVersion -Candidate $pyStatus.Available -Current $pyCurrent
-    if ($pyCmp -eq 'Newer') {
-        Set-Plan 'Python runtime' 'Update available' $pyCurrent $pyStatus.Available $pyDetail
-    } elseif ($pyCmp -in @('Same', 'Older') -or ($pyStatus.NoUpgradeMatch -and -not $pyStatus.Available)) {
-        Set-Plan 'Python runtime' 'Up to date' $pyCurrent $pyCurrent $pyDetail
+    # A winget row is only trusted as the runtime's package when it really
+    # describes the running runtime (classic python.org installs, where the
+    # winget package version equals the runtime version). A mismatched row
+    # (for example winget correlating the manager-era runtime to another
+    # package id) falls through to the Python install manager instead.
+    $pyRowMatchesRuntime = $false
+    if ($pyPkg.Found -and $pyPkg.InstalledVersion) {
+        $pyInstNorm = if ($pyPkg.InstalledVersion -match '^>\s*(\S+)$') { $matches[1] } else { $pyPkg.InstalledVersion }
+        $pyRowMatchesRuntime = ($pyInstNorm -eq $pyCurrent)
+    }
+    if ($pyPkg.Found -and $pyRowMatchesRuntime) {
+        $pyStatus = Get-WingetPackageStatus -CandidateIds @($pyWingetId) -NameQuery $(if ($pyCurrent -match '^(\d+\.\d+)') { "Python $($matches[1])" } else { 'Python' }) -ExpectedVersion $pyCurrent
+        if ($pyStatus.Id) { $pyWingetId = $pyStatus.Id }
+        $pyDetail = "winget: $pyWingetId"
+        if ($pyStatus.Source) { $pyDetail += (T ('; source: {0}' -f $pyStatus.Source) ('; kaynak: {0}' -f $pyStatus.Source)) }
+        $pyCmp = Compare-ToolVersion -Candidate $pyStatus.Available -Current $pyCurrent
+        if ($pyCmp -eq 'Newer') {
+            Set-Plan 'Python runtime' 'Update available' $pyCurrent $pyStatus.Available $pyDetail
+        } elseif ($pyCmp -in @('Same', 'Older') -or ($pyStatus.NoUpgradeMatch -and -not $pyStatus.Available)) {
+            Set-Plan 'Python runtime' 'Up to date' $pyCurrent $pyCurrent $pyDetail
+        } elseif (-not $pyWingetId) {
+            Set-Plan 'Python runtime' 'Skipped' $pyCurrent '' (T 'Version not detected / winget ID not found' 'Sürüm algılanamadı / winget kimliği bulunamadı')
+        } else {
+            Set-Plan 'Python runtime' 'Unknown' $pyCurrent '' "$pyDetail; $($pyStatus.Note)"
+        }
+    } elseif (Test-Command 'pymanager') {
+        # Manager-managed (or winget-untracked) runtime: the target version
+        # comes from the manager's online index, never from the manager's own
+        # winget package version.
+        $pyWingetId = $null
+        $pyFamily = if ($pyCurrent -match '^(\d+\.\d+)') { $matches[1] } else { $null }
+        $pyMgr = Get-PyManagerRuntimeLatest -Family $pyFamily
+        $pyDetail = if ($pyMgr) {
+            (T ('pymanager tag {0}; source: {1}' -f $pyMgr.Tag, $pyMgr.Source) ('pymanager etiketi {0}; kaynak: {1}' -f $pyMgr.Tag, $pyMgr.Source))
+        } else {
+            (T 'pymanager index version not determined' 'pymanager dizininden sürüm belirlenemedi')
+        }
+        $pyCmp = Compare-ToolVersion -Candidate $(if ($pyMgr) { $pyMgr.Version } else { $null }) -Current $pyCurrent
+        if ($pyCmp -eq 'Newer') {
+            $script:PyUpdateVia = 'pymanager'
+            $script:PyManagerTag = $pyMgr.Tag
+            Set-Plan 'Python runtime' 'Update available' $pyCurrent $pyMgr.Version $pyDetail
+        } elseif ($pyCmp -in @('Same', 'Older')) {
+            Set-Plan 'Python runtime' 'Up to date' $pyCurrent $pyCurrent $pyDetail
+        } else {
+            Set-Plan 'Python runtime' 'Unknown' $pyCurrent '' $pyDetail
+        }
     } elseif (-not $pyWingetId) {
         Set-Plan 'Python runtime' 'Skipped' $pyCurrent '' (T 'Version not detected / winget ID not found' 'Sürüm algılanamadı / winget kimliği bulunamadı')
     } else {
-        Set-Plan 'Python runtime' 'Unknown' $pyCurrent '' "$pyDetail; $($pyStatus.Note)"
+        Set-Plan 'Python runtime' 'Unknown' $pyCurrent '' "winget: $pyWingetId"
     }
 } else {
     Set-Plan 'Python runtime' 'Skipped' '' '' $(if (-not (Test-Command 'winget')) { T 'winget not found' 'winget bulunamadı' } else { T 'py not found' 'py bulunamadı' })
@@ -1038,16 +1108,26 @@ $script:OverallFailed = $false
 # --- Python runtime ---
 $pyRow = $script:Plan | Where-Object { $_.Component -eq 'Python runtime' }
 if ($pyRow.Action -eq 'Update available') {
-    $pyExecId = if ($pyWingetId) { $pyWingetId } else { 'Python.Python' }
-    Write-Log (T ('Updating Python runtime via winget ({0})...' -f $pyExecId) ('Python çalışma zamanı winget ile güncelleniyor ({0})...' -f $pyExecId)) 'STEP'
-    $pyDescription = (T 'Python runtime' 'Python çalışma zamanı') + " ($pyExecId)"
-    $pyUpgrade = Run-Command 'winget' @('upgrade', '--id', $pyExecId, '--exact', '--accept-source-agreements', '--accept-package-agreements') $pyDescription
+    if ($script:PyUpdateVia -eq 'pymanager') {
+        Write-Log (T ('Updating Python runtime via pymanager ({0})...' -f $script:PyManagerTag) ('Python çalışma zamanı pymanager ile güncelleniyor ({0})...' -f $script:PyManagerTag)) 'STEP'
+        $pyDescription = (T 'Python runtime' 'Python çalışma zamanı') + " ($($script:PyManagerTag))"
+        $pyUpgrade = Run-Command 'pymanager' @('install', '--update', $script:PyManagerTag) $pyDescription
+    } else {
+        $pyExecId = if ($pyWingetId) { $pyWingetId } else { 'Python.Python' }
+        Write-Log (T ('Updating Python runtime via winget ({0})...' -f $pyExecId) ('Python çalışma zamanı winget ile güncelleniyor ({0})...' -f $pyExecId)) 'STEP'
+        $pyDescription = (T 'Python runtime' 'Python çalışma zamanı') + " ($pyExecId)"
+        $pyUpgrade = Run-Command 'winget' @('upgrade', '--id', $pyExecId, '--exact', '--accept-source-agreements', '--accept-package-agreements') $pyDescription
+    }
     $pyAfter = Get-PythonVersion
     if ($pyUpgrade -eq 0) {
         $status = if ($pyCurrent -eq $pyAfter) { 'Up to date' } else { 'Updated' }
-        Set-Result 'Python runtime' $status $pyCurrent $pyAfter
+        if ($script:PyUpdateVia -eq 'pymanager' -and $pyCurrent -eq $pyAfter) {
+            Set-Result 'Python runtime' $status $pyCurrent $pyAfter (T 'runtime updated; default py launcher still reports the previous version' 'çalışma zamanı güncellendi; varsayılan py başlatıcısı önceki sürümü bildiriyor')
+        } else {
+            Set-Result 'Python runtime' $status $pyCurrent $pyAfter
+        }
     } else {
-        Set-Result 'Python runtime' 'Error' $pyCurrent '' (T 'winget upgrade failed' 'winget yükseltmesi başarısız')
+        Set-Result 'Python runtime' 'Error' $pyCurrent '' (T 'runtime update failed' 'çalışma zamanı güncellemesi başarısız')
         $script:OverallFailed = $true
     }
 } else {

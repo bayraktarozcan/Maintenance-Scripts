@@ -66,16 +66,26 @@ Describe 'Update-Components JSON report and pip fallback' {
 }
 
 Describe 'Update-Components command patterns' {
-    It 'Upgrades Python runtime via winget with detected/resolved ID' {
+    It 'Upgrades Python runtime via winget or pymanager with detected IDs' {
         $script:Text | Should -Match 'Get-PythonWingetId'
         $script:Text | Should -Match 'Resolve-PythonWingetPackage'
         $script:Text | Should -Match 'Get-WingetPackageStatus'
         $script:Text | Should -Match '@\(.+upgrade.+--id.+pyExecId.+--exact.+--accept-source-agreements.+--accept-package-agreements'
+        $script:Text | Should -Match 'Get-PyManagerRuntimeLatest'
+        $script:Text | Should -Match '''install'', ''--update'', \$script:PyManagerTag'
+        $script:Text | Should -Match 'PyUpdateVia'
     }
 
-    It 'Resolves Python winget package and handles ID/display mismatches' {
+    It 'Never uses the install manager package as the runtime target' {
+        # Regression: the manager's winget package version (26.5.240.0) was
+        # compared against the runtime version (3.15.2) and planned a bogus
+        # runtime update; the second run then treated "no manager upgrade" as
+        # "runtime up to date" while 3.15.3 was already released.
+        $script:Text | Should -Not -Match 'Python\.PythonInstallManager'
         $script:Text | Should -Match 'function Resolve-PythonWingetPackage'
-        $script:Text | Should -Match 'Python\.PythonInstallManager'
+        $script:Text | Should -Match 'function Get-PyManagerRuntimeLatest'
+        $script:Text | Should -Match "'list', '--online', '-1', '-f', 'jsonl'"
+        $script:Text | Should -Match 'Compare-ToolVersion -Candidate .+pyMgr\.Version'
         $script:Text | Should -Match 'NameQuery'
     }
 
