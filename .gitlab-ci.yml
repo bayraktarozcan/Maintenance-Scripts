@@ -64,8 +64,8 @@ quality:
         $cfg = New-PesterConfiguration
         $cfg.Run.Path = "./Tests"
         $cfg.Output.Verbosity = "Detailed"
-        $result = Invoke-Pester -Configuration $cfg -PassThru
-        if ($result.FailedCount -gt 0 -or $result.FailedBlocksCount -gt 0) { exit 1 }
+        $cfg.Run.Exit = $true
+        Invoke-Pester -Configuration $cfg
       '
   rules:
     - if: '$CI_COMMIT_BRANCH == "main"'
