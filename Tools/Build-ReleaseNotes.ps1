@@ -52,11 +52,7 @@ function Convert-ToTitleCase {
             if ($script:Acronyms.ContainsKey($pl)) { $parts += $script:Acronyms[$pl] }
             elseif ($script:Mixed.ContainsKey($pl)) { $parts += $script:Mixed[$pl] }
             elseif ($script:Minor -contains $pl -and $parts.Count -gt 0) { $parts += $pl }
-            elseif ($part -match '[çğıöşüÇĞİÖŞÜ]' -and $part[0] -cne [char]::ToUpperInvariant($part[0])) {
-                $parts += $part[0].ToString().ToUpperInvariant() + $part.Substring(1)
-            } else {
-                $parts += $part[0].ToString().ToUpperInvariant() + $part.Substring(1)
-            }
+            else { $parts += $part[0].ToString().ToUpperInvariant() + $part.Substring(1) }
         }
         $words += ($parts -join '-')
     }
@@ -154,11 +150,6 @@ function New-Body {
         @('Özet', 'Eklenenler', 'Değiştirilenler', 'Kaldırılanlar', 'Düzeltilenler', 'Dosyalar', 'Belgelendirme')
     } else {
         @('Summary', 'Added', 'Changed', 'Removed', 'Fixed', 'Files', 'Documentation')
-    }
-    $keys = if ($Turkish) {
-        @('summary', 'eklenen', 'eklenenler', 'değişen', 'değiştirilen', 'kaldırılan', 'kaldırılanlar', 'düzeltilen', 'düzeltilenler', 'altyapı', 'dosyalar', 'belgelendirme')
-    } else {
-        @('summary', 'added', 'changed', 'infrastructure', 'removed', 'fixed', 'files', 'documentation')
     }
     $map = @{
         $names[1] = @('added', 'eklenen', 'eklenenler')
