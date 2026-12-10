@@ -1505,6 +1505,11 @@ function Get-BraveNightlyProcesses {
         foreach ($process in $processes) {
             $path = [string]$process.ExecutablePath
             if ([string]::IsNullOrWhiteSpace($path)) {
+                # A process that exited between the CIM snapshot and the path
+                # read reports an empty path. It is no longer a target; only a
+                # live process whose path cannot be read stays on the safe side.
+                $processId = Get-NightlyProcessId -Process $process
+                if ($processId -gt 0 -and -not (Get-Process -Id $processId -ErrorAction SilentlyContinue)) { continue }
                 Write-Log (T 'The path of a Brave process could not be read; staying on the safe side and counting it as a target process.' 'Bir Brave sürecinin yolu okunamadı; güvenli tarafta kalınıp hedef süreç sayılıyor.') 'WARN'
                 $found += $process
                 continue
@@ -1547,6 +1552,40 @@ function Get-NightlyProcessId {
     if ($Process.PSObject.Properties['ProcessId']) { return [int]$Process.ProcessId }
     if ($Process.PSObject.Properties['Id']) { return [int]$Process.Id }
     return 0
+}
+
+function Get-NightlyProcessTreeOrder {
+    # Returns the given process ids with the browser root first. Windows
+    # PowerShell 5.1 exposes only Process.Kill(); the entire-tree overload
+    # needs .NET Core, so the tree is derived from Win32_Process.ParentProcessId
+    # and the caller terminates the whole set in one batch.
+    param(
+        [object[]]$Processes,
+        [int[]]$ProcessIds
+    )
+
+    $ids = @($ProcessIds)
+    if ($ids.Count -le 1) { return $ids }
+
+    $parentById = @{}
+    foreach ($process in @($Processes)) {
+        $processId = Get-NightlyProcessId -Process $process
+        if ($processId -le 0) { continue }
+        if (-not $process.PSObject.Properties['ParentProcessId']) { continue }
+        $parentId = [int]$process.ParentProcessId
+        if ($parentId -gt 0) { $parentById[$processId] = $parentId }
+    }
+
+    $ordered = @()
+    foreach ($processId in $ids) {
+        $parentId = 0
+        if ($parentById.ContainsKey($processId)) { $parentId = $parentById[$processId] }
+        if ($parentId -le 0 -or $ids -notcontains $parentId) { $ordered += $processId }
+    }
+    foreach ($processId in $ids) {
+        if ($ordered -notcontains $processId) { $ordered += $processId }
+    }
+    return $ordered
 }
 
 function Stop-BraveNightlyProcesses {
@@ -1608,13 +1647,15 @@ function Stop-BraveNightlyProcesses {
     }
 
     Write-Log (T 'Brave Nightly did not close through a normal window close; terminating the remaining Nightly processes after the approved request.' 'Brave Nightly normal pencere kapatmasıyla kapanmadı; onaylanan istek sonrasında kalan Nightly süreçleri sonlandırılıyor.') 'WARN'
-    foreach ($processId in $remaining) {
-        try {
-            Stop-Process -Id $processId -Force -ErrorAction Stop
-        } catch {
-            Write-Log ((T 'A Nightly process could not be terminated: ' 'Bir Nightly süreci sonlandırılamadı: ') + $_.Exception.Message) 'WARN'
-        }
-    }
+
+    # One call for the whole remaining set, root process first: the browser
+    # root owns the window, so it goes down before the helpers do. A process
+    # that exits between the liveness check above and this call is expected
+    # browser shutdown, not a failure, so the error stream is discarded and
+    # the verification loop below is the evidence.
+    $orderedIds = @(Get-NightlyProcessTreeOrder -Processes $targets -ProcessIds $remaining)
+    Write-Log ((T 'Terminating the remaining Nightly process(es) in one batch: ' 'Kalan Nightly süreçleri tek seferde sonlandırılıyor: ') + $remaining.Count) 'INFO'
+    Stop-Process -Id $orderedIds -Force -ErrorAction SilentlyContinue
 
     $forceDeadline = (Get-Date).AddSeconds($ForceTimeoutSeconds)
     do {
@@ -1636,7 +1677,8 @@ function Start-BraveNightly {
     )
 
     if (Test-BraveNightlyRunning -ExePath $ExePath) {
-        Write-Log (T 'Brave Nightly is already running; no second instance was started.' 'Brave Nightly zaten çalışıyor; ikinci bir örnek başlatılmadı.') 'INFO'
+        # The caller owns the narrative: it reports the reopened state once, so
+        # this helper stays silent instead of printing a duplicate line.
         return $false
     }
 
@@ -2086,7 +2128,7 @@ function Invoke-BraveInternalNightlyUpdate {
                 if (Start-BraveNightly -ExePath $installed.ExePath -ProfilePath $installed.ProfilePath) {
                     Write-Log (T 'Brave Nightly was reopened after the update.' 'Brave Nightly güncellemeden sonra yeniden açıldı.') 'OK'
                 } elseif (Test-BraveNightlyRunning -ExePath $installed.ExePath) {
-                    Write-Log (T 'Brave Nightly is already running; no second instance was started.' 'Brave Nightly zaten çalışıyor; ikinci bir örnek başlatılmadı.') 'INFO'
+                    Write-Log (T 'Brave Nightly was already running again, so no second instance was started.' 'Brave Nightly yeniden çalışıyordu; ikinci bir örnek başlatılmadı.') 'INFO'
                 } else {
                     Write-Log (T 'Brave Nightly was not reopened; start it manually if needed.' 'Brave Nightly yeniden açılmadı; gerekirse elle başlatın.') 'WARN'
                 }

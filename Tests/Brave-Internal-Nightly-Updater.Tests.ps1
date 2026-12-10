@@ -30,7 +30,8 @@ BeforeAll {
         'Read-BraveNightlyExecutable', 'Get-BraveNightlyBackupPath', 'Measure-NightlyTree',
         'Split-NightlyCommandLine', 'Get-NightlyUserDataDirArgument', 'Get-BraveNightlyProfilePath',
         'Copy-BraveNightlyProfileBackup', 'Get-BraveNightlyProcesses', 'Install-NightlyPackage',
-        'Test-BraveNightlyRunning', 'Get-NightlyProcessId', 'Stop-BraveNightlyProcesses',
+        'Test-BraveNightlyRunning', 'Get-NightlyProcessId', 'Get-NightlyProcessTreeOrder',
+        'Stop-BraveNightlyProcesses',
         'Start-BraveNightly', 'Test-NightlyInteractiveSession', 'Resolve-NightlyChoice',
         'Read-NightlyKey', 'Read-NightlyChoice', 'Read-NightlyYesNo', 'Read-NightlyConsent',
         'Read-NightlyCloseConsent', 'Read-NightlyBackupConsent',
@@ -167,6 +168,16 @@ Describe 'Brave-Internal-Nightly-Updater static hygiene' {
         $script:Text | Should -Match 'CloseMainWindow'
     }
 
+    It 'Terminates the remaining Nightly tree in one batch, root first' {
+        # The 10 December 2026 log showed nine "process could not be terminated"
+        # warnings: each PID was checked, then killed individually, and every one
+        # had already exited. The whole set is now terminated in a single call.
+        $script:Text | Should -Match '(?m)^\s*Stop-Process -Id \$orderedIds -Force -ErrorAction SilentlyContinue\s*$'
+        $script:Text | Should -Not -Match 'A Nightly process could not be terminated'
+        $script:Text | Should -Match 'function Get-NightlyProcessTreeOrder'
+        $script:Text | Should -Match 'ParentProcessId'
+    }
+
     It 'Keeps the close helper call out of the consent result check line' {
         # A merged line binds the leading 'if' token to -GracefulTimeoutSeconds.
         $script:Text | Should -Match '(?m)^\s*\$closeResult = Stop-BraveNightlyProcesses -ExePath \$installed\.ExePath\s*$'
@@ -179,6 +190,14 @@ Describe 'Brave-Internal-Nightly-Updater static hygiene' {
         $restoreIndex | Should -BeGreaterThan $script:Text.IndexOf('Install-NightlyPackage -InstallerPath')
         $script:Text.IndexOf('Start-BraveNightly -ExePath $installed.ExePath', $restoreIndex) | Should -BeGreaterThan $restoreIndex
         $script:Text | Should -Match 'Restoring the browser state'
+    }
+
+    It 'Reports the reopened browser state on exactly one line' {
+        # The 10 December 2026 log printed the same "already running" line twice,
+        # once from the helper and once from the caller. The helper stays silent
+        # now, so a regression shows up as a second occurrence.
+        ([regex]::Matches($script:Text, 'no second instance was started')).Count | Should -Be 1
+        $script:Text | Should -Match 'was already running again, so no second instance was started'
     }
 
     It 'Supports a dry-run switch that does not download or install' {
@@ -452,6 +471,54 @@ Describe 'Brave-Internal-Nightly-Updater process termination' {
         $result.Stopped | Should -BeTrue
         $result.Forced | Should -BeTrue
         ($script:StoppedIds -join ',') | Should -Be '4321'
+        Should -Invoke Stop-Process -Times 1 -Exactly
+    }
+
+    It 'Orders the browser root before its helper processes' {
+        $root = [pscustomobject]@{ ProcessId = 5000; ParentProcessId = 400 }
+        $first = [pscustomobject]@{ ProcessId = 5001; ParentProcessId = 5000 }
+        $second = [pscustomobject]@{ ProcessId = 5002; ParentProcessId = 5000 }
+        $orphan = [pscustomobject]@{ ProcessId = 5003; ParentProcessId = 4999 }
+
+        ((Get-NightlyProcessTreeOrder -Processes @($second, $first, $root, $orphan) -ProcessIds @(5002, 5001, 5000, 5003)) -join ',') |
+            Should -Be '5000,5003,5002,5001'
+    }
+
+    It 'Terminates every remaining process id in one call' {
+        $root = [pscustomobject]@{ ProcessId = 5000; ParentProcessId = 400; ExecutablePath = $script:Target.ExecutablePath }
+        $helper = [pscustomobject]@{ ProcessId = 5001; ParentProcessId = 5000; ExecutablePath = $script:Target.ExecutablePath }
+        $script:Process = [pscustomobject]@{ Id = 5000 }
+        $script:Process | Add-Member -MemberType ScriptMethod -Name CloseMainWindow -Value { return $false }
+        $script:ListingCalls = 0
+        Mock Get-BraveNightlyProcesses {
+            $script:ListingCalls++
+            if ($script:ListingCalls -eq 1) { return @($helper, $root) }
+            return @()
+        }
+        Mock Get-Process { return $script:Process }
+        $script:BatchIds = @()
+        Mock Stop-Process { param([int[]]$Id, [switch]$Force) $script:BatchIds = @($Id) }
+
+        $result = Stop-BraveNightlyProcesses -ExePath $script:Target.ExecutablePath -GracefulTimeoutSeconds 0 -ForceTimeoutSeconds 5
+
+        $result.Stopped | Should -BeTrue
+        $result.Forced | Should -BeTrue
+        Should -Invoke Stop-Process -Times 1 -Exactly
+        ($script:BatchIds -join ',') | Should -Be '5000,5001'
+    }
+
+    It 'Reports a surviving process instead of claiming success' {
+        $script:Process = [pscustomobject]@{ Id = 4321 }
+        $script:Process | Add-Member -MemberType ScriptMethod -Name CloseMainWindow -Value { return $false }
+        Mock Get-BraveNightlyProcesses { return @($script:Target) }
+        Mock Get-Process { return $script:Process }
+        Mock Stop-Process { param([int[]]$Id, [switch]$Force) }
+
+        $result = Stop-BraveNightlyProcesses -ExePath $script:Target.ExecutablePath -GracefulTimeoutSeconds 0 -ForceTimeoutSeconds 0
+
+        $result.Stopped | Should -BeFalse
+        $result.Forced | Should -BeTrue
+        Should -Invoke Stop-Process -Times 1 -Exactly
     }
 
     It 'Reopens Brave with the captured profile path' {
@@ -1080,6 +1147,22 @@ Describe 'Brave-Internal-Nightly-Updater installation detection' {
         @(Get-BraveNightlyProcesses -ExePath $target).Count | Should -Be 1
 
         $script:Processes = @([pscustomobject]@{ ExecutablePath = ''; Name = 'brave.exe' })
+        @(Get-BraveNightlyProcesses -ExePath $target).Count | Should -Be 1
+    }
+
+    It 'Skips a process that vanished while its path was read' {
+        $target = 'C:\Program Files\BraveSoftware\Brave-Browser-Nightly\Application\brave.exe'
+        function Get-CimInstance {
+            param([string]$ClassName, [string]$Filter)
+            $script:Processes
+        }
+
+        $script:Processes = @([pscustomobject]@{ ProcessId = 4242; ExecutablePath = ''; Name = 'brave.exe' })
+        Mock Get-Process { return $null }
+        @(Get-BraveNightlyProcesses -ExePath $target).Count | Should -Be 0
+
+        # A live process with an unreadable path stays on the safe side.
+        Mock Get-Process { return [pscustomobject]@{ Id = 4242 } }
         @(Get-BraveNightlyProcesses -ExePath $target).Count | Should -Be 1
     }
 }

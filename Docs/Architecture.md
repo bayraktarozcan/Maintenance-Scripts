@@ -184,10 +184,14 @@ no automatic update; a run starts only when the user runs the launcher.
    means yes, Backspace or `N`/`H` means no, and an unknown key re-prompts.
 8. **Browser state and backups**: when Nightly is running, a second prompt
    asks whether it may be closed for this run only. A yes lets the tool ask
-   the browser window to close normally (`CloseMainWindow`) and
-   force-terminate only the remaining processes from that Nightly install
-   directory after a grace period. Other Brave channels are never targeted,
-   and a no cancels with `2` without touching a process. Both backups run
+   the browser window to close normally (`CloseMainWindow`) and, after a grace
+   period, terminate the whole remaining Nightly process tree from that
+   installation in one batch with the browser root first. The tree is derived
+   from `Win32_Process.ParentProcessId`, because Windows PowerShell 5.1 only
+   exposes `Process.Kill()`; a process that already exited during shutdown is
+   not reported as a failure, and a tree that survives the batch cancels with
+   `2`. Other Brave channels are never targeted, and a no cancels with `2`
+   without touching a process. Both backups run
    only after this consent and the termination, because files that a running
    browser keeps open cannot be backed up completely. When a profile exists,
    the user is asked whether to back it up; yes copies the full profile
@@ -445,11 +449,16 @@ başlar.
 8. **Tarayıcı durumu ve yedekler**: Nightly açıksa yalnızca bu koşu için
    kapatılmasına izin verilip verilmediği ikinci bir istemle sorulur. Evet
    denirse araç önce tarayıcı penceresini normal yolla kapatmasını ister
-   (`CloseMainWindow`), bekleme süresinden sonra yalnızca o Nightly kurulum
-   klasöründen kalan süreçleri zorla sonlandırır. Diğer Brave kanalları hedef
-   alınmaz; hayır denirse hiçbir sürece dokunulmadan `2` ile iptal edilir. Her
-   iki yedek de yalnızca bu onay ve sonlandırmadan sonra alınır; çünkü açık
-   tarayıcının tuttuğu dosyalar eksiksiz yedeklenemez. Profil varsa tam yedek
+   (`CloseMainWindow`); bekleme süresinden sonra o Nightly kurulumundan kalan
+   tüm süreç ağacını, tarayıcı kök süreci önce gelecek biçimde tek seferde
+   sonlandırır. Ağaç `Win32_Process.ParentProcessId` üzerinden türetilir,
+   çünkü Windows PowerShell 5.1 yalnızca `Process.Kill()` sunar; kapanma
+   sırasında zaten çıkmış bir süreç hata olarak bildirilmez ve toplu
+   sonlandırmadan sonra hâlâ ayakta kalan ağaç `2` ile iptal eder. Diğer Brave
+   kanalları hedef alınmaz; hayır denirse hiçbir sürece dokunulmadan `2` ile
+   iptal edilir. Her iki yedek de yalnızca bu onay ve sonlandırmadan sonra
+   alınır; çünkü açık tarayıcının tuttuğu dosyalar eksiksiz yedeklenemez.
+   Profil varsa tam yedek
    almak isteyip istemediği sorulur; evet denirse profil (kaynak salt okunur)
    `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Full-Backup\UserData_yyyyMMdd_HHmmss`
    altına kopyalanır, yedek alınamazsa yedeksiz devam edilip edilmeyeceği

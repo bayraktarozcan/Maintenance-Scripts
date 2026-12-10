@@ -63,8 +63,9 @@ existing Brave Internal Nightly installation; it never installs Nightly on a
 machine that does not already have it and never runs in the background.
 If Nightly is running when a real update starts, the tool asks separately
 whether it may close the browser for that run. It requests a normal window
-close first, force-terminates only the remaining Nightly processes after a
-grace period, and reopens Nightly at the end when it was running at the start.
+close first, then terminates the whole remaining Nightly process tree from
+that installation in one batch (browser root first) after a grace period,
+and reopens Nightly at the end when it was running at the start.
 Declining the close leaves the browser and its processes untouched, and other
 Brave channels are never targeted. In every prompt, Enter or Y/E means yes and
 Backspace or N/H means no. Preview the comparison and release lookup without
@@ -156,7 +157,7 @@ klasörünü ilk kullanımda kendisi açar; çalışma zamanı çıktısı
 powershell -NoProfile -File Tools/Update-Components.ps1 -Check
 ```
 
-`Brave-Internal-Nightly-Updater.ps1` kullanıcı tetiklemesiyle çalışır ve yalnızca var olan bir Brave Internal Nightly kurulumunu günceller; Nightly olmayan bir makineye Nightly kurmaz ve arka planda çalışmaz. Gerçek bir güncelleme başladığında Nightly açıksa araç, tarayıcıyı yalnızca o koşu için kapatıp kapatamayacağını ayrıca sorar. Önce normal pencere kapatması ister, bekleme süresinden sonra yalnızca kalan Nightly süreçlerini sonlandırır ve koşu başında açıksa sonunda Nightly'yi yeniden açar. Kapatmayı reddetmek tarayıcıya ve süreçlerine dokunmaz; diğer Brave kanalları hiçbir zaman hedef alınmaz. Her istemde Enter veya E/Y evet, Backspace veya H/N hayır demektir. Karşılaştırmayı ve sürüm sorgusunu indirme ya da kurulum yapmadan önizleyin:
+`Brave-Internal-Nightly-Updater.ps1` kullanıcı tetiklemesiyle çalışır ve yalnızca var olan bir Brave Internal Nightly kurulumunu günceller; Nightly olmayan bir makineye Nightly kurmaz ve arka planda çalışmaz. Gerçek bir güncelleme başladığında Nightly açıksa araç, tarayıcıyı yalnızca o koşu için kapatıp kapatamayacağını ayrıca sorar. Önce normal pencere kapatması ister, bekleme süresinden sonra o kurulumdan kalan tüm Nightly süreç ağacını tarayıcı kökü önce gelecek biçimde tek seferde sonlandırır ve koşu başında açıksa sonunda Nightly'yi yeniden açar. Kapatmayı reddetmek tarayıcıya ve süreçlerine dokunmaz; diğer Brave kanalları hiçbir zaman hedef alınmaz. Her istemde Enter veya E/Y evet, Backspace veya H/N hayır demektir. Karşılaştırmayı ve sürüm sorgusunu indirme ya da kurulum yapmadan önizleyin:
 
 ```powershell
 Scripts\Brave-Internal-Nightly-Updater.bat -Check
