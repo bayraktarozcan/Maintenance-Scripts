@@ -1057,9 +1057,13 @@ function Read-BraveNightlyExecutable {
         Stop-Nightly (T ("Brave Nightly is not x64 (architecture: " + $architecture + "); installation stopped.") ("Brave Nightly x64 değil (mimari: " + $architecture + "); kurulum durduruldu.")) $script:ExitDetection
     }
 
+    # Windows-style path by string, not [IO.Path] (see Get-WindowsPathParent):
+    # separator handling must not depend on the host OS of the runner.
+    $normalizedPath = ($Path.Trim() -replace '/', '\').TrimEnd('\')
+
     return [pscustomobject]@{
-        ExePath      = [IO.Path]::GetFullPath($Path)
-        InstallDir   = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path))
+        ExePath      = $normalizedPath
+        InstallDir   = Get-WindowsPathParent $normalizedPath
         Version      = $version
         ProductName  = $productName
         CompanyName  = $companyName
