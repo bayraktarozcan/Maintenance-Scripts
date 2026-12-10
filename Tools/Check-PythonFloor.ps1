@@ -1,4 +1,4 @@
-# Maintenance Scripts - Python floor currency
+﻿# Maintenance Scripts - Python floor currency
 # Compares the Python floor declared in the CI workflow with the upstream
 # release calendar and, on request, bumps every declaration. Windows-native:
 # Windows PowerShell 5.1 compatible, no Python runtime needed.

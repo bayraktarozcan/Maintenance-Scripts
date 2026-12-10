@@ -1,4 +1,4 @@
-# The canonical version lives in CHANGELOG.md. Prose that names a concrete
+﻿# The canonical version lives in CHANGELOG.md. Prose that names a concrete
 # release must follow it; a stale example is a documentation defect, not a
 # historical record. The gitignored mirror is checked only when present, so
 # the guard works in a clean CI checkout.

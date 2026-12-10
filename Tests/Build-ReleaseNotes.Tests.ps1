@@ -1,4 +1,4 @@
-# Release metadata is derived from CHANGELOG.md, the canonical source.
+﻿# Release metadata is derived from CHANGELOG.md, the canonical source.
 # These guards pin the title/body rules added to AGENTS.md §Versioning.
 
 BeforeAll {

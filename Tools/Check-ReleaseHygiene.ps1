@@ -1,4 +1,4 @@
-# Maintenance Scripts - published release hygiene guard
+﻿# Maintenance Scripts - published release hygiene guard
 # Reads every release from both hosts through the APIs and reports named checks.
 # GitLab releases are public, so the read-only audit uses the unauthenticated
 # REST endpoint; the keyring-backed glab CLI is only a local fallback. No

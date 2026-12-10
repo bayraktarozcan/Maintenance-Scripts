@@ -1,4 +1,4 @@
-# Pester tests for Tools/Check-PythonFloor.ps1.
+﻿# Pester tests for Tools/Check-PythonFloor.ps1.
 # The script is dot-sourced so its functions can be driven with fixtures;
 # no test makes a network call.
 

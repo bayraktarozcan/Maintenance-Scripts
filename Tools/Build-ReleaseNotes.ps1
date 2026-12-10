@@ -1,4 +1,4 @@
-# Maintenance Scripts - canonical release metadata generator
+﻿# Maintenance Scripts - canonical release metadata generator
 # Derives the release title and bilingual body from CHANGELOG.md, the single
 # source of truth. Windows PowerShell 5.1 compatible; no external modules.
 # Usage:

@@ -1,4 +1,4 @@
-# Documentation headings follow the rule declared in AGENTS.md §Conventions.
+﻿# Documentation headings follow the rule declared in AGENTS.md §Conventions.
 # It is easy to drift from across many Markdown files, so this guard reads the
 # tree instead of trusting a one-time cleanup.
 # What it cannot see: HTML headings, whether a capitalized word is the right

@@ -1,4 +1,4 @@
-# The naming convention in AGENTS.md §Naming is a rule that can rot silently.
+﻿# The naming convention in AGENTS.md §Naming is a rule that can rot silently.
 # This guard reads the tracked tree; only platform/tool-fixed paths are exempt.
 
 BeforeAll {

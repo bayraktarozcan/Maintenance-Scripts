@@ -1,4 +1,4 @@
-# Published release hygiene: every named check must pass on a clean set and
+﻿# Published release hygiene: every named check must pass on a clean set and
 # fail when its specific defect is planted. Fixtures avoid network calls.
 
 BeforeAll {
