@@ -723,7 +723,7 @@ Describe 'Brave-Internal-Nightly-Updater safety contracts' {
     }
 
     It 'Keeps the full backup in Full-Backup and rotates to the newest copy' {
-        $script:Text | Should -Match 'BraveInternalNightlyUpdater\\Full-Backup'
+        $script:Text | Should -Match 'BraveInternalNightlyUpdater.*Full-Backup'
         $script:Text | Should -Not -Match 'BraveInternalNightlyUpdater\\Backups'
         $script:Text | Should -Match 'function Remove-OldNightlyBackups'
         $createdIndex = $script:Text.IndexOf('if ($backup.Created) {')
@@ -813,7 +813,7 @@ Describe 'Brave-Internal-Nightly-Updater backup rotation and critical files' {
 
     It 'Deletes only the timestamped full backup this run created' {
         Mock Get-NightlyLocalAppData { return $TestDrive }
-        $root = Join-Path $TestDrive 'BraveInternalNightlyUpdater\Full-Backup'
+        $root = Join-Path (Join-Path $TestDrive 'BraveInternalNightlyUpdater') 'Full-Backup'
         $target = Join-Path $root 'UserData_20261210_101010'
         $foreign = Join-Path $root 'KeepMe_20261210_101010'
         foreach ($dir in @($target, $foreign)) {

@@ -1175,7 +1175,7 @@ function Get-BraveNightlyProfilePath {
 function Get-NightlyFullBackupRoot {
     $localAppData = Get-NightlyLocalAppData
     if (-not $localAppData) { return $null }
-    return ($localAppData.TrimEnd('\') + '\BraveInternalNightlyUpdater\Full-Backup')
+    return (Join-Path (Join-Path $localAppData.TrimEnd('\', '/') 'BraveInternalNightlyUpdater') 'Full-Backup')
 }
 
 function Get-BraveNightlyBackupPath {
@@ -1302,8 +1302,8 @@ function Remove-NightlyFullBackup {
     $targetPath = $Destination
     $rootPath = $root
     try {
-        $targetPath = [IO.Path]::GetFullPath($Destination).TrimEnd('\')
-        $rootPath = [IO.Path]::GetFullPath($root).TrimEnd('\')
+        $targetPath = [IO.Path]::GetFullPath($Destination).TrimEnd('\', '/')
+        $rootPath = [IO.Path]::GetFullPath($root).TrimEnd('\', '/')
     } catch {
         $refused.Message = (T 'The full backup path could not be resolved.' 'Tam yedek yolu çözümlenemedi.')
         return $refused
@@ -1311,7 +1311,12 @@ function Remove-NightlyFullBackup {
 
     $parentPath = $null
     try { $parentPath = [IO.Path]::GetDirectoryName($targetPath) } catch { }
-    if (-not [string]::Equals($parentPath, $rootPath, [StringComparison]::OrdinalIgnoreCase)) {
+    # Fold both separators to '\' for the comparison only: GetFullPath does
+    # not fold '\' on Linux, so a root or destination written with the other
+    # platform's separator would otherwise never match its parent.
+    $rootKey = $rootPath.Replace('/', '\')
+    $parentKey = if ($null -ne $parentPath) { $parentPath.Replace('/', '\') } else { $parentPath }
+    if (-not [string]::Equals($parentKey, $rootKey, [StringComparison]::OrdinalIgnoreCase)) {
         return $refused
     }
     if ([IO.Path]::GetFileName($targetPath) -cnotmatch '^UserData_\d{8}_\d{6}(_\d+)?$') {
