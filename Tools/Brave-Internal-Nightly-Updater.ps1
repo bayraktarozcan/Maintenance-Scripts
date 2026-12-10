@@ -1616,6 +1616,36 @@ function Test-BraveNightlyRunning {
     return (@(Get-BraveNightlyProcesses -ExePath $ExePath).Count -gt 0)
 }
 
+function Wait-NightlyProcessesExit {
+    param(
+        [string]$ExePath,
+        [int]$TimeoutSeconds = 10
+    )
+
+    # Bounded wait: after a forced termination the remaining processes may
+    # take a moment to disappear, so the caller gives them a deadline
+    # instead of guessing.
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        if (-not (Test-BraveNightlyRunning -ExePath $ExePath)) { return $true }
+        Start-Sleep -Milliseconds 500
+    }
+    return (-not (Test-BraveNightlyRunning -ExePath $ExePath))
+}
+
+function Assert-NightlyProcessesExited {
+    param(
+        [string]$ExePath,
+        [int]$TimeoutSeconds = 10
+    )
+
+    if (-not (Wait-NightlyProcessesExit -ExePath $ExePath -TimeoutSeconds $TimeoutSeconds)) {
+        Write-Log (T 'Brave Nightly processes are still running; the profile backup, the critical-file verification and the install require them to be closed.' 'Brave Nightly süreçleri hâlâ çalışıyor; profil yedeği, kritik dosya doğrulaması ve kurulum için kapalı olması gerekir.') 'ERROR'
+        return $false
+    }
+    return $true
+}
+
 function Get-NightlyProcessId {
     param($Process)
 
@@ -2156,7 +2186,14 @@ function Invoke-BraveInternalNightlyUpdate {
                     Write-Log (T 'Brave Nightly could not be closed; installation was cancelled.' 'Brave Nightly kapatılamadı; kurulum iptal edildi.') 'ERROR'
                     return $script:ExitCancelled
                 }
-                $braveWasTerminated = $true
+            }
+
+            # The profile backup, the critical-file verification and the
+            # install assume that no Nightly process is running.
+            if (-not (Assert-NightlyProcessesExited -ExePath $installed.ExePath)) {
+                return $script:ExitCancelled
+            }
+            if ($braveWasTerminated) {
                 Write-Log (T 'Brave Nightly was closed with the user approval for this run.' 'Brave Nightly bu çalışma için kullanıcı onayıyla kapatıldı.') 'OK'
             }
 
@@ -2201,6 +2238,11 @@ function Invoke-BraveInternalNightlyUpdate {
             $result = Install-NightlyPackage -InstallerPath $installerPath -Installed $installed -TargetVersion $available
             Write-Log ((T 'Update completed: ' 'Güncelleme tamamlandı: ') + $result.Installed.Version) 'OK'
             Write-Log (T 'Omaha records were not modified.' 'Omaha kayıtları değiştirilmedi.') 'INFO'
+            # The critical-file verification assumes no Nightly process is
+            # running, so wait for the processes to exit before measuring.
+            if (-not (Assert-NightlyProcessesExited -ExePath $installed.ExePath)) {
+                return $script:ExitCancelled
+            }
             if ($criticalManifest) {
                 $criticalCheck = Test-NightlyCriticalFilesUnchanged -Manifest $criticalManifest
                 if ($criticalCheck.Verified) {

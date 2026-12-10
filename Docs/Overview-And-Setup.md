@@ -83,6 +83,9 @@ after a completed run. With your approval the full profile is backed up to
 and six critical profile files are always copied to
 `...\BraveInternalNightlyUpdater\Temp-Backup` and compared by SHA-256 after
 installation; verified copies are removed, differences are reported and kept.
+Before the profile backup and before the critical-file comparison, the tool
+waits (bounded) for all Nightly processes to exit; a process that is still
+running cancels the run.
 After a completed run that created a full backup, the tool asks whether to
 delete that newest backup permanently; Enter or Y/E accepts, Backspace or
 N/H keeps it.
@@ -167,7 +170,10 @@ Scripts\Brave-Internal-Nightly-Updater.bat -Check
 powershell -NoProfile -File Tools/Brave-Internal-Nightly-Updater.ps1 -Check
 ```
 
-Günlükler `Logs/Brave-Internal-Nightly-Updater/` altına yazılır; doğrulanmış kurulum paketi `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` altında tutulur ve tamamlanan koşudan sonra önbellek temizlenir. Onayınızla tam profil `...\BraveInternalNightlyUpdater\Full-Backup` altına yedeklenir (yalnızca en yeni yedek tutulur) ve altı kritik profil dosyası her koşulda `...\BraveInternalNightlyUpdater\Temp-Backup` altına kopyalanıp kurulumdan sonra SHA-256 ile karşılaştırılır; doğrulanan kopyalar silinir, farklar bildirilir ve tutulur. Bu koşu bir
+Günlükler `Logs/Brave-Internal-Nightly-Updater/` altına yazılır; doğrulanmış kurulum paketi `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` altında tutulur ve tamamlanan koşudan sonra önbellek temizlenir. Onayınızla tam profil `...\BraveInternalNightlyUpdater\Full-Backup` altına yedeklenir (yalnızca en yeni yedek tutulur) ve altı kritik profil dosyası her koşulda `...\BraveInternalNightlyUpdater\Temp-Backup` altına kopyalanıp kurulumdan sonra SHA-256 ile karşılaştırılır; doğrulanan kopyalar silinir, farklar bildirilir ve tutulur. Profil yedeği ve
+kritik dosya karşılaştırmasından önce araç (sınırlı bekleme ile) tüm
+Nightly süreçlerinin çıkmasını bekler; hâlâ çalışan bir süreç koşuyu
+iptal eder. Bu koşu bir
 tam yedek oluşturduysa araç bu yeni yedeği kalıcı olarak silinebileceğini
 sorar; Enter veya E/Y kabul, Backspace veya H/N tutar.
 

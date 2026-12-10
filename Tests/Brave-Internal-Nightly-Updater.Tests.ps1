@@ -37,7 +37,8 @@ BeforeAll {
         'Read-NightlyCloseConsent', 'Read-NightlyBackupConsent',
         'Read-NightlyContinueWithoutBackup', 'Remove-OldNightlyBackups', 'Clear-NightlyCache',
         'Get-NightlyFullBackupRoot', 'Remove-NightlyFullBackup',
-        'Read-NightlyBackupRemovalConsent',
+        'Read-NightlyBackupRemovalConsent', 'Wait-NightlyProcessesExit',
+        'Assert-NightlyProcessesExited',
         'Get-NightlyCriticalFileNames', 'Get-NightlyCriticalBackupRoot',
         'Copy-NightlyCriticalFiles', 'Test-NightlyCriticalFilesUnchanged',
         'Remove-NightlyCriticalBackup'
@@ -464,6 +465,32 @@ Describe 'Brave-Internal-Nightly-Updater key consent' {
     }
 }
 
+Describe 'Brave-Internal-Nightly-Updater process exit gate' {
+    It 'Wait-NightlyProcessesExit returns true immediately when no process is running' {
+        Mock Test-BraveNightlyRunning { return $false }
+        Wait-NightlyProcessesExit -ExePath 'C:\Program Files\BraveSoftware\Brave-Browser-Nightly\Application\brave.exe' |
+            Should -BeTrue
+    }
+
+    It 'Wait-NightlyProcessesExit returns false after the timeout when a process is still running' {
+        Mock Test-BraveNightlyRunning { return $true }
+        Wait-NightlyProcessesExit -ExePath 'C:\Program Files\BraveSoftware\Brave-Browser-Nightly\Application\brave.exe' -TimeoutSeconds 1 |
+            Should -BeFalse
+    }
+
+    It 'Assert-NightlyProcessesExited returns false when a process is still running' {
+        Mock Test-BraveNightlyRunning { return $true }
+        Assert-NightlyProcessesExited -ExePath 'C:\Program Files\BraveSoftware\Brave-Browser-Nightly\Application\brave.exe' -TimeoutSeconds 1 |
+            Should -BeFalse
+    }
+
+    It 'Assert-NightlyProcessesExited returns true when no process is running' {
+        Mock Test-BraveNightlyRunning { return $false }
+        Assert-NightlyProcessesExited -ExePath 'C:\Program Files\BraveSoftware\Brave-Browser-Nightly\Application\brave.exe' |
+            Should -BeTrue
+    }
+}
+
 Describe 'Brave-Internal-Nightly-Updater process termination' {
     BeforeEach {
         $script:Target = [pscustomobject]@{
@@ -742,6 +769,18 @@ Describe 'Brave-Internal-Nightly-Updater safety contracts' {
         $warnIndex | Should -BeGreaterThan $removeIndex
         # The temporary copy is never removed on the failure path.
         $script:Text | Should -Match 'the temporary backup was kept for manual comparison'
+    }
+
+    It 'Waits for process exit before the profile backup and before the critical-file check' {
+        $backupIndex = $script:Text.IndexOf('Copy-BraveNightlyProfileBackup -ProfilePath')
+        $firstGateIndex = $script:Text.IndexOf('Assert-NightlyProcessesExited -ExePath $installed.ExePath')
+        $installIndex = $script:Text.IndexOf('Update completed: ')
+        $secondGateIndex = $script:Text.IndexOf('Assert-NightlyProcessesExited -ExePath $installed.ExePath', $installIndex)
+        $criticalIndex = $script:Text.IndexOf('Test-NightlyCriticalFilesUnchanged -Manifest')
+        $firstGateIndex | Should -BeGreaterThan 0
+        $firstGateIndex | Should -BeLessThan $backupIndex
+        $secondGateIndex | Should -BeGreaterThan $installIndex
+        $criticalIndex | Should -BeGreaterThan $secondGateIndex
     }
 }
 

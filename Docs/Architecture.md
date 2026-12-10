@@ -193,7 +193,10 @@ no automatic update; a run starts only when the user runs the launcher.
    `2`. Other Brave channels are never targeted, and a no cancels with `2`
    without touching a process. Both backups run
    only after this consent and the termination, because files that a running
-   browser keeps open cannot be backed up completely. When a profile exists,
+   browser keeps open cannot be backed up completely. After the processes
+   are closed, the tool waits (bounded) for all Nightly processes to exit
+   before the profile backup and the critical-file verification; a process
+   that is still running cancels the run. When a profile exists,
    the user is asked whether to back it up; yes copies the full profile
    (read-only source) to
    `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Full-Backup\UserData_yyyyMMdd_HHmmss`,
@@ -216,7 +219,10 @@ no automatic update; a run starts only when the user runs the launcher.
     the target Brave version, the same install path, x64, the Nightly product
     identity and the same profile presence; otherwise the run exits `7`. A
     nonzero installer exit code is logged as a warning when the target version
-    is nonetheless installed, because the version check is the proof. The six
+    is nonetheless installed, because the version check is the proof. Before
+   the critical-file comparison, the tool waits again for all Nightly
+   processes to exit; a process that is still running after a bounded wait
+   cancels the run. The six
     critical profile files are then compared against their recorded SHA-256
     values: when every file is proven unchanged (or still absent), the
     `Temp-Backup` folder is removed; otherwise each difference is reported as
@@ -468,6 +474,9 @@ başlar.
    kanalları hedef alınmaz; hayır denirse hiçbir sürece dokunulmadan `2` ile
    iptal edilir. Her iki yedek de yalnızca bu onay ve sonlandırmadan sonra
    alınır; çünkü açık tarayıcının tuttuğu dosyalar eksiksiz yedeklenemez.
+   Kapatma sonrası araç, profil yedeği ve kritik dosya doğrulaması önce
+   tüm Nightly süreçlerinin çıkmasını bekler (sınırlı bekleme); hâlâ
+   çalışan bir süreç koşuyu iptal eder.
    Profil varsa tam yedek
    almak isteyip istemediği sorulur; evet denirse profil (kaynak salt okunur)
    `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Full-Backup\UserData_yyyyMMdd_HHmmss`
@@ -489,7 +498,7 @@ başlar.
     Brave sürümünü, aynı kurulum yolunu, x64 mimarisini, Nightly ürün
     kimliğini ve aynı profil varlığını bildirmelidir; aksi durum `7` ile
     çıkar. Hedef sürüm yine de kuruluysa sıfırdan farklı yükleyici çıkış kodu
-    uyarı olarak günlüğe yazılır, çünkü kanıt sürüm denetimidir. Ardından altı
+    uyarı olarak günlüğe yazılır, çünkü kanıt sürüm denetimidir. Bu karşılaştırmadan önce araç tekrar tüm Nightly süreçlerinin çıkmasını bekler; hâlâ çalışan bir süreç sınırlı bekleme sonrası koşuyu iptal eder. Ardından altı
     kritik profil dosyası kaydedilen SHA-256 değerleriyle karşılaştırılır: her
     dosyanın değişmediği (veya hâlâ olmadığı) kanıtlanırsa `Temp-Backup`
     klasörü kaldırılır; aksi durumda her fark uyarı olarak bildirilir ve
