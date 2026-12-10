@@ -83,6 +83,9 @@ after a completed run. With your approval the full profile is backed up to
 and six critical profile files are always copied to
 `...\BraveInternalNightlyUpdater\Temp-Backup` and compared by SHA-256 after
 installation; verified copies are removed, differences are reported and kept.
+After a completed run that created a full backup, the tool asks whether to
+delete that newest backup permanently; Enter or Y/E accepts, Backspace or
+N/H keeps it.
 
 ### Language
 
@@ -164,7 +167,9 @@ Scripts\Brave-Internal-Nightly-Updater.bat -Check
 powershell -NoProfile -File Tools/Brave-Internal-Nightly-Updater.ps1 -Check
 ```
 
-Günlükler `Logs/Brave-Internal-Nightly-Updater/` altına yazılır; doğrulanmış kurulum paketi `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` altında tutulur ve tamamlanan koşudan sonra önbellek temizlenir. Onayınızla tam profil `...\BraveInternalNightlyUpdater\Full-Backup` altına yedeklenir (yalnızca en yeni yedek tutulur) ve altı kritik profil dosyası her koşulda `...\BraveInternalNightlyUpdater\Temp-Backup` altına kopyalanıp kurulumdan sonra SHA-256 ile karşılaştırılır; doğrulanan kopyalar silinir, farklar bildirilir ve tutulur.
+Günlükler `Logs/Brave-Internal-Nightly-Updater/` altına yazılır; doğrulanmış kurulum paketi `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` altında tutulur ve tamamlanan koşudan sonra önbellek temizlenir. Onayınızla tam profil `...\BraveInternalNightlyUpdater\Full-Backup` altına yedeklenir (yalnızca en yeni yedek tutulur) ve altı kritik profil dosyası her koşulda `...\BraveInternalNightlyUpdater\Temp-Backup` altına kopyalanıp kurulumdan sonra SHA-256 ile karşılaştırılır; doğrulanan kopyalar silinir, farklar bildirilir ve tutulur. Bu koşu bir
+tam yedek oluşturduysa araç bu yeni yedeği kalıcı olarak silinebileceğini
+sorar; Enter veya E/Y kabul, Backspace veya H/N tutar.
 
 ### Dil
 

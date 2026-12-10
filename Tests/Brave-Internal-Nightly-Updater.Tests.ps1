@@ -36,6 +36,8 @@ BeforeAll {
         'Read-NightlyKey', 'Read-NightlyChoice', 'Read-NightlyYesNo', 'Read-NightlyConsent',
         'Read-NightlyCloseConsent', 'Read-NightlyBackupConsent',
         'Read-NightlyContinueWithoutBackup', 'Remove-OldNightlyBackups', 'Clear-NightlyCache',
+        'Get-NightlyFullBackupRoot', 'Remove-NightlyFullBackup',
+        'Read-NightlyBackupRemovalConsent',
         'Get-NightlyCriticalFileNames', 'Get-NightlyCriticalBackupRoot',
         'Copy-NightlyCriticalFiles', 'Test-NightlyCriticalFilesUnchanged',
         'Remove-NightlyCriticalBackup'
@@ -332,6 +334,59 @@ Describe 'Brave-Internal-Nightly-Updater language contract' {
 }
 
 Describe 'Brave-Internal-Nightly-Updater backup consent' {
+    It 'Offers permanent deletion only after the update completed' {
+        $installIndex = $script:Text.IndexOf('Update completed: ')
+        $cacheIndex = $script:Text.IndexOf('Clear-NightlyCache', $installIndex)
+        $offerIndex = $script:Text.IndexOf('Read-NightlyBackupRemovalConsent -BackupPath', $cacheIndex)
+        $deleteIndex = $script:Text.IndexOf('Remove-NightlyFullBackup -Destination', $offerIndex)
+
+        $installIndex | Should -BeGreaterThan 0
+        $cacheIndex | Should -BeGreaterThan $installIndex
+        $offerIndex | Should -BeGreaterThan $cacheIndex
+        $deleteIndex | Should -BeGreaterThan $offerIndex
+    }
+
+    It 'Asks for permanent deletion with Enter or Backspace and names the risk' {
+        $block = [regex]::Match($script:Text, '(?s)function Read-NightlyBackupRemovalConsent.*?\r?\n\}').Value
+        $block | Should -Not -BeNullOrEmpty
+        $block | Should -Match 'Delete this full backup permanently\? \[Y/N\] \(Enter=Yes, Backspace=No\)'
+        $block | Should -Match 'Bu tam yedek kalıcı olarak silinsin mi\? \[E/H\] \(Enter=Evet, Backspace=Hayır\)'
+        $block | Should -Match 'cannot be restored afterwards'
+    }
+
+    It 'Keeps the backup instead of failing when no interactive session exists' {
+        Mock Test-NightlyInteractiveSession { return $false }
+        $script:RemovalAnswer = $null
+        $exit = Get-NightlyExit {
+            $script:RemovalAnswer = Read-NightlyBackupRemovalConsent -BackupPath (Join-Path $TestDrive 'UserData_20261210_101010')
+        }
+        $exit | Should -Be 0
+        $script:RemovalAnswer | Should -BeFalse
+    }
+
+    It 'Offers nothing when this run created no full backup' {
+        # The offer is guarded by the destination recorded only after a verified copy.
+        $script:Text | Should -Match '(?m)^\s*if \(\$fullBackupDestination\) \{$'
+        $assignIndex = $script:Text.IndexOf('$fullBackupDestination = $backup.Destination')
+        $createdIndex = $script:Text.IndexOf('if ($backup.Created) {')
+        $assignIndex | Should -BeGreaterThan $createdIndex
+    }
+
+    It 'Accepts Enter and rejects Backspace through the shared key reader' {
+        Mock Test-NightlyInteractiveSession { return $true }
+        $destination = Join-Path $TestDrive 'UserData_20261210_101010'
+
+        Mock Read-NightlyKey { return [System.ConsoleKeyInfo]::new([char]13, [ConsoleKey]::Enter, $false, $false, $false) }
+        $script:Answer = $null
+        $null = & { $script:Answer = Read-NightlyBackupRemovalConsent -BackupPath $destination } 6>&1
+        $script:Answer | Should -BeTrue
+
+        Mock Read-NightlyKey { return [System.ConsoleKeyInfo]::new([char]8, [ConsoleKey]::Backspace, $false, $false, $false) }
+        $script:Answer = $null
+        $null = & { $script:Answer = Read-NightlyBackupRemovalConsent -BackupPath $destination } 6>&1
+        $script:Answer | Should -BeFalse
+    }
+
     It 'Shows the exact backup destination inside the question' {
         $destination = Join-Path $TestDrive 'Brave-Software\Backups\BraveNightly-Backup-20261207-120000'
         $script:consentPrompt = $null
@@ -715,6 +770,34 @@ Describe 'Brave-Internal-Nightly-Updater backup rotation and critical files' {
         Test-Path -LiteralPath $current | Should -BeTrue
         Test-Path -LiteralPath $foreign | Should -BeTrue
         Test-Path -LiteralPath $file | Should -BeTrue
+    }
+
+    It 'Deletes only the timestamped full backup this run created' {
+        Mock Get-NightlyLocalAppData { return $TestDrive }
+        $root = Join-Path $TestDrive 'BraveInternalNightlyUpdater\Full-Backup'
+        $target = Join-Path $root 'UserData_20261210_101010'
+        $foreign = Join-Path $root 'KeepMe_20261210_101010'
+        foreach ($dir in @($target, $foreign)) {
+            $null = New-Item -ItemType Directory -Path $dir -Force
+        }
+        Set-Content -LiteralPath (Join-Path $target 'Bookmarks') -Value 'bookmark-data'
+        $outside = Join-Path $TestDrive 'UserData_20261210_101010'
+        $null = New-Item -ItemType Directory -Path $outside -Force
+
+        (Remove-NightlyFullBackup -Destination $target).Removed | Should -BeTrue
+        Test-Path -LiteralPath $target | Should -BeFalse
+
+        (Remove-NightlyFullBackup -Destination $foreign).Removed | Should -BeFalse
+        Test-Path -LiteralPath $foreign | Should -BeTrue
+
+        (Remove-NightlyFullBackup -Destination $outside).Removed | Should -BeFalse
+        Test-Path -LiteralPath $outside | Should -BeTrue
+    }
+
+    It 'Refuses an empty or missing full backup path' {
+        Mock Get-NightlyLocalAppData { return $TestDrive }
+        (Remove-NightlyFullBackup -Destination '').Removed | Should -BeFalse
+        (Remove-NightlyFullBackup -Destination (Join-Path $TestDrive 'BraveInternalNightlyUpdater\Full-Backup\UserData_20990101_000000')).Removed | Should -BeFalse
     }
 
     It 'Rejects a silent asset even when it is the exact requested name' {

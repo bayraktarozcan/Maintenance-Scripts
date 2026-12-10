@@ -199,7 +199,9 @@ no automatic update; a run starts only when the user runs the launcher.
    `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Full-Backup\UserData_yyyyMMdd_HHmmss`,
    a failed backup asks whether to continue without one, and after a verified
    copy the previous `UserData_*` backup in that folder is removed, so the
-   folder keeps only the newest full backup. Independently of that consent,
+   folder keeps only the newest full backup; when the run later completes
+   with a verified copy, the tool then asks whether to delete that newest
+   full backup permanently. Independently of that consent,
    six critical profile files (`Bookmarks`, `Bookmarks.bak`, `Favicons`,
    `Favicons-journal`, `Preferences`, `Secure Preferences`) are copied from
    `User Data\Default` to
@@ -224,7 +226,15 @@ no automatic update; a run starts only when the user runs the launcher.
     longer needed, so the contents of
     `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` are removed. A
     cancelled or failed run keeps the cache so a retry does not re-download.
-12. **Restore**: when Nightly was running at the start of the run and was
+12. **Full-backup deletion offer**: after the cache cleanup, when this run
+    actually created a full backup, the tool offers to delete it permanently.
+    Enter, Y or E accepts and Backspace, N or H keeps it; a console with no
+    interactive session keeps the backup and never turns a finished update into
+    a failure. Deletion is limited to the timestamped `UserData_*` folder this
+    run created, directly inside the `Full-Backup` root: a foreign name,
+    another root, a nested path or a reparse point is refused, and a refused or
+    failed deletion is logged as a warning with the backup left in place.
+13. **Restore**: when Nightly was running at the start of the run and was
     actually terminated, it is reopened after the operation, including after a
     failed or cancelled install, using the captured `--user-data-dir` when a
     custom profile was detected. A restart failure is logged as a warning and
@@ -463,8 +473,9 @@ başlar.
    `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Full-Backup\UserData_yyyyMMdd_HHmmss`
    altına kopyalanır, yedek alınamazsa yedeksiz devam edilip edilmeyeceği
    sorulur ve doğrulanmış kopyadan sonra o klasördeki önceki `UserData_*`
-   yedeği kaldırılır; böylece klasörde yalnızca en yeni tam yedek kalır. Bu
-   onaydan bağımsız olarak altı kritik profil dosyası (`Bookmarks`,
+   yedeği kaldırılır; böylece klasörde yalnızca en yeni tam yedek kalır.
+   Koşuldan sonra çalışma tamamlandığında araç bu yeni tam yedeki
+   kalıcı olarak silinebileceğini sorar. Bu onaydan bağımsız olarak altı kritik profil dosyası (`Bookmarks`,
    `Bookmarks.bak`, `Favicons`, `Favicons-journal`, `Preferences`,
    `Secure Preferences`), `User Data\Default` altından
    `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Temp-Backup` klasörüne
@@ -488,7 +499,16 @@ başlar.
     paketine gerek kalmaz; `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache`
     klasörünün içeriği kaldırılır. İptal edilen veya başarısız bir koşu,
     yeniden denemenin paketi yeniden indirmemesi için önbelleği tutar.
-12. **Geri yükleme**: Nightly koşunun başında açıksa ve gerçekten
+12. **Tam yedeği silme teklifi**: önbellek temizliğinden sonra, bu koşu
+    gerçekten bir tam yedek oluşturduysa araç onu kalıcı olarak silmeyi teklif
+    eder. Enter, E veya Y kabul eder; Backspace, H veya N yedeği tutar.
+    Etkileşimli oturumu olmayan bir konsol yedeği tutar ve tamamlanmış bir
+    güncellemeyi asla başarısızlığa çevirmez. Silme, yalnızca bu koşunun
+    oluşturduğu ve doğrudan `Full-Backup` kökü içinde duran zaman damgalı
+    `UserData_*` klasörüyle sınırlıdır: yabancı bir ad, başka bir kök, iç içe
+    bir yol veya bir yeniden ayrıştırma noktası reddedilir; reddedilen veya
+    başarısız silme, yedek yerinde bırakılarak uyarı olarak günlüğe yazılır.
+13. **Geri yükleme**: Nightly koşunun başında açıksa ve gerçekten
     sonlandırıldıysa, başarısız veya iptal edilen kurulum dahil işlemden sonra
     yeniden açılır; özel profil algılandıysa yakalanan `--user-data-dir` yolu
     kullanılır. Yeniden açma hatası uyarı olarak günlüğe yazılır ve tamamlanmış

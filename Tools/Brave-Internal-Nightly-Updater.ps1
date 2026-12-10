@@ -1172,6 +1172,12 @@ function Get-BraveNightlyProfilePath {
     return $defaultPath
 }
 
+function Get-NightlyFullBackupRoot {
+    $localAppData = Get-NightlyLocalAppData
+    if (-not $localAppData) { return $null }
+    return ($localAppData.TrimEnd('\') + '\BraveInternalNightlyUpdater\Full-Backup')
+}
+
 function Get-BraveNightlyBackupPath {
     param(
         [string]$ProfilePath,
@@ -1179,10 +1185,9 @@ function Get-BraveNightlyBackupPath {
     )
 
     if ([string]::IsNullOrWhiteSpace($ProfilePath)) { return $null }
-    $localAppData = Get-NightlyLocalAppData
-    if (-not $localAppData) { return $null }
+    $backupRoot = Get-NightlyFullBackupRoot
+    if (-not $backupRoot) { return $null }
 
-    $backupRoot = $localAppData.TrimEnd('\') + '\BraveInternalNightlyUpdater\Full-Backup'
     $baseName = 'UserData_' + $Timestamp.ToString('yyyyMMdd_HHmmss')
     $candidate = Join-Path $backupRoot $baseName
     $suffix = 1
@@ -1273,6 +1278,72 @@ function Remove-OldNightlyBackups {
         } catch {
             Write-Log ((T 'The previous full backup could not be removed: ' 'Önceki tam yedek kaldırılamadı: ') + $_.Exception.Message) 'WARN'
         }
+    }
+}
+
+function Remove-NightlyFullBackup {
+    param([string]$Destination)
+
+    # Permanent deletion is limited to the timestamped folder this run created,
+    # sitting directly inside the tool's own Full-Backup root. A foreign name, a
+    # nested path, another root or a reparse point is refused without deleting.
+    $refused = [pscustomobject]@{
+        Removed = $false
+        Message = (T 'The path is not a full backup created by this run.' 'Bu yol bu koşunun oluşturduğu bir tam yedek değil.')
+    }
+    if ([string]::IsNullOrWhiteSpace($Destination)) { return $refused }
+
+    $root = Get-NightlyFullBackupRoot
+    if (-not $root) {
+        $refused.Message = (T 'The full backup root could not be resolved.' 'Tam yedek kökü çözümlenemedi.')
+        return $refused
+    }
+
+    $targetPath = $Destination
+    $rootPath = $root
+    try {
+        $targetPath = [IO.Path]::GetFullPath($Destination).TrimEnd('\')
+        $rootPath = [IO.Path]::GetFullPath($root).TrimEnd('\')
+    } catch {
+        $refused.Message = (T 'The full backup path could not be resolved.' 'Tam yedek yolu çözümlenemedi.')
+        return $refused
+    }
+
+    $parentPath = $null
+    try { $parentPath = [IO.Path]::GetDirectoryName($targetPath) } catch { }
+    if (-not [string]::Equals($parentPath, $rootPath, [StringComparison]::OrdinalIgnoreCase)) {
+        return $refused
+    }
+    if ([IO.Path]::GetFileName($targetPath) -cnotmatch '^UserData_\d{8}_\d{6}(_\d+)?$') {
+        return $refused
+    }
+    if (-not (Test-Path -LiteralPath $targetPath -PathType Container)) {
+        $refused.Message = (T 'The full backup folder was not found.' 'Tam yedek klasörü bulunamadı.')
+        return $refused
+    }
+
+    try {
+        $item = Get-Item -LiteralPath $targetPath -Force -ErrorAction Stop
+        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            return [pscustomobject]@{
+                Removed = $false
+                Message = (T 'The full backup folder is a reparse point; nothing was deleted.' 'Tam yedek klasörü bir yeniden ayrıştırma noktası; hiçbir şey silinmedi.')
+            }
+        }
+        Remove-Item -LiteralPath $targetPath -Recurse -Force -ErrorAction Stop
+    } catch {
+        return [pscustomobject]@{ Removed = $false; Message = $_.Exception.Message }
+    }
+
+    if (Test-Path -LiteralPath $targetPath) {
+        return [pscustomobject]@{
+            Removed = $false
+            Message = (T 'The full backup folder still exists after the deletion attempt.' 'Tam yedek klasörü silme denemesinden sonra hâlâ var.')
+        }
+    }
+    return [pscustomobject]@{
+        Removed = $true
+        Message = (T 'The full backup was deleted permanently.' 'Tam yedek kalıcı olarak silindi.')
     }
 }
 
@@ -1800,6 +1871,25 @@ function Read-NightlyContinueWithoutBackup {
 }
 
 
+function Read-NightlyBackupRemovalConsent {
+    param([string]$BackupPath)
+
+    # The update already succeeded, so an unattended console must never turn a
+    # finished update into a failure; the backup is simply kept.
+    if (-not (Test-NightlyInteractiveSession)) {
+        Write-Log (T 'No interactive session; the full backup was kept.' 'Etkileşimli oturum yok; tam yedek tutuldu.') 'INFO'
+        return $false
+    }
+
+    Write-Host ''
+    Write-Host (T 'The update is complete and the installed version was verified.' 'Güncelleme tamamlandı ve kurulu sürüm doğrulandı.') -ForegroundColor Cyan
+    Write-Host (T ('The full profile backup from this run is still on disk: {0}' -f $BackupPath) ('Bu koşuda alınan tam profil yedeği hâlâ diskte: {0}' -f $BackupPath))
+    Write-Host (T 'Deleting it is permanent: the pre-update profile copy cannot be restored afterwards.' 'Silme kalıcıdır: güncelleme öncesi profil kopyası sonrasında geri getirilemez.') -ForegroundColor Yellow
+    return (Read-NightlyYesNo -Prompt (T `
+        'Delete this full backup permanently? [Y/N] (Enter=Yes, Backspace=No)' `
+        'Bu tam yedek kalıcı olarak silinsin mi? [E/H] (Enter=Evet, Backspace=Hayır)'))
+}
+
 function Get-NightlyInstallScope {
     param([string]$InstallDir)
 
@@ -2051,6 +2141,7 @@ function Invoke-BraveInternalNightlyUpdate {
 
         $braveWasTerminated = $false
         $criticalManifest = $null
+        $fullBackupDestination = $null
         try {
             if (Test-BraveNightlyRunning -ExePath $installed.ExePath) {
                 Write-Log (T 'Brave Nightly is open; it must be closed for the profile backup and installation.' 'Brave Nightly açık; profil yedeği ve kurulum için kapatılması gerekiyor.') 'WARN'
@@ -2085,6 +2176,7 @@ function Invoke-BraveInternalNightlyUpdate {
                     if ($backup.Created) {
                         Write-Log $backup.Message 'OK'
                         Write-Log ((T 'Backup location: ' 'Yedek konumu: ') + $backup.Destination) 'OK'
+                        $fullBackupDestination = $backup.Destination
                         Remove-OldNightlyBackups -BackupRoot (Split-Path -Parent $backup.Destination) -CurrentDestination $backup.Destination
                     } else {
                         Write-Log ((T 'The profile backup could not be created: ' 'Profil yedeği alınamadı: ') + $backup.Message) 'ERROR'
@@ -2121,6 +2213,21 @@ function Invoke-BraveInternalNightlyUpdate {
                 }
             }
             Clear-NightlyCache
+
+            if ($fullBackupDestination) {
+                Write-Log (T 'The update is complete; the full backup can be deleted permanently.' 'Güncelleme tamamlandı; tam yedek kalıcı olarak silinebilir.') 'STEP'
+                if (Read-NightlyBackupRemovalConsent -BackupPath $fullBackupDestination) {
+                    $removal = Remove-NightlyFullBackup -Destination $fullBackupDestination
+                    if ($removal.Removed) {
+                        Write-Log ((T 'The full backup was deleted permanently: ' 'Tam yedek kalıcı olarak silindi: ') + $fullBackupDestination) 'OK'
+                    } else {
+                        Write-Log ((T 'The full backup was kept because it could not be deleted: ' 'Tam yedek silinemediği için tutuldu: ') + $removal.Message) 'WARN'
+                    }
+                } else {
+                    Write-Log ((T 'The full backup was kept: ' 'Tam yedek tutuldu: ') + $fullBackupDestination) 'INFO'
+                }
+            }
+
             return $script:ExitSuccess
         } finally {
             if ($braveWasRunningAtStart -and $braveWasTerminated) {
