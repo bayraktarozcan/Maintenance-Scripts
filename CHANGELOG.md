@@ -8,6 +8,11 @@
 
 ## English
 
+### Unreleased
+
+**Fixed:**
+- `Tools/Brave-Internal-Nightly-Updater.ps1` — a completed update no longer ends with exit code `2` because the Brave installer starts the browser itself. The installer launches `brave.exe --from-installer` before it exits, so the post-install gate that required every Nightly process to be gone failed on a successful update: the run of 12 December 2026 verified `1.103.33`, logged `Brave Nightly processes are still running`, and returned `2` after the install had already finished. The post-install step now waits briefly for a process that is still exiting, reports a running browser as a skipped critical-file comparison with the temporary copy kept, and leaves the post-install version check as the proof of the update. The close consent marks a completed termination again, so the browser this run closed is reopened when the installer did not start it. `Tests/Brave-Internal-Nightly-Updater.Tests.ps1` exercises the new branch with mocked process and comparison results instead of pinning the line order that carried the defect.
+
 ### V0.1.2.0 — 2026-12-10
 
 Release engineering and language support: every published release is now generated and audited by tooling, the product speaks English or Turkish from one owner, a Brave Internal Nightly updater joins the launcher set, and the launchers, updater output and process handling were hardened.
@@ -184,6 +189,11 @@ First release: personal Windows maintenance script collection.
 <a id="tr"></a>
 
 ## Türkçe
+
+### Unreleased
+
+**Düzeltilen:**
+- `Tools/Brave-Internal-Nightly-Updater.ps1` — Brave yükleyicisi tarayıcıyı kendisi başlattığı için tamamlanan güncelleme artık `2` çıkış koduyla bitmiyor. Yükleyici çıkmadan önce `brave.exe --from-installer` sürecini başlatıyor; bu yüzden her Nightly sürecinin kapanmasını şart koşan kurulum sonrası kapı başarılı bir güncellemede düşüyordu: 12 Aralık 2026 koşusu `1.103.33` sürümünü doğruladı, `Brave Nightly processes are still running` satırını yazdı ve kurulum çoktan bittikten sonra `2` döndürdü. Kurulum sonrası adım artık çıkmak üzere olan bir süreç için kısa süre bekliyor, çalışan tarayıcıyı kritik dosya karşılaştırması atlanmış ve geçici kopya korunmuş olarak bildiriyor ve güncellemenin kanıtı olarak kurulum sonrası sürüm denetimini bırakıyor. Kapatma onayı yeniden tamamlanmış sonlandırmayı işaretliyor; böylece bu koşunun kapattığı tarayıcı, yükleyici açmadıysa yeniden açılıyor. `Tests/Brave-Internal-Nightly-Updater.Tests.ps1` yeni dalı, kusuru taşıyan satır sırasını sabitlemek yerine mock'lanmış süreç ve karşılaştırma sonuçlarıyla sınıyor.
 
 ### V0.1.2.0 — 2026-12-10
 
