@@ -523,7 +523,7 @@ Describe 'Update-Components logging and structure' {
         $script:Text | Should -Match 'stay the caller''s evidence|stay the caller''s own evidence'
     }
 
-    It 'Relaxes the preference around a native call without throwing or leaking it' {
+    It 'Relaxes the preference around a native call without throwing or leaking it' -Skip:(-not (Get-Command pwsh -ErrorAction SilentlyContinue)) {
         $tokens = $null; $errors = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseInput($script:Text, [ref]$tokens, [ref]$errors)
         $errors | Should -BeNullOrEmpty
@@ -533,23 +533,40 @@ Describe 'Update-Components logging and structure' {
         $func | Should -Not -BeNullOrEmpty
         Invoke-Expression $func.Extent.Text
 
-        # The native callable is assembled at run time from plain words. A nested
-        # pwsh -Command string was order-dependent: Windows PowerShell 5.1 drops
-        # the inner double quotes when it passes native arguments, so the child
-        # saw a broken command line and exited 1 instead of 3.
-        $fixture = Join-Path $TestDrive 'native-warning.cmd'
-        Set-Content -Path $fixture -Value @('@echo off', 'echo native-warning 1>&2', 'exit /b 3') -Encoding ASCII
+        # The child is a fixture file invoked by path: a nested "pwsh -Command
+        # '...'" string loses its inner quotes under Windows PowerShell 5.1, and
+        # cmd.exe does not exist on the Linux runner. pwsh exists on every runner
+        # this suite targets (ubuntu, windows, local), so the same file works
+        # wherever the suite runs.
+        $fixture = Join-Path $TestDrive 'native-warning.ps1'
+        Set-Content -Path $fixture -Value @("[Console]::Error.WriteLine('native-warning')", 'exit 3') -Encoding ASCII
 
         $prev = $ErrorActionPreference
         try {
             $ErrorActionPreference = 'Stop'
-            $capture = Invoke-NativeCapture -Command 'cmd.exe' -Arguments @('/c', $fixture)
+            $capture = Invoke-NativeCapture -Command 'pwsh' -Arguments @('-NoProfile', '-File', $fixture)
             $ErrorActionPreference | Should -BeExactly 'Stop'
         } finally {
             $ErrorActionPreference = $prev
         }
         $capture.ExitCode | Should -Be 3
         $capture.Output | Should -Match 'native-warning'
+    }
+
+    It 'Shows the defect the helper absorbs: a raw native stderr call throws under Stop' -Skip:($PSVersionTable.PSEdition -ne 'Desktop' -or -not (Get-Command pwsh -ErrorAction SilentlyContinue)) {
+        # Windows PowerShell 5.1 only. The same fixture that the helper handles
+        # terminates a raw invocation under ErrorActionPreference=Stop, which is
+        # exactly the pip warning that made a successful upgrade read as failed.
+        $fixture = Join-Path $TestDrive 'raw-native-warning.ps1'
+        Set-Content -Path $fixture -Value @("[Console]::Error.WriteLine('raw-warning')", 'exit 0') -Encoding ASCII
+
+        $prev = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Stop'
+            { & pwsh -NoProfile -File $fixture 2>&1 | Out-String } | Should -Throw
+        } finally {
+            $ErrorActionPreference = $prev
+        }
     }
 
     It 'Reports the whole failure output instead of its first line only' {
