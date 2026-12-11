@@ -105,7 +105,7 @@ lines.
 - Python runtime: `winget list --id Python.Python.X.Y --exact` → available version
 - pip self: `pip install --upgrade --dry-run --ignore-installed --report` → JSON report for target version
 - pip packages: `pip list --outdated --format=json` → array of `{name, version, latest_version}`
-- pipx itself: `pipx --version` → current version; `pip index versions pipx` → latest version. Its own plan/result row is separate from the packages it manages
+- pipx itself: `pipx --version` → current version; `pip index versions pipx` → latest version; the install mode is read from `pipx list --json` (a venv named `pipx`) versus `pip show pipx` (a plain pip package). Its own plan/result row is separate from the packages it manages
 - pipx packages: `pipx list --json` → installed packages; `pip index versions <pkg>` → latest version; each outdated package is listed as `name current -> latest` and printed on its own indented line. pipx packages live in isolated venvs and are invisible to `pip list --outdated`
 - Node.js runtime: `winget list --id OpenJS.NodeJS.LTS --exact` → available version
 - npm self: `npm view npm@latest version` → latest version
@@ -117,20 +117,22 @@ lines.
 
 **Phase 2 — Execution (Result)**:
 - Prints `2/2 Applying...` only when the plan has at least one `Update available` row. With an empty plan the phase is just the closing total; no misleading "applying" header and no extra blank line.
-- Applies updates per plan: `winget upgrade --id ... --exact --accept-source-agreements --accept-package-agreements` for runtimes, host tools, and PowerShell 7; `Update-Module Pester -Force` for Pester; `pip install --upgrade <pkg>`; `pipx upgrade pipx` for pipx itself and one `pipx upgrade <name>` call per outdated managed package (never `upgrade-all`, so a failed package is named and the successful ones stay applied); `npm install --global npm@latest`; and `npm install --global <pkg>@<latest>` for outdated globals
+- Applies updates per plan: `winget upgrade --id ... --exact --accept-source-agreements --accept-package-agreements` for runtimes, host tools, and PowerShell 7; `Update-Module Pester -Force` for Pester; `pip install --upgrade <pkg>`; the manager that installed pipx upgrades pipx itself (`pipx upgrade pipx` when pipx manages itself, `pip install --upgrade pipx` when it is a plain pip package; the installed version is re-read first, so a pipx the pip packages step already upgraded is not touched twice; an undetermined install mode is a failure, never a guess) and one `pipx upgrade <name>` call per outdated managed package (never `upgrade-all`, so a failed package is named and the successful ones stay applied); `npm install --global npm@latest`; and `npm install --global <pkg>@<latest>` for outdated globals
 - Tracks before/after versions per component
 - Prints `Downloading: <component>...` (cyan) before each package-manager call (`Run-Command`), because child output is buffered to a string and would otherwise leave the screen silent during a long download; the raw command stays on the dim DEBUG line. `-Check` mode runs no installers and prints no download line.
 - Prints a live result line only for components that had a planned update (`Set-Result`), using the same status colors as phase 1. Components that were already up to date were shown in phase 1 and are not printed again. No closing result table repeats those lines.
 - Closes the phase with `2/2 X of Y component update(s) applied successfully`, counting only planned rows that ended `Updated` or `Up to date`; a partial or error row lowers the count and the line is yellow.
-- Overall failure tracking; the summary reports `All operations completed successfully` on success and `Some operations failed or were skipped` otherwise. The wording is operation-based because an empty plan has no updates to report. Exits 0 on full success, 1 otherwise
+- Overall failure tracking; the summary reports `All operations completed successfully` on success and `Some operations failed or were skipped` otherwise. The wording is operation-based because an empty plan has no updates to report. A component whose target version could not be determined (`Unknown`) counts as a failure, so a transient lookup miss never ends with a success line. Exits 0 on full success, 1 otherwise
 
 **Conventions**:
 - UTF-8 BOM logs under `Logs/Update-Components/` with `index.txt` ledger. The launcher stamps the BOM; the updater appends plain UTF-8 without a second one, so colors stay console-only and the log stays diffable.
 - No elevation; all commands run in user scope
-- `-Check` mode: runs Phase 1 only, prints the component lines and total, exits 0
+- `-Check` mode: runs Phase 1 only, prints the component lines and total, and exits 0 when every component was checked; an `Unknown` component makes it exit 1
 - The result collector is a fixed thirteen-row shape (`$script:ResultComponentNames` is its single source of truth). `Assert-ResultCollector` checks that shape and non-empty `Component`/`Status` fields before every `Set-Result` and before the final total; a violation throws and the run exits nonzero rather than reporting a misleading total. A violation terminates before the final total and before the JSON report is written, so `-ReportPath` produces no file in that failure mode: the `[ResultCollector]` error line and the nonzero exit code are the CI signal. Command exit codes are held in `$commandExit`, never `$result`, because PowerShell variable names are case-insensitive and a script-scope `$result` would rebind `$script:Result`.
 - Winget "already up to date" negative exit codes treated as success
 - npm warning exit codes (1 with `npm warn` output) treated as success
+- A transient winget source/cache failure (`Failed to open the predefined source`, `0x80071130`) is retried once before the component is reported `Unknown`; the retry is read-only
+- Native command stderr is a diagnostic, not a verdict: `Invoke-NativeCapture` relaxes `$ErrorActionPreference` to `Continue` around the child call (Windows PowerShell 5.1 raises stderr lines as terminating errors under `Stop`) and returns the merged output with `$LASTEXITCODE`; `-DiscardError` keeps stderr out of text that is parsed as JSON or compared to a header. `Run-Command` then reports every non-empty output line instead of only the first, so the log names the real cause
 - `-ReportPath <file>` writes a UTF-8 JSON report (`schemaVersion` 1) with `mode`, `executionCompleted`, `host`, `plan`, `result`, `success`, and `exitCode`; `-Check -ReportPath ...` writes a check-mode report without applying changes
 
 ### Brave Internal Nightly Updater
@@ -389,7 +391,7 @@ Türkçe satırlarda kalması kuralına bağlar.
 - Python çalışma zamanı: `winget list --id Python.Python.X.Y --exact` → mevcut sürüm
 - pip kendisi: `pip install --upgrade --dry-run --ignore-installed --report` → JSON raporu hedef sürüm için
 - pip paketleri: `pip list --outdated --format=json` → `{name, version, latest_version}` dizisi
-- pipx kendisi: `pipx --version` → mevcut sürüm; `pip index versions pipx` → en son sürüm. Kendi plan/sonuç satırı yönettiği paketlerden ayrıdır
+- pipx kendisi: `pipx --version` → mevcut sürüm; `pip index versions pipx` → en son sürüm; kurulum biçimi `pipx list --json` (adı `pipx` olan sanal ortam) ile `pip show pipx` (düz pip paketi) çıktılarından okunur. Kendi plan/sonuç satırı yönettiği paketlerden ayrıdır
 - pipx paketleri: `pipx list --json` → yüklü paketler; `pip index versions <pkg>` → en son sürüm; eski her paket `ad mevcut -> en son` biçiminde kendi girintili satırında yazılır. pipx paketleri izole ortamda yaşadığı için `pip list --outdated`'a görünmez
 - Node.js çalışma zamanı: `winget list --id OpenJS.NodeJS.LTS --exact` → mevcut sürüm
 - npm kendisi: `npm view npm@latest version` → en son sürüm
@@ -401,20 +403,22 @@ Türkçe satırlarda kalması kuralına bağlar.
 
 **Aşama 2 — Yürütme (Sonuç)**:
 - `2/2 Applying...` başlığını yalnızca planda en az bir `Update available` satırı varsa basar. Plan boşsa faz yalnızca kapanış toplamıdır; yanıltıcı "uygulanıyor" başlığı ve ek boş satır yoktur.
-- Plan başına güncellemeleri uygular: çalışma zamanları, ana makine araçları ve PowerShell 7 için `winget upgrade --id ... --exact --accept-source-agreements --accept-package-agreements`; Pester için `Update-Module Pester -Force`; `pip install --upgrade <pkg>`; pipx'in kendisi için `pipx upgrade pipx`, yönetilen her eski paket için birer `pipx upgrade <ad>` çağrısı (`upgrade-all` kullanılmaz; böylece başarısız paket adıyla belirtilir, başaranlar uygulanmış kalır); `npm install --global npm@latest`; eski kalan global paketler için `npm install --global <pkg>@<latest>`
+- Plan başına güncellemeleri uygular: çalışma zamanları, ana makine araçları ve PowerShell 7 için `winget upgrade --id ... --exact --accept-source-agreements --accept-package-agreements`; Pester için `Update-Module Pester -Force`; `pip install --upgrade <pkg>`; pipx'in kendisini onu kuran yönetici günceller (pipx kendini yönetiyorsa `pipx upgrade pipx`, düz pip paketiyse `pip install --upgrade pipx`; önce yüklü sürüm yeniden okunur, böylece pip paketleri adımının zaten yükselttiği pipx'e ikinci kez dokunulmaz; belirlenemeyen kurulum biçimi tahmin değil hatadır) ve yönetilen her eski paket için birer `pipx upgrade <ad>` çağrısı (`upgrade-all` kullanılmaz; böylece başarısız paket adıyla belirtilir, başaranlar uygulanmış kalır); `npm install --global npm@latest`; eski kalan global paketler için `npm install --global <pkg>@<latest>`
 - Bileşen başına önceki/sonraki sürümleri takip eder
 - Her paket yöneticisi çağrısından önce `Downloading: <bileşen>...` (camgöbeği) satırı yazı (`Run-Command`); alt komut çıktısı bir diziye tamponlandığı için bu satır olmasa uzun indirme boyunca ekran sessiz kalır. Ham komut sönük DEBUG satırında kalır. `-Check` kipinde kurulum çalışmadığı için indirme satırı basılmaz.
 - Yalnızca planlanmış güncellemesi olan bileşenler için canlı sonuç satırı yazı (`Set-Result`); 1/2'de zaten görülen güncel bileşenler tekrar basılmaz. Sonunda aynı satırları tekrarlayan sonuç tablosu yok.
 - Aşamayı `2/2 X of Y component update(s) applied successfully` satırıyla kapatır; yalnızca `Updated` veya `Up to date` ile biten plan satırlarını sayar; kısmi veya hatalı satır sayıyı düşürür ve satır sarı olur.
-- Genel hata takibi; özet başarıda `All operations completed successfully`, aksi halde `Some operations failed or were skipped` satırını basar. Plan boşken bildirilecek güncelleme olmadığı için ifade işlem odaklıdır. Tam başarıda 0, aksi halde 1 ile çıkar
+- Genel hata takibi; özet başarıda `All operations completed successfully`, aksi halde `Some operations failed or were skipped` satırını basar. Plan boşken bildirilecek güncelleme olmadığı için ifade işlem odaklıdır. Hedef sürümü belirlenemeyen (`Unknown`) bileşen başarısızlık sayılır; böylece geçici bir sorgu kaçırması başarı satırıyla bitmez. Tam başarıda 0, aksi halde 1 ile çıkar
 
 **Kurallar**:
 - `Logs/Update-Components/` altına UTF-8 BOM'lu günlükler ve `index.txt` defteri. BOM'u başlatıcı damgalar; güncelleyici ikinci bir BOM eklemeden düz UTF-8 yazar, böylece renkler yalnızca konsolda kalır ve günlük karşılaştırılabilir olur.
 - Yükseltme yok; tüm komutlar kullanıcı kapsamında koşur
-- `-Check` modu: sadece Aşama 1 çalışır, bileşen satırları ve toplam gösterilir, 0 ile çıkar
+- `-Check` modu: sadece Aşama 1 çalışır, bileşen satırları ve toplam gösterilir; her bileşen denetlendiyse 0, `Unknown` bileşen varsa 1 ile çıkar
 - Sonuç toplayıcı sabit on üç satırlık bir yapıdır (`$script:ResultComponentNames` tek doğruluk kaynağıdır). `Assert-ResultCollector` bu yapıyı ve boş olmayan `Component`/`Status` alanlarını her `Set-Result` çağrısından önce ve son toplamdan önce denetler; ihlal durumunda hata verilir ve çalışma yanıltıcı bir toplam basmak yerine sıfırdan farklı kodla çıkar. İhlal, son toplam ve JSON raporundan önce sonlandırır; bu hata modunda `-ReportPath` dosya üretmez, CI sinyali `[ResultCollector]` hata satırı ve sıfırdan farklı çıkış kodudur. Komut çıkış kodları `$commandExit` içinde tutulur, asla `$result` içinde değil; çünkü PowerShell değişken adları büyük/küçük harfe duyarsızdır ve betik kapsamındaki bir `$result`, `$script:Result` dosyasını yeniden bağlar.
 - Winget "zaten güncel" negatif çıkış kodları başarı sayılır
 - npm uyarı çıkış kodları (1 + `npm warn` çıktısı) başarı sayılır
+- Geçici winget kaynak/önbellek hatası (`Failed to open the predefined source`, `0x80071130`) bileşen `Unknown` yazılmadan önce bir kez yeniden denenir; yeniden deneme salt okunurdur
+- Yerel komutun stderr çıktısı karar değil tanıdır: `Invoke-NativeCapture` alt komut çağrısı çevresinde `$ErrorActionPreference` değerini `Continue` yapar (Windows PowerShell 5.1, `Stop` altında stderr satırlarını sonlandırıcı hata yapar) ve birleşik çıktıyı `$LASTEXITCODE` ile döndürür; `-DiscardError`, JSON olarak ayrıştırılan veya başlıkla karşılaştırılan metinden stderr'i uzak tutar. `Run-Command` ardından yalnızca ilkini değil boş olmayan tüm çıktı satırlarını yazar; böylece günlük gerçek nedeni adlandırır
 - `-ReportPath <dosya>` UTF-8 JSON raporu (`schemaVersion` 1) yazar: `mode`, `executionCompleted`, `host`, `plan`, `result`, `success`, `exitCode`; `-Check -ReportPath ...` değişiklik uygulamadan check modu raporu yazar
 
 ### Brave Internal Nightly Güncelleyici

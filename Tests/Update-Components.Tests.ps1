@@ -53,7 +53,7 @@ Describe 'Update-Components JSON report and pip fallback' {
     It 'Writes report for check and execute modes without making check-mode changes' {
         $script:Text | Should -Match 'Write-UpdateComponentsReport -ExecutionCompleted:\$false'
         $script:Text | Should -Match 'Write-UpdateComponentsReport -ExecutionCompleted:\$true'
-        $script:Text | Should -Match 'if \(\$Check\) \{[\s\S]*?Write-UpdateComponentsReport[\s\S]*?exit 0'
+        $script:Text | Should -Match 'if \(\$Check\) \{[\s\S]*?Write-UpdateComponentsReport[\s\S]*?exit \$\(if \(\$script:OverallFailed\)'
     }
 
     It 'Uses pip --report first and pip index versions fallback without fast-deps' {
@@ -205,10 +205,11 @@ Describe 'Update-Components Check mode' {
         $script:Text | Should -Match 'return 0'
     }
 
-    It 'Closes phase 1 in CHECK MODE and exits' {
+    It 'Closes phase 1 in CHECK MODE and exits honestly' {
         $script:Text | Should -Match 'Show-PhaseOneTotals'
         $script:Text | Should -Match 'CHECK MODE:'
-        $script:Text | Should -Match 'exit 0'
+        $script:Text | Should -Match 'exit \$\(if \(\$script:OverallFailed\) \{ 1 \} else \{ 0 \}\)'
+        $script:Text | Should -Match '\$uncheckedPlan = @\(\$script:Plan \| Where-Object \{ \$_\.Action -eq ''Unknown'' \}\)'
     }
 }
 
@@ -352,17 +353,43 @@ Describe 'Update-Components pipx reporting' {
         $script:Text | Should -Not -Match 'package\(s\) \+ pipx'
     }
 
-    It 'Upgrades pipx itself and every outdated package by name' {
+    It 'Upgrades pipx through the manager that installed it' {
+        # Regression: "py -m pipx upgrade pipx" needs a pipx-managed pipx venv and
+        # failed on every host where pipx is a plain pip package (the documented
+        # "py -m pip install pipx" setup), after pip had already upgraded it.
         $script:Text | Should -Not -Match 'upgrade-all'
-        $script:Text | Should -Match 'Run-Command ''py'' @\(''-m'', ''pipx'', ''upgrade'', ''pipx''\)'
+        $script:Text | Should -Match 'function Resolve-PipxUpgradePlan'
+        $script:Text | Should -Match 'function Get-PipxInstallMode'
+        $script:Text | Should -Match "Kind = 'self'; Arguments = @\('-m', 'pipx', 'upgrade', 'pipx'\)"
+        $script:Text | Should -Match "Kind = 'pip'; Arguments = @\('-m', 'pip', 'install', '--upgrade', 'pipx'\)"
+        $script:Text | Should -Match 'Run-Command ''py'' \$pipxUpgrade\.Arguments'
         $script:Text | Should -Match 'Run-Command ''py'' @\(''-m'', ''pipx'', ''upgrade'', \$pkg\.name\)'
         $script:Text | Should -Match 'Upgrading \{0\} \(\{1\} -> \{2\}\)'
         $script:Text | Should -Match '\$pipxPkgDetails \+= "\$\(\$pkg\.name\)'
     }
 
+    It 'Re-reads the installed pipx version instead of trusting the plan copy' {
+        # The pip packages step runs first and may already have upgraded pipx;
+        # a second command would then fail or do nothing while reporting an error.
+        $script:Text | Should -Match '\$pipxInstalledNow = Get-PipxVersion'
+        $script:Text | Should -Match 'Resolve-PipxUpgradePlan -Installed \$pipxInstalledNow -Target \$pipxRow\.Target -Mode \(Get-PipxInstallMode\)'
+        $script:Text | Should -Match 'Set-Result ''pipx'' ''Updated'' \$pipxRow\.Current \$pipxInstalledNow'
+        $script:Text | Should -Match 'pipx install mode not determined'
+        $script:Text | Should -Match 'Set-Result ''pipx'' ''Skipped'' \$pipxRow\.Current'
+        $script:Text | Should -Match 'upgrade finished without reaching'
+    }
+
     It 'Reports the tool and its packages as separate results' {
-        $script:Text | Should -Match 'Set-Result ''pipx'' \$status \$pipxRow\.Current \$pipxAfter'
+        $script:Text | Should -Match 'Set-Result ''pipx'' ''Updated'' \$pipxRow\.Current \$pipxAfter'
         $script:Text | Should -Match 'Set-Result ''pipx packages'' \$status'
+    }
+
+    It 'Reports an unreadable pipx list as Unknown instead of up to date' {
+        $script:Text | Should -Match 'function Get-PipxList'
+        $script:Text | Should -Match 'return \$null'
+        $script:Text | Should -Match 'return ,@\(\)'
+        $script:Text | Should -Match "Set-Plan 'pipx packages' 'Unknown'"
+        $script:Text | Should -Match 'pipx list could not be read'
     }
 
     It 'Renders a single version when current and target match' {
@@ -401,6 +428,56 @@ Describe 'Update-Components pipx reporting' {
         }
     }
 }
+Describe 'Update-Components pipx install mode decision' {
+    BeforeAll {
+        $tokens = $null; $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($script:Text, [ref]$tokens, [ref]$errors)
+        $errors | Should -BeNullOrEmpty
+        $wanted = @('Resolve-PipxInstallMode', 'Resolve-PipxUpgradePlan')
+        $funcs = @($ast.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $n.Name
+        }, $true))
+        $funcs.Count | Should -Be 2
+        $script:PipxPure = ($funcs | ForEach-Object { $_.Extent.Text }) -join "`n"
+    }
+
+    It 'Reads the install mode from the pipx list and pip show output' {
+        Invoke-Expression $script:PipxPure
+        Resolve-PipxInstallMode -ListJson '{"venvs":{"pipx":{"metadata":{"main_package":{"package":"pipx"}}}}}' -ShowOutput '' | Should -BeExactly 'pipx'
+        Resolve-PipxInstallMode -ListJson '{"venvs":{"ggshield":{"metadata":{"main_package":{"package":"ggshield"}}}}}' -ShowOutput "Name: pipx`nVersion: 1.21.0" | Should -BeExactly 'pip'
+        Resolve-PipxInstallMode -ListJson '{}' -ShowOutput '' | Should -BeExactly 'unknown'
+        Resolve-PipxInstallMode -ListJson '' -ShowOutput 'Name: ggshield' | Should -BeExactly 'unknown'
+        Resolve-PipxInstallMode -ListJson 'not json' -ShowOutput '' | Should -BeExactly 'unknown'
+    }
+
+    It 'Calls the owning manager and skips a target already reached' {
+        Invoke-Expression $script:PipxPure
+        $self = Resolve-PipxUpgradePlan -Installed '1.20.0' -Target '1.21.1' -Mode 'pipx'
+        $self.Kind | Should -BeExactly 'self'
+        ($self.Arguments -join ' ') | Should -BeExactly '-m pipx upgrade pipx'
+
+        $pip = Resolve-PipxUpgradePlan -Installed '1.20.0' -Target '1.21.1' -Mode 'pip'
+        $pip.Kind | Should -BeExactly 'pip'
+        ($pip.Arguments -join ' ') | Should -BeExactly '-m pip install --upgrade pipx'
+
+        $done = Resolve-PipxUpgradePlan -Installed '1.21.1' -Target '1.21.1' -Mode 'pip'
+        $done.Kind | Should -BeExactly 'done'
+        @($done.Arguments).Count | Should -Be 0
+
+        $unknown = Resolve-PipxUpgradePlan -Installed '1.20.0' -Target '1.21.1' -Mode 'unknown'
+        $unknown.Kind | Should -BeExactly 'unknown'
+        @($unknown.Arguments).Count | Should -Be 0
+    }
+
+    It 'Does not treat an unreadable installed version as a reached target' {
+        Invoke-Expression $script:PipxPure
+        $case = Resolve-PipxUpgradePlan -Installed 'unknown' -Target '1.21.1' -Mode 'pip'
+        $case.Kind | Should -BeExactly 'pip'
+        $case = Resolve-PipxUpgradePlan -Installed '' -Target '1.21.1' -Mode 'pipx'
+        $case.Kind | Should -BeExactly 'self'
+    }
+}
+
 Describe 'Update-Components logging and structure' {
     It 'Defines Write-Log helper with timestamp and level' {
         $script:Text | Should -Match 'function Write-Log'
@@ -432,6 +509,74 @@ Describe 'Update-Components logging and structure' {
     It 'Defines Run-Command helper with exit code handling' {
         $script:Text | Should -Match 'function Run-Command'
         $script:Text | Should -Match '\$LASTEXITCODE'
+    }
+
+    It 'Trusts the exit code and keeps native stderr as diagnostics' {
+        # Regression: with ErrorActionPreference=Stop, Windows PowerShell 5.1
+        # turned a pip warning on stderr ("script installed outside PATH") into a
+        # terminating error, so a successful upgrade was reported as failed.
+        $script:Text | Should -Match 'function Invoke-NativeCapture'
+        $script:Text | Should -Match 'Windows PowerShell 5\.1 turns native stderr lines into terminating errors'
+        $script:Text | Should -Match '\$ErrorActionPreference = ''Continue'''
+        $script:Text | Should -Match '\$ErrorActionPreference = \$prevEap'
+        $script:Text | Should -Match '\$capture = Invoke-NativeCapture -Command \$Command'
+        $script:Text | Should -Match 'stay the caller''s evidence|stay the caller''s own evidence'
+    }
+
+    It 'Relaxes the preference around a native call without throwing or leaking it' {
+        $tokens = $null; $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($script:Text, [ref]$tokens, [ref]$errors)
+        $errors | Should -BeNullOrEmpty
+        $func = @($ast.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-NativeCapture'
+        }, $true))[0]
+        $func | Should -Not -BeNullOrEmpty
+        Invoke-Expression $func.Extent.Text
+
+        # The native callable is assembled at run time from plain words. A nested
+        # pwsh -Command string was order-dependent: Windows PowerShell 5.1 drops
+        # the inner double quotes when it passes native arguments, so the child
+        # saw a broken command line and exited 1 instead of 3.
+        $fixture = Join-Path $TestDrive 'native-warning.cmd'
+        Set-Content -Path $fixture -Value @('@echo off', 'echo native-warning 1>&2', 'exit /b 3') -Encoding ASCII
+
+        $prev = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Stop'
+            $capture = Invoke-NativeCapture -Command 'cmd.exe' -Arguments @('/c', $fixture)
+            $ErrorActionPreference | Should -BeExactly 'Stop'
+        } finally {
+            $ErrorActionPreference = $prev
+        }
+        $capture.ExitCode | Should -Be 3
+        $capture.Output | Should -Match 'native-warning'
+    }
+
+    It 'Reports the whole failure output instead of its first line only' {
+        # Regression: the first non-empty line hid "Package is not installed.
+        # Expected to find ...", the line that names the real cause.
+        $script:Text | Should -Not -Match '\$firstLine'
+        $script:Text | Should -Match '\$detail = \(\(@\(\$output -split'
+        $script:Text | Should -Match 'Substring\(0, 400\)'
+    }
+
+    It 'Retries a transient winget source failure once' {
+        $script:Text | Should -Match 'Failed to open the predefined source'
+        $script:Text | Should -Match 'winget source query failed; retrying once'
+    }
+
+    It 'Routes pipx and winget calls through the native-capture owner' {
+        $script:Text | Should -Match 'Invoke-NativeCapture -Command ''py'' -Arguments @\(''-m'', ''pipx'', ''list'', ''--json''\) -DiscardError'
+        $script:Text | Should -Match 'Invoke-NativeCapture -Command ''py'' -Arguments @\(''-m'', ''pip'', ''show'', ''pipx''\)'
+        $script:Text | Should -Match 'Invoke-NativeCapture -Command ''py'' -Arguments @\(''-m'', ''pipx'', ''--version''\)'
+        $script:Text | Should -Match 'Invoke-NativeCapture -Command ''winget'' -Arguments \$Arguments'
+    }
+
+    It 'Fails the run when a component could not be checked' {
+        # Regression: a transient winget source miss printed "Unknown" and the
+        # run still ended with "All operations completed successfully", exit 0.
+        $script:Text | Should -Match '\$uncheckedRows = @\(\$script:Result \| Where-Object \{ \$_\.Status -eq ''Unknown'' \}\)'
+        $script:Text | Should -Match 'component\(s\) could not be checked'
     }
 
     It 'Defines Get-PythonWingetId helper for version detection' {

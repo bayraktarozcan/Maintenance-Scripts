@@ -191,6 +191,24 @@ function Test-Command {
     $null -ne (Get-Command $Command -ErrorAction SilentlyContinue)
 }
 
+function Invoke-NativeCapture {
+    param([string]$Command, [string[]]$Arguments, [switch]$DiscardError)
+    # Windows PowerShell 5.1 turns native stderr lines into terminating errors
+    # under ErrorActionPreference=Stop: a package manager warning ("script
+    # installed outside PATH") then reads as a failed command even when the
+    # command exited 0. The preference is relaxed around the call only; the exit
+    # code and the output stay the caller's evidence. -DiscardError keeps stderr
+    # out of the text when the result is parsed as JSON or compared to a header.
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $text = if ($DiscardError) { (& $Command @Arguments 2>$null | Out-String) } else { (& $Command @Arguments 2>&1 | Out-String) }
+        return [pscustomobject]@{ Output = $text; ExitCode = $LASTEXITCODE }
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+}
+
 function Run-Command {
     param([string]$Command, [string[]]$Arguments, [string]$Description)
     Write-Log (T ('Running: {0} {1}' -f $Command, ($Arguments -join ' ')) ('Çalıştırılıyor: {0} {1}' -f $Command, ($Arguments -join ' '))) 'DEBUG'
@@ -204,8 +222,9 @@ function Run-Command {
     $exitCode = 0
     $output = $null
     try {
-        $output = & $Command @Arguments 2>&1 | Out-String
-        $exitCode = $LASTEXITCODE
+        $capture = Invoke-NativeCapture -Command $Command -Arguments $Arguments
+        $output = $capture.Output
+        $exitCode = $capture.ExitCode
     } catch {
         $exitCode = 1
         $output = $_.Exception.Message
@@ -223,9 +242,14 @@ function Run-Command {
         return 0
     }
     if ($output) {
-        $firstLine = ($output -split "`n" | Where-Object { $_.Trim() })[0]
+        # The whole failure is reported, not only its first line: a pipx or pip
+        # error often names the cause on the second line, and a truncated
+        # message sends the reader to the source for something the log already
+        # had. The joined text is bounded so one noisy child cannot flood it.
+        $detail = ((@($output -split "`n") | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -join ' | ')
+        if ($detail.Length -gt 400) { $detail = $detail.Substring(0, 400) + ' ...' }
         $msg = T ('{0} failed with exit code {1}' -f $Description, $exitCode) ('{0} şu çıkış koduyla başarısız oldu: {1}' -f $Description, $exitCode)
-        Write-Log ($msg + ": " + $firstLine) 'WARN'
+        Write-Log ($msg + ": " + $detail) 'WARN'
     } else {
         Write-Log (T ('{0} failed with exit code {1}' -f $Description, $exitCode) ('{0} şu çıkış koduyla başarısız oldu: {1}' -f $Description, $exitCode)) 'WARN'
     }
@@ -293,9 +317,19 @@ function Get-WingetTableField {
 
 function Invoke-WingetList {
     param([string[]]$Arguments)
-    $raw = & winget @Arguments 2>&1
-    $exit = $LASTEXITCODE
-    $out = ($raw | Out-String)
+    $capture = Invoke-NativeCapture -Command 'winget' -Arguments $Arguments
+    $exit = $capture.ExitCode
+    $out = $capture.Output
+    # A transient source/cache failure ("Failed to open the predefined source",
+    # 0x80071130) leaves no table to parse and would report the component as
+    # Unknown. One read-only retry absorbs it; a persistent failure still ends
+    # as Unknown instead of a quiet "up to date".
+    if ($out -match 'Failed to open the predefined source|0x80071130') {
+        Write-Log (T 'winget source query failed; retrying once' 'winget kaynak sorgusu başarısız oldu; bir kez yeniden denenecek') 'WARN'
+        $capture = Invoke-NativeCapture -Command 'winget' -Arguments $Arguments
+        $exit = $capture.ExitCode
+        $out = $capture.Output
+    }
     $lines = @($out -split "`r?`n")
     $noMatch = ($out -match 'No installed package found matching input criteria') -or ($out -match 'Giriş ölçütleriyle eşleşen yüklü paket bulunamad')
     $rows = @(ConvertFrom-WingetTable -Lines $lines)
@@ -462,12 +496,20 @@ function Get-PipOutdated {
 }
 
 function Get-PipxList {
-    # Returns pipx-managed packages as array of {Name, Version}.
+    # Returns pipx-managed packages as array of {Name, Version}; $null means the
+    # list could not be read, which is a gap the caller must report, not an
+    # empty list that would read as "everything is up to date".
     # pipx packages live in isolated venvs and are invisible to pip list --outdated.
-    if (-not (Test-Command 'py')) { return @() }
+    if (-not (Test-Command 'py')) { return $null }
     try {
-        $json = py -m pipx list --json 2>$null | Out-String
-        if (-not $json -or $json.Trim() -eq '' -or $json.Trim() -eq '{}') { return @() }
+        $capture = Invoke-NativeCapture -Command 'py' -Arguments @('-m', 'pipx', 'list', '--json') -DiscardError
+        $json = $capture.Output
+        $exit = $capture.ExitCode
+        if ($exit -ne 0) {
+            Write-Log (T ('pipx list failed with exit code {0}' -f $exit) ('pipx listesi {0} çıkış koduyla başarısız oldu' -f $exit)) 'WARN'
+            return $null
+        }
+        if (-not $json -or $json.Trim() -eq '' -or $json.Trim() -eq '{}') { return ,@() }
         $obj = $json | ConvertFrom-Json
         $items = @()
         if ($obj.venvs) {
@@ -480,10 +522,54 @@ function Get-PipxList {
                 }
             }
         }
-        return @($items)
+        # The comma keeps an empty result an empty array instead of $null.
+        return ,@($items)
     } catch {
         Write-Log (T ('pipx list failed: {0}' -f $_.Exception.Message) ('pipx listesi alınamadı: {0}' -f $_.Exception.Message)) 'WARN'
-        return @()
+        return $null
+    }
+}
+
+function Resolve-PipxInstallMode {
+    param([string]$ListJson, [string]$ShowOutput)
+    # 'pipx' when pipx manages itself (a venv named pipx in "pipx list"), 'pip'
+    # when it is a regular pip package, and 'unknown' when neither output proves
+    # it. The two installs need different upgrade commands.
+    if ($ListJson) {
+        try { $obj = $ListJson | ConvertFrom-Json } catch { $obj = $null }
+        if ($obj -and $obj.venvs -and (@($obj.venvs.PSObject.Properties.Name) -contains 'pipx')) {
+            return 'pipx'
+        }
+    }
+    if ($ShowOutput -match '(?m)^Name:\s*pipx\s*$') { return 'pip' }
+    return 'unknown'
+}
+
+function Get-PipxInstallMode {
+    if (-not (Test-Command 'py')) { return 'unknown' }
+    $listJson = ''
+    $show = ''
+    try {
+        $listJson = (Invoke-NativeCapture -Command 'py' -Arguments @('-m', 'pipx', 'list', '--json') -DiscardError).Output
+        $show = (Invoke-NativeCapture -Command 'py' -Arguments @('-m', 'pip', 'show', 'pipx') -DiscardError).Output
+    } catch { }
+    return Resolve-PipxInstallMode -ListJson $listJson -ShowOutput $show
+}
+
+function Resolve-PipxUpgradePlan {
+    param([string]$Installed, [string]$Target, [string]$Mode)
+    # The pip packages step runs before this one and upgrades pipx as a regular
+    # package, so an installed version that already matches the target needs no
+    # second command. Otherwise the manager that installed pipx owns the
+    # upgrade: a pipx-managed pipx upgrades itself, while the documented
+    # "py -m pip install pipx" setup is upgraded by pip.
+    if ($Installed -and $Target -and $Installed -ne 'unknown' -and $Installed -eq $Target) {
+        return [pscustomobject]@{ Kind = 'done'; Arguments = @() }
+    }
+    switch ($Mode) {
+        'pipx' { return [pscustomobject]@{ Kind = 'self'; Arguments = @('-m', 'pipx', 'upgrade', 'pipx') } }
+        'pip' { return [pscustomobject]@{ Kind = 'pip'; Arguments = @('-m', 'pip', 'install', '--upgrade', 'pipx') } }
+        default { return [pscustomobject]@{ Kind = 'unknown'; Arguments = @() } }
     }
 }
 
@@ -491,7 +577,7 @@ function Get-PipxVersion {
     # pipx prints its own version as "1.19.1"; some builds prefix the name.
     if (-not (Test-Command 'py')) { return 'unknown' }
     try {
-        $out = py -m pipx --version 2>&1 | Out-String
+        $out = (Invoke-NativeCapture -Command 'py' -Arguments @('-m', 'pipx', '--version')).Output
         if ($out -match '(\d+(?:\.\d+)+)') { return $matches[1] }
     } catch { }
     return 'unknown'
@@ -502,7 +588,7 @@ function Get-PipxLatestVersion {
     # Queries PyPI index for the latest version of a pipx-managed package (non-mutating).
     if (-not (Test-Command 'py')) { return $null }
     try {
-        $idxOut = py -m pip index versions $Package 2>&1 | Out-String
+        $idxOut = (Invoke-NativeCapture -Command 'py' -Arguments @('-m', 'pip', 'index', 'versions', $Package)).Output
         $ver = Get-LatestFromIndexVersions -Text $idxOut
         if ($ver) { return $ver }
         # Fallback: first line "pkgname (latest)"
@@ -936,28 +1022,34 @@ Write-Log (T '  - pipx packages' '  - pipx paketleri') 'INFO'
 $pipxOutdatedPkgs = @()
 if (Test-Command 'py') {
     $pipxPkgs = Get-PipxList
-    foreach ($pkg in @($pipxPkgs)) {
-        $latest = Get-PipxLatestVersion -Package $pkg.Name
-        if ($latest -and $latest -ne $pkg.Version) {
-            $pipxOutdatedPkgs += [pscustomobject]@{
-                name    = $pkg.Name
-                version = $pkg.Version
-                latest  = $latest
+    if ($null -eq $pipxPkgs) {
+        # A list that could not be read proves nothing; reporting it as
+        # "up to date" would be a quiet lie.
+        Set-Plan 'pipx packages' 'Unknown' '' '' (T 'pipx list could not be read' 'pipx listesi okunamadı')
+    } else {
+        foreach ($pkg in @($pipxPkgs)) {
+            $latest = Get-PipxLatestVersion -Package $pkg.Name
+            if ($latest -and $latest -ne $pkg.Version) {
+                $pipxOutdatedPkgs += [pscustomobject]@{
+                    name    = $pkg.Name
+                    version = $pkg.Version
+                    latest  = $latest
+                }
             }
         }
-    }
-    if ($pipxOutdatedPkgs.Count -gt 0) {
-        # Each outdated package gets its own line, with both versions. The
-        # header carries no count and no package list, so nothing is repeated.
-        Set-Plan 'pipx packages' 'Update available'
-        $planRow = $script:Plan | Where-Object { $_.Component -eq 'pipx packages' }
-        $planRow.Items = @($pipxOutdatedPkgs | ForEach-Object { "$($_.name) $($_.version) -> $($_.latest)" })
-        # The JSON report carries no Items field, so the same list is recorded
-        # in Details; Set-Plan already ran, so the console is not repeated.
-        $planRow.Details = $planRow.Items -join ', '
-        Show-PlanItems -Component 'pipx packages'
-    } else {
-        Set-Plan 'pipx packages' 'Up to date'
+        if ($pipxOutdatedPkgs.Count -gt 0) {
+            # Each outdated package gets its own line, with both versions. The
+            # header carries no count and no package list, so nothing is repeated.
+            Set-Plan 'pipx packages' 'Update available'
+            $planRow = $script:Plan | Where-Object { $_.Component -eq 'pipx packages' }
+            $planRow.Items = @($pipxOutdatedPkgs | ForEach-Object { "$($_.name) $($_.version) -> $($_.latest)" })
+            # The JSON report carries no Items field, so the same list is recorded
+            # in Details; Set-Plan already ran, so the console is not repeated.
+            $planRow.Details = $planRow.Items -join ', '
+            Show-PlanItems -Component 'pipx packages'
+        } else {
+            Set-Plan 'pipx packages' 'Up to date'
+        }
     }
 } else {
     Set-Plan 'pipx packages' 'Skipped' '' '' (T 'py not found' 'py bulunamadı')
@@ -1088,9 +1180,18 @@ if (Test-Command 'pwsh') {
 Show-PhaseOneTotals
 
 if ($Check) {
+    # A component whose target version could not be determined was not checked.
+    # That is a gap in the check, so the report and the exit code carry it
+    # instead of a quiet 0.
+    $uncheckedPlan = @($script:Plan | Where-Object { $_.Action -eq 'Unknown' })
+    if ($uncheckedPlan.Count -gt 0) {
+        $script:OverallFailed = $true
+        $uncheckedNames = ($uncheckedPlan | ForEach-Object { Get-ComponentLabel $_.Component }) -join ', '
+        Write-Log (T ('{0} component(s) could not be checked: {1}' -f $uncheckedPlan.Count, $uncheckedNames) ('{0} bileşen denetlenemedi: {1}' -f $uncheckedPlan.Count, $uncheckedNames)) 'WARN'
+    }
     Write-UpdateComponentsReport -ExecutionCompleted:$false | Out-Null
     Write-Log (T 'CHECK MODE: plan shown above; no changes will be made' 'DENETİM MODU: plan yukarıda gösterildi; değişiklik yapılmayacak') 'INFO'
-    exit 0
+    exit $(if ($script:OverallFailed) { 1 } else { 0 })
 }
 
 # ============================================================
@@ -1186,17 +1287,37 @@ if ($pipPkgRow.Action -eq 'Update available') {
 }
 
 # --- pipx ---
+# pipx is upgraded by the manager that installed it. A pipx-managed pipx uses
+# "pipx upgrade pipx"; the documented "py -m pip install pipx" setup is upgraded
+# by pip. The pip packages step runs first and may already have upgraded pipx,
+# so the installed version is re-read before any command runs.
 $pipxRow = $script:Plan | Where-Object { $_.Component -eq 'pipx' }
 if ($pipxRow.Action -eq 'Update available') {
-    Write-Log (T ('Upgrading pipx {0} -> {1}...' -f $pipxRow.Current, $pipxRow.Target) ('pipx yükseltiliyor {0} -> {1}...' -f $pipxRow.Current, $pipxRow.Target)) 'STEP'
-    $commandExit = Run-Command 'py' @('-m', 'pipx', 'upgrade', 'pipx') (T 'pipx self-upgrade' 'pipx kendini yükseltme')
-    if ($commandExit -eq 0) {
-        $pipxAfter = Get-PipxVersion
-        $status = if ($pipxAfter -eq $pipxRow.Current) { 'Up to date' } else { 'Updated' }
-        Set-Result 'pipx' $status $pipxRow.Current $pipxAfter
-    } else {
-        Set-Result 'pipx' 'Error' $pipxRow.Current '' (T 'pipx upgrade failed' 'pipx yükseltmesi başarısız')
+    $pipxInstalledNow = Get-PipxVersion
+    $pipxUpgrade = Resolve-PipxUpgradePlan -Installed $pipxInstalledNow -Target $pipxRow.Target -Mode (Get-PipxInstallMode)
+    if ($pipxUpgrade.Kind -eq 'done') {
+        # The pip packages step reached the target; no second command is needed
+        # and the finished update is reported once.
+        Set-Result 'pipx' 'Updated' $pipxRow.Current $pipxInstalledNow
+    } elseif ($pipxUpgrade.Kind -eq 'unknown') {
+        Set-Result 'pipx' 'Skipped' $pipxRow.Current '' (T 'pipx install mode not determined; upgrade it manually' 'pipx kurulum biçimi belirlenemedi; elle yükseltilmeli')
         $script:OverallFailed = $true
+    } else {
+        Write-Log (T ('Upgrading pipx {0} -> {1}...' -f $pipxRow.Current, $pipxRow.Target) ('pipx yükseltiliyor {0} -> {1}...' -f $pipxRow.Current, $pipxRow.Target)) 'STEP'
+        $pipxDescription = if ($pipxUpgrade.Kind -eq 'pip') { T 'pipx upgrade (pip package)' 'pipx yükseltmesi (pip paketi)' } else { T 'pipx self-upgrade' 'pipx kendini yükseltme' }
+        $commandExit = Run-Command 'py' $pipxUpgrade.Arguments $pipxDescription
+        $pipxAfter = Get-PipxVersion
+        if ($commandExit -eq 0 -and $pipxAfter -eq $pipxRow.Target) {
+            Set-Result 'pipx' 'Updated' $pipxRow.Current $pipxAfter
+        } elseif ($commandExit -eq 0) {
+            # A command that reports success without moving the version proves
+            # nothing; the target version is the evidence.
+            Set-Result 'pipx' 'Error' $pipxRow.Current $pipxAfter (T ('upgrade finished without reaching {0}' -f $pipxRow.Target) ('yükseltme {0} sürümüne ulaşmadan bitti' -f $pipxRow.Target))
+            $script:OverallFailed = $true
+        } else {
+            Set-Result 'pipx' 'Error' $pipxRow.Current '' (T 'pipx upgrade failed' 'pipx yükseltmesi başarısız')
+            $script:OverallFailed = $true
+        }
     }
 } else {
     Set-Result 'pipx' $pipxRow.Action $pipxRow.Current $pipxRow.Target $pipxRow.Details
@@ -1337,6 +1458,17 @@ if ($pesterRow.Action -eq 'Update available') {
 Assert-ResultCollector -Where 'final'
 if ($plannedCount -gt 0) { Write-Log "" }
 Show-PhaseTotals -PlanRows $script:Plan -ResultRows $script:Result
+
+# A component whose target version could not be determined was not checked.
+# That is a gap in the run, not a success, so the report and the exit code carry
+# it instead of a quiet "all successful" line.
+$uncheckedRows = @($script:Result | Where-Object { $_.Status -eq 'Unknown' })
+if ($uncheckedRows.Count -gt 0) {
+    $uncheckedNames = ($uncheckedRows | ForEach-Object { Get-ComponentLabel $_.Component }) -join ', '
+    Write-Log (T ('{0} component(s) could not be checked: {1}' -f $uncheckedRows.Count, $uncheckedNames) ('{0} bileşen denetlenemedi: {1}' -f $uncheckedRows.Count, $uncheckedNames)) 'WARN'
+    $script:OverallFailed = $true
+}
+
 Write-Log ""
 
 $script:ExecutionCompleted = $true
