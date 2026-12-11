@@ -41,7 +41,7 @@ BeforeAll {
         'Assert-NightlyProcessesExited',
         'Get-NightlyCriticalFileNames', 'Get-NightlyCriticalBackupRoot',
         'Copy-NightlyCriticalFiles', 'Test-NightlyCriticalFilesUnchanged',
-        'Remove-NightlyCriticalBackup'
+        'Remove-NightlyCriticalBackup', 'Complete-NightlyPostInstallVerification'
     )
     foreach ($definition in $script:Ast.FindAll({
                 param($node)
@@ -193,6 +193,18 @@ Describe 'Brave-Internal-Nightly-Updater static hygiene' {
         $restoreIndex | Should -BeGreaterThan $script:Text.IndexOf('Install-NightlyPackage -InstallerPath')
         $script:Text.IndexOf('Start-BraveNightly -ExePath $installed.ExePath', $restoreIndex) | Should -BeGreaterThan $restoreIndex
         $script:Text | Should -Match 'Restoring the browser state'
+    }
+
+    It 'Records a completed termination so the restore branch stays reachable' {
+        # 8650199 removed the assignment and left the restore branch dead: the
+        # flag stayed false for the whole run and the browser was never reopened.
+        $terminateIndex = $script:Text.IndexOf('Stop-BraveNightlyProcesses -ExePath $installed.ExePath')
+        $flagIndex = $script:Text.IndexOf('$braveWasTerminated = $true', $terminateIndex)
+        $restoreIndex = $script:Text.IndexOf('if ($braveWasRunningAtStart -and $braveWasTerminated)')
+        $terminateIndex | Should -BeGreaterThan 0
+        $flagIndex | Should -BeGreaterThan $terminateIndex
+        $flagIndex | Should -BeLessThan $restoreIndex
+        $script:Text | Should -Match '\$braveWasTerminated = \$false'
     }
 
     It 'Reports the reopened browser state on exactly one line' {
@@ -753,7 +765,7 @@ Describe 'Brave-Internal-Nightly-Updater safety contracts' {
         $script:Text | Should -Match 'Get-FileHash -LiteralPath \$sourcePath -Algorithm SHA256'
         # Verification happens after the install succeeded and before the cache is cleared.
         $installIndex = $script:Text.IndexOf('Update completed: ')
-        $verifyIndex = $script:Text.IndexOf('Test-NightlyCriticalFilesUnchanged -Manifest', $installIndex)
+        $verifyIndex = $script:Text.IndexOf('Complete-NightlyPostInstallVerification -ExePath $installed.ExePath', $installIndex)
         $cacheIndex = $script:Text.IndexOf('Clear-NightlyCache', $installIndex)
         $installIndex | Should -BeGreaterThan 0
         $verifyIndex | Should -BeGreaterThan $installIndex
@@ -771,16 +783,22 @@ Describe 'Brave-Internal-Nightly-Updater safety contracts' {
         $script:Text | Should -Match 'the temporary backup was kept for manual comparison'
     }
 
-    It 'Waits for process exit before the profile backup and before the critical-file check' {
+    It 'Waits for process exit before the backup and never cancels a finished install' {
         $backupIndex = $script:Text.IndexOf('Copy-BraveNightlyProfileBackup -ProfilePath')
-        $firstGateIndex = $script:Text.IndexOf('Assert-NightlyProcessesExited -ExePath $installed.ExePath')
+        $gateIndex = $script:Text.IndexOf('Assert-NightlyProcessesExited -ExePath $installed.ExePath')
         $installIndex = $script:Text.IndexOf('Update completed: ')
-        $secondGateIndex = $script:Text.IndexOf('Assert-NightlyProcessesExited -ExePath $installed.ExePath', $installIndex)
-        $criticalIndex = $script:Text.IndexOf('Test-NightlyCriticalFilesUnchanged -Manifest')
-        $firstGateIndex | Should -BeGreaterThan 0
-        $firstGateIndex | Should -BeLessThan $backupIndex
-        $secondGateIndex | Should -BeGreaterThan $installIndex
-        $criticalIndex | Should -BeGreaterThan $secondGateIndex
+        $verifyIndex = $script:Text.IndexOf('Complete-NightlyPostInstallVerification -ExePath $installed.ExePath', $installIndex)
+        $cacheIndex = $script:Text.IndexOf('Clear-NightlyCache', $installIndex)
+        $gateIndex | Should -BeGreaterThan 0
+        $gateIndex | Should -BeLessThan $backupIndex
+        $verifyIndex | Should -BeGreaterThan $installIndex
+        $cacheIndex | Should -BeGreaterThan $verifyIndex
+
+        # The installer starts the browser by itself, so this window may not
+        # cancel the run or reuse the fatal pre-install gate.
+        $window = $script:Text.Substring($installIndex, $cacheIndex - $installIndex)
+        $window | Should -Not -Match 'ExitCancelled'
+        $window | Should -Not -Match 'Assert-NightlyProcessesExited'
     }
 }
 
@@ -1363,5 +1381,73 @@ Describe 'Brave-Internal-Nightly-Updater post-install verification' {
         } finally {
             Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
         }
+    }
+}
+
+Describe 'Brave-Internal-Nightly-Updater post-install process state' {
+    BeforeAll {
+        $script:BraveExe = 'C:\Program Files\BraveSoftware\Brave-Browser-Nightly\Application\brave.exe'
+        $script:CriticalManifest = [pscustomobject]@{
+            Entries = @([pscustomobject]@{ Name = 'Bookmarks'; Hash = ('a' * 64) })
+        }
+    }
+
+    It 'Reports a browser the installer started and keeps the temporary copy' {
+        Mock Write-Log { param([string]$Message, [string]$Level = 'INFO') }
+        Mock Wait-NightlyProcessesExit { return $false }
+        Mock Get-NightlyCriticalBackupRoot { return 'C:\Temp-Backup' }
+        Mock Test-NightlyCriticalFilesUnchanged { throw 'A running browser keeps these files open, so they must not be measured.' }
+        Mock Remove-NightlyCriticalBackup { }
+
+        Complete-NightlyPostInstallVerification -ExePath $script:BraveExe -Manifest $script:CriticalManifest
+
+        Should -Invoke Wait-NightlyProcessesExit -Times 1 -Exactly
+        Should -Invoke Test-NightlyCriticalFilesUnchanged -Times 0 -Exactly
+        Should -Invoke Remove-NightlyCriticalBackup -Times 0 -Exactly
+        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter {
+            $Level -eq 'WARN' -and $Message -match 'cannot be proven unchanged' -and $Message -match 'Temp-Backup'
+        }
+    }
+
+    It 'Removes the temporary copy after a quiet install and a verified comparison' {
+        Mock Write-Log { param([string]$Message, [string]$Level = 'INFO') }
+        Mock Wait-NightlyProcessesExit { return $true }
+        Mock Get-NightlyCriticalBackupRoot { return 'C:\Temp-Backup' }
+        Mock Test-NightlyCriticalFilesUnchanged { return [pscustomobject]@{ Verified = $true; Problems = @() } }
+        Mock Remove-NightlyCriticalBackup { }
+
+        Complete-NightlyPostInstallVerification -ExePath $script:BraveExe -Manifest $script:CriticalManifest
+
+        Should -Invoke Test-NightlyCriticalFilesUnchanged -Times 1 -Exactly
+        Should -Invoke Remove-NightlyCriticalBackup -Times 1 -Exactly
+        Should -Invoke Write-Log -Times 0 -Exactly -ParameterFilter { $Level -eq 'WARN' }
+    }
+
+    It 'Keeps the temporary copy and names every difference when the comparison fails' {
+        Mock Write-Log { param([string]$Message, [string]$Level = 'INFO') }
+        Mock Wait-NightlyProcessesExit { return $true }
+        Mock Get-NightlyCriticalBackupRoot { return 'C:\Temp-Backup' }
+        Mock Test-NightlyCriticalFilesUnchanged {
+            return [pscustomobject]@{ Verified = $false; Problems = @('Bookmarks changed', 'Preferences changed') }
+        }
+        Mock Remove-NightlyCriticalBackup { }
+
+        Complete-NightlyPostInstallVerification -ExePath $script:BraveExe -Manifest $script:CriticalManifest
+
+        Should -Invoke Remove-NightlyCriticalBackup -Times 0 -Exactly
+        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -eq 'Bookmarks changed' }
+        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -eq 'Preferences changed' }
+        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -match 'could not be proven unchanged' }
+    }
+
+    It 'Skips the wait and the comparison when nothing was copied' {
+        Mock Write-Log { param([string]$Message, [string]$Level = 'INFO') }
+        Mock Wait-NightlyProcessesExit { throw 'No manifest means no copy was taken, so there is nothing to wait for.' }
+        Mock Test-NightlyCriticalFilesUnchanged { throw 'No manifest means no copy was taken, so there is nothing to compare.' }
+
+        Complete-NightlyPostInstallVerification -ExePath $script:BraveExe -Manifest $null
+
+        Should -Invoke Wait-NightlyProcessesExit -Times 0 -Exactly
+        Should -Invoke Test-NightlyCriticalFilesUnchanged -Times 0 -Exactly
     }
 }

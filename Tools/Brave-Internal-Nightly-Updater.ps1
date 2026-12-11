@@ -1479,6 +1479,36 @@ function Remove-NightlyCriticalBackup {
     }
 }
 
+function Complete-NightlyPostInstallVerification {
+    param(
+        [string]$ExePath,
+        $Manifest
+    )
+
+    if (-not $Manifest) { return }
+
+    # The Brave installer starts the browser after a per-user install, and this
+    # machine-wide install was observed launching it the same way (a root
+    # brave.exe with --from-installer, parent setup.exe). A running browser
+    # keeps profile files open, so the comparison can no longer prove them
+    # unchanged: that is reported and the temporary backup is kept, but the run
+    # stays successful because the post-install version check is the proof.
+    if (-not (Wait-NightlyProcessesExit -ExePath $ExePath -TimeoutSeconds 3)) {
+        Write-Log ((T 'Brave Nightly is running after the install, which the installer starts by itself. The critical profile files cannot be proven unchanged while the browser is open; the temporary backup was kept for manual comparison at: ' 'Kurulumdan sonra Brave Nightly çalışıyor; yükleyici tarayıcıyı kendisi başlatır. Tarayıcı açıkken kritik profil dosyalarının değişmediği kanıtlanamaz; geçici yedek elle karşılaştırma için şu konumda tutuldu: ') + (Get-NightlyCriticalBackupRoot)) 'WARN'
+        return
+    }
+
+    $criticalCheck = Test-NightlyCriticalFilesUnchanged -Manifest $Manifest
+    if ($criticalCheck.Verified) {
+        Remove-NightlyCriticalBackup -Root (Get-NightlyCriticalBackupRoot)
+        return
+    }
+    foreach ($problem in $criticalCheck.Problems) {
+        Write-Log $problem 'WARN'
+    }
+    Write-Log ((T 'The critical profile files could not be proven unchanged; the temporary backup was kept for manual comparison at: ' 'Kritik profil dosyalarının değişmediği kanıtlanamadı; geçici yedek elle karşılaştırma için şu konumda tutuldu: ') + (Get-NightlyCriticalBackupRoot)) 'WARN'
+}
+
 function Resolve-BraveNightlyInstallation {
     $paths = @()
     $registryByPath = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
@@ -1645,7 +1675,7 @@ function Assert-NightlyProcessesExited {
     )
 
     if (-not (Wait-NightlyProcessesExit -ExePath $ExePath -TimeoutSeconds $TimeoutSeconds)) {
-        Write-Log (T 'Brave Nightly processes are still running; the profile backup, the critical-file verification and the install require them to be closed.' 'Brave Nightly süreçleri hâlâ çalışıyor; profil yedeği, kritik dosya doğrulaması ve kurulum için kapalı olması gerekir.') 'ERROR'
+        Write-Log (T 'Brave Nightly processes are still running; the profile backup and the install require them to be closed.' 'Brave Nightly süreçleri hâlâ çalışıyor; profil yedeği ve kurulum için kapalı olması gerekir.') 'ERROR'
         return $false
     }
     return $true
@@ -2191,10 +2221,14 @@ function Invoke-BraveInternalNightlyUpdate {
                     Write-Log (T 'Brave Nightly could not be closed; installation was cancelled.' 'Brave Nightly kapatılamadı; kurulum iptal edildi.') 'ERROR'
                     return $script:ExitCancelled
                 }
+                # The finally block reopens the browser only when this run
+                # closed it, so the flag records a completed termination rather
+                # than the mere fact that the browser was open at the start.
+                $braveWasTerminated = $true
             }
 
-            # The profile backup, the critical-file verification and the
-            # install assume that no Nightly process is running.
+            # The profile backup and the install assume that no Nightly
+            # process is running.
             if (-not (Assert-NightlyProcessesExited -ExePath $installed.ExePath)) {
                 return $script:ExitCancelled
             }
@@ -2243,22 +2277,10 @@ function Invoke-BraveInternalNightlyUpdate {
             $result = Install-NightlyPackage -InstallerPath $installerPath -Installed $installed -TargetVersion $available
             Write-Log ((T 'Update completed: ' 'Güncelleme tamamlandı: ') + $result.Installed.Version) 'OK'
             Write-Log (T 'Omaha records were not modified.' 'Omaha kayıtları değiştirilmedi.') 'INFO'
-            # The critical-file verification assumes no Nightly process is
-            # running, so wait for the processes to exit before measuring.
-            if (-not (Assert-NightlyProcessesExited -ExePath $installed.ExePath)) {
-                return $script:ExitCancelled
-            }
-            if ($criticalManifest) {
-                $criticalCheck = Test-NightlyCriticalFilesUnchanged -Manifest $criticalManifest
-                if ($criticalCheck.Verified) {
-                    Remove-NightlyCriticalBackup -Root (Get-NightlyCriticalBackupRoot)
-                } else {
-                    foreach ($problem in $criticalCheck.Problems) {
-                        Write-Log $problem 'WARN'
-                    }
-                    Write-Log ((T 'The critical profile files could not be proven unchanged; the temporary backup was kept for manual comparison at: ' 'Kritik profil dosyalarının değişmediği kanıtlanamadı; geçici yedek elle karşılaştırma için şu konumda tutuldu: ') + (Get-NightlyCriticalBackupRoot)) 'WARN'
-                }
-            }
+            # A browser that the installer started leaves the profile files open,
+            # so the check reports what it can prove instead of cancelling a
+            # successful update; see Complete-NightlyPostInstallVerification.
+            Complete-NightlyPostInstallVerification -ExePath $installed.ExePath -Manifest $criticalManifest
             Clear-NightlyCache
 
             if ($fullBackupDestination) {

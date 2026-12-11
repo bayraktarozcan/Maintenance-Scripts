@@ -219,15 +219,18 @@ no automatic update; a run starts only when the user runs the launcher.
     the target Brave version, the same install path, x64, the Nightly product
     identity and the same profile presence; otherwise the run exits `7`. A
     nonzero installer exit code is logged as a warning when the target version
-    is nonetheless installed, because the version check is the proof. Before
-   the critical-file comparison, the tool waits again for all Nightly
-   processes to exit; a process that is still running after a bounded wait
-   cancels the run. The six
-    critical profile files are then compared against their recorded SHA-256
+    is nonetheless installed, because the version check is the proof. The
+    Brave installer starts the browser itself once it finishes, so a running
+    Nightly is expected here and is never a failed update: the tool waits
+    briefly for a Nightly process that is still exiting, and when one is
+    running it reports that the critical files cannot be proven unchanged and
+    keeps the temporary copy. When no Nightly process is running, the six
+    critical profile files are compared against their recorded SHA-256
     values: when every file is proven unchanged (or still absent), the
     `Temp-Backup` folder is removed; otherwise each difference is reported as
     a warning and the temporary copy is kept at `Temp-Backup` for manual
-    comparison — nothing in the profile is restored or deleted.
+    comparison — nothing in the profile is restored or deleted. A completed
+    update exits `0` in both cases.
 11. **Cache cleanup**: after a completed run the verified installer is no
     longer needed, so the contents of
     `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` are removed. A
@@ -243,8 +246,10 @@ no automatic update; a run starts only when the user runs the launcher.
 13. **Restore**: when Nightly was running at the start of the run and was
     actually terminated, it is reopened after the operation, including after a
     failed or cancelled install, using the captured `--user-data-dir` when a
-    custom profile was detected. A restart failure is logged as a warning and
-    never turns a completed install into a failure.
+    custom profile was detected. When the installer already started the
+    browser, no second instance is started and the state is reported once. A
+    restart failure is logged as a warning and never turns a completed install
+    into a failure.
 
 Exit codes: `0` success/up to date, `1` environment or log, `2` cancelled,
 close consent declined or browser could not be closed, `3` network/version,
@@ -498,12 +503,18 @@ başlar.
     Brave sürümünü, aynı kurulum yolunu, x64 mimarisini, Nightly ürün
     kimliğini ve aynı profil varlığını bildirmelidir; aksi durum `7` ile
     çıkar. Hedef sürüm yine de kuruluysa sıfırdan farklı yükleyici çıkış kodu
-    uyarı olarak günlüğe yazılır, çünkü kanıt sürüm denetimidir. Bu karşılaştırmadan önce araç tekrar tüm Nightly süreçlerinin çıkmasını bekler; hâlâ çalışan bir süreç sınırlı bekleme sonrası koşuyu iptal eder. Ardından altı
-    kritik profil dosyası kaydedilen SHA-256 değerleriyle karşılaştırılır: her
-    dosyanın değişmediği (veya hâlâ olmadığı) kanıtlanırsa `Temp-Backup`
-    klasörü kaldırılır; aksi durumda her fark uyarı olarak bildirilir ve
-    geçici kopya elle karşılaştırma için `Temp-Backup` altında tutulur —
-    profilde hiçbir şey geri yüklenmez veya silinmez.
+    uyarı olarak günlüğe yazılır, çünkü kanıt sürüm denetimidir. Brave
+    yükleyicisi işini bitirince tarayıcıyı kendisi başlatır; bu yüzden
+    çalışan bir Nightly burada beklenen durumdur ve asla başarısız bir
+    güncelleme sayılmaz: araç çıkmak üzere olan bir Nightly süreci için kısa
+    süre bekler, bir süreç çalışıyorsa kritik dosyaların değişmediğinin
+    kanıtlanamadığını bildirir ve geçici kopyayı tutar. Nightly süreci
+    çalışmıyorsa altı kritik profil dosyası kaydedilen SHA-256 değerleriyle
+    karşılaştırılır: her dosyanın değişmediği (veya hâlâ olmadığı)
+    kanıtlanırsa `Temp-Backup` klasörü kaldırılır; aksi durumda her fark uyarı
+    olarak bildirilir ve geçici kopya elle karşılaştırma için `Temp-Backup`
+    altında tutulur — profilde hiçbir şey geri yüklenmez veya silinmez.
+    Tamamlanan güncelleme her iki durumda da `0` ile çıkar.
 11. **Önbellek temizliği**: tamamlanan koşudan sonra doğrulanmış kurulum
     paketine gerek kalmaz; `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache`
     klasörünün içeriği kaldırılır. İptal edilen veya başarısız bir koşu,
@@ -520,8 +531,9 @@ başlar.
 13. **Geri yükleme**: Nightly koşunun başında açıksa ve gerçekten
     sonlandırıldıysa, başarısız veya iptal edilen kurulum dahil işlemden sonra
     yeniden açılır; özel profil algılandıysa yakalanan `--user-data-dir` yolu
-    kullanılır. Yeniden açma hatası uyarı olarak günlüğe yazılır ve tamamlanmış
-    bir kurulumu başarısızlığa çevirmez.
+    kullanılır. Tarayıcıyı yükleyici zaten başlattıysa ikinci bir örnek
+    başlatılmaz ve durum bir kez bildirilir. Yeniden açma hatası uyarı olarak
+    günlüğe yazılır ve tamamlanmış bir kurulumu başarısızlığa çevirmez.
 
 Çıkış kodları: `0` başarı/güncel, `1` ortam veya günlük, `2` iptal, kapatma
 onayının reddi veya tarayıcının kapatılamaması, `3` ağ/sürüm, `4` GitHub
