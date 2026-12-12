@@ -70,15 +70,20 @@ echo.
 echo. >> "%LOG%"
 echo.
 echo. >> "%LOG%"
-rem Exempt Corsair iCUE from winget upgrades: its installer crashed with exit
-rem code 3221226525 (0xC000041D) in the September and November 2026 runs. A
-rem blocking pin makes --all skip it entirely; pin add is idempotent (exit 0
-rem when the pin already exists), so ensuring it here is safe on every run.
-echo ^> winget pin add Corsair.iCUE.5 --blocking (exempt: installer crash 0xC000041D)
->>"%LOG%" echo ^> winget pin add Corsair.iCUE.5 --blocking (exempt: installer crash 0xC000041D)
+rem Exempt the Corsair iCUE family from winget upgrades: the iCUE 5 installer
+rem crashed with exit code 3221226525 (0xC000041D) in the September and
+rem November 2026 runs. Each iCUE major is its own package Id (Corsair.iCUE.3,
+rem .4, .5 today), so a pin on .5 alone would miss a future major. Pin add
+rem only works for installed packages and exits 0 when the pin already
+rem exists, so ensure every plausible family Id here: the installed .5 stays
+rem visible in the log, the absent or future Ids are pinned silently and a
+rem manually installed future major is blocked before --all can attempt it.
+echo ^> winget pin add Corsair.iCUE.* --blocking (exempt: installer crash 0xC000041D)
+>>"%LOG%" echo ^> winget pin add Corsair.iCUE.* --blocking (exempt: installer crash 0xC000041D)
 winget pin add --id Corsair.iCUE.5 --exact --blocking > "%OUT%" 2>&1
 type "%OUT%"
 type "%OUT%" >> "%LOG%" 2>&1
+for %%V in (3 4 6 7 8 9) do winget pin add --id Corsair.iCUE.%%V --exact --blocking >nul 2>&1
 echo.
 echo. >> "%LOG%"
 echo ^> (2/2) winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements

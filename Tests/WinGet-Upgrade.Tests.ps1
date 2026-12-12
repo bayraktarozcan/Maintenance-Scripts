@@ -30,11 +30,25 @@ Describe 'WinGet-Upgrade static hygiene' {
         # already exists, so the check is safe on every run.
         $script:Text | Should -Match ([regex]::Escape('winget pin add --id Corsair.iCUE.5 --exact --blocking'))
         $script:Text | Should -Match '0xC000041D'
-        $script:Text | Should -Match '>>"%LOG%" echo \^> winget pin add Corsair\.iCUE\.5 --blocking'
+        $script:Text | Should -Match '>>"%LOG%" echo \^> winget pin add Corsair\.iCUE\.\* --blocking'
         $pin = $script:Text.IndexOf('winget pin add --id Corsair.iCUE.5 --exact --blocking')
         $upgrade = $script:Text.IndexOf('winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements > "%OUT%"')
         $pin | Should -BeGreaterThan 0
         $upgrade | Should -BeGreaterThan $pin
+    }
+
+    It 'Exempts the whole iCUE family, not only the .5 package Id' {
+        # Each iCUE major is its own package Id (Corsair.iCUE.3, .4, .5 today,
+        # measured in the winget source), so a pin on .5 alone misses a future
+        # major. Pin add only works for installed packages, so the family loop
+        # suppresses the not-installed errors and pins any future major that
+        # was installed manually, still before the upgrade step runs.
+        $loop = 'for %%V in (3 4 6 7 8 9) do winget pin add --id Corsair.iCUE.%%V --exact --blocking >nul 2>&1'
+        $script:Text | Should -Match ([regex]::Escape($loop))
+        $loopIndex = $script:Text.IndexOf($loop)
+        $upgrade = $script:Text.IndexOf('winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements > "%OUT%"')
+        $loopIndex | Should -BeGreaterThan 0
+        $upgrade | Should -BeGreaterThan $loopIndex
     }
 
     It 'Announces each network step before the winget command runs' {

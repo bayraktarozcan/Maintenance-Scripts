@@ -90,13 +90,15 @@ lines.
 - `Clear-DnsClientCache.bat` (1 step): `Clear-DnsClientCache`. It prints `Clear-DnsClientCache step finished.` after the cmdlet output and before the exit-code line, so a step with no output is still acknowledged.
 - `WinGet-Upgrade.bat` (2 steps): `winget source update`, then
   `winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements`.
-  Before step 2 it ensures a blocking winget pin on `Corsair.iCUE.5`
-  (`winget pin add --id Corsair.iCUE.5 --exact --blocking`, idempotent), so
-  `--all` never attempts the iCUE installer, which crashed with exit code
-  3221226525 (0xC000041D) in the September and November 2026 runs. To upgrade
-  iCUE again, remove the pin (`winget pin remove --id Corsair.iCUE.5`) and
-  delete the pin-ensure lines from the launcher. This script has network
-  activity (delegated to `winget`).
+  Before step 2 it ensures blocking winget pins on the Corsair iCUE family
+  (`Corsair.iCUE.5` visibly, the other plausible major Ids `.3`, `.4`, `.6`–`.9`
+  suppressed; pin add is idempotent and only works for installed packages), so
+  `--all` never attempts an iCUE installer. Each iCUE major is its own package
+  Id, so one pin cannot cover the next major; the iCUE 5 installer crashed
+  with exit code 3221226525 (0xC000041D) in the September and November 2026
+  runs. To upgrade iCUE again, remove its pin (`winget pin remove --id
+  Corsair.iCUE.<major>`) and delete the pin-ensure lines from the launcher.
+  This script has network activity (delegated to `winget`).
 - `Update-Components.bat` (launcher for `Tools/Update-Components.ps1`): resolves the PowerShell engine, sets up logging, forwards any arguments (including `-Check`), then calls the PS script which runs a two-phase update:
   1. **Detection phase**: checks `winget` for Python/Node.js runtime updates, `pip`/`npm` for package manager self-updates, `pip list --outdated --format=json` and `npm outdated -g --json` for global packages, `pipx --version` for pipx itself and `pipx list --json` + `pip index versions` for its managed packages. pipx and its packages are separate components; each outdated package is shown with both versions on its own line. Prints one live line per component and closes with a total.
   2. **Execution phase**: applies updates and prints one live line per planned component, then closes with a total. Runs entirely in user scope; never self-elevates. Supports `-Check` dry-run mode that shows the plan lines and total, then exits.
@@ -382,13 +384,16 @@ Türkçe satırlarda kalması kuralına bağlar.
 - `Clear-DnsClientCache.bat` (1 adım): `Clear-DnsClientCache`. Cmdlet çıktısından sonra, çıkış kodu satırından önce `Clear-DnsClientCache step finished.` satırını basar; çıktı üretilmeyen bir adım da görünür şekilde onaylanır.
 - `WinGet-Upgrade.bat` (2 adım): `winget source update`, sonra
   `winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements`.
-  İkinci adımdan önce `Corsair.iCUE.5` üzerinde engelleyici bir winget pini
-  (`winget pin add --id Corsair.iCUE.5 --exact --blocking`, yinelenebilir)
-  sağlar; böylece `--all` kurulumcusu Eylül ve Kasım 2026 koşularında
-  3221226525 (0xC000041D) çıkış koduyla çöken iCUE'yi hiç denemez. iCUE'yi
-  yeniden güncellemek için pini kaldırın (`winget pin remove --id
-  Corsair.iCUE.5`) ve başlatıcıdaki pin-sağlama satırlarını silin. Ağ
-  etkinliği olan betiklerden biridir (`winget`'e delege edilir).
+  İkinci adımdan önce Corsair iCUE ailesi üzerinde engelleyici winget
+  pinleri sağlar (`Corsair.iCUE.5` görünür biçimde, öteki olası ana sürüm
+  kimlikleri `.3`, `.4`, `.6`–`.9` bastırılmış olarak; pin add yinelenebilir
+  ve yalnızca kurulu paketlerde çalışır); böylece `--all` hiçbir iCUE
+  kurulumcusunu denemez. Her iCUE ana sürümü ayrı bir paket kimliğidir, tek
+  pin sonraki ana sürümü kapsayamaz; iCUE 5 kurulumcusu Eylül ve Kasım 2026
+  koşularında 3221226525 (0xC000041D) çıkış koduyla çökmüştür. iCUE'yi
+  yeniden güncellemek için pinini kaldırın (`winget pin remove --id
+  Corsair.iCUE.<ana-sürüm>`) ve başlatıcıdaki pin-sağlama satırlarını silin.
+  Ağ etkinliği olan betiklerden biridir (`winget`'e delege edilir).
 - `Update-Components.bat` (`Tools/Update-Components.ps1` başlatıcısı): PowerShell motorunu çözümler, günlüklemeyi kurar, bağımsız değişkenleri (`-Check` dâhil) iletir, PS betiğini çağırır. PS betiği iki aşamalı güncelleme çalıştırır:
   1. **Tespit aşaması**: Python/Node.js çalışma zamanı güncellemeleri için `winget list --id`, pip/npm için paket yöneticisi kendini-güncelleme, `pip list --outdated --format=json` ve `npm outdated -g --json` ile global paketler, pipx'in kendisi için `pipx --version`, yönettiği paketler için `pipx list --json` + `pip index versions`. pipx ve paketleri ayrı bileşenlerdir; eski her paket kendi satırında iki sürümüyle gösterilir. Her bileşen için tek canlı satır yazıp faz toplamıyla kapanır.
   2. **Yürütme aşaması**: Güncellemeleri uygular, planlanan her bileşen için tek canlı satır yazıp faz toplamıyla kapanır. Tamamen kullanıcı kapsamında koşur; asla kendini yükseltmez. `-Check` kuru çalıştırma (dry-run) modu bileşen satırlarını ve toplamı gösterip çıkar.
