@@ -606,6 +606,24 @@ function Get-PyLauncherVersion {
     return 'unknown'
 }
 
+function Get-PyLauncherUpdate {
+    # Read-only detection of a Python Launcher update through winget, the
+    # same source WinGet-Upgrade applies it from. Reporting only: this
+    # script never upgrades the launcher itself (WinGet-Upgrade owns it via
+    # --all), so a newer available version is named in the log instead of
+    # passing unnoticed. Returns the available version string or $null.
+    if (-not (Test-Command 'winget')) { return $null }
+    try {
+        $r = Invoke-WingetList -Arguments @('list', '--id', 'Python.Launcher', '--exact')
+        $row = @($r.Rows | Where-Object { (Get-WingetTableField $_ @('Id')) -eq 'Python.Launcher' }) | Select-Object -First 1
+        if ($row) {
+            $available = Get-WingetTableField $row @('Available', 'Mevcut')
+            if ($available) { return $available }
+        }
+    } catch { }
+    return $null
+}
+
 function Get-PipVersion {
     $out = py -m pip --version 2>&1
     $match = [System.Text.RegularExpressions.Regex]::Match($out, 'pip ([\d.]+)')
@@ -1107,6 +1125,10 @@ Write-Log (T ('Python Install Manager: version {0}; managed/registered runtimes:
 $pyRegistered = ($pyInventory | ForEach-Object { $_.ListToken }) -join ', '
 $pyLauncherVersion = Get-PyLauncherVersion
 Write-Log (T ('Python Launcher: version {0}; registered interpreters: {1}' -f $pyLauncherVersion, $pyRegistered) ('Python Launcher: sürüm {0}; kayıtlı yorumlayıcılar: {1}' -f $pyLauncherVersion, $pyRegistered)) 'INFO'
+$pyLauncherAvailable = Get-PyLauncherUpdate
+if ($pyLauncherAvailable -and (Compare-ToolVersion -Candidate $pyLauncherAvailable -Current $pyLauncherVersion) -eq 'Newer') {
+    Write-Log (T ('Python Launcher update available: {0} -> {1} (WinGet-Upgrade.bat applies it)' -f $pyLauncherVersion, $pyLauncherAvailable) ('Python Launcher güncellemesi mevcut: {0} -> {1} (WinGet-Upgrade.bat uygular)' -f $pyLauncherVersion, $pyLauncherAvailable)) 'WARN'
+}
 
 Write-Log "  - pip" 'INFO'
 

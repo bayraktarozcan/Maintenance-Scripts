@@ -950,12 +950,12 @@ Describe 'Update-Components Python inventory' {
         # it only reads through Invoke-NativeCapture and reports. The
         # existing thirteen-row collector is unchanged; non-default series
         # are named manual-only in the log line.
-        foreach ($name in @('ConvertFrom-PyLauncherList', 'Get-InterpreterPipAudit', 'Get-PyLauncherInventory', 'ConvertFrom-PyManagerList', 'Get-PyManagerInventory', 'Get-PythonManagerVersion', 'Get-PyLauncherVersion')) {
+        foreach ($name in @('ConvertFrom-PyLauncherList', 'Get-InterpreterPipAudit', 'Get-PyLauncherInventory', 'ConvertFrom-PyManagerList', 'Get-PyManagerInventory', 'Get-PythonManagerVersion', 'Get-PyLauncherVersion', 'Get-PyLauncherUpdate')) {
             $func = @($script:InventoryAst.FindAll({ param($n)
                 $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name
             }, $true))[0]
             $func | Should -Not -BeNullOrEmpty
-            if ($name -eq 'Get-PyLauncherInventory') {
+            if ($name -in @('Get-PyLauncherInventory', 'Get-PyLauncherUpdate')) {
                 $func.Extent.Text | Should -Not -Match 'Run-Command'
             }
         }
@@ -966,5 +966,16 @@ Describe 'Update-Components Python inventory' {
         $inventoryAt | Should -BeGreaterThan 0
         $pipAt | Should -BeGreaterThan $inventoryAt
         @([regex]::Matches($script:Text, "Component = '")).Count | Should -Be 26
+    }
+
+    It 'Detects a Python Launcher update without owning the upgrade' {
+        # Regression: WinGet-Upgrade applied Python.Launcher 3.15.2 -> 3.15.3
+        # on 2026-12-12 while Update-Components only reported the local
+        # launcher file version and never looked for an available update.
+        # Detection is read-only here; applying stays with WinGet-Upgrade.
+        $script:Text | Should -Match "'--id', 'Python.Launcher', '--exact'"
+        $script:Text | Should -Match 'Python Launcher update available'
+        $script:Text | Should -Match 'Compare-ToolVersion -Candidate \$pyLauncherAvailable -Current \$pyLauncherVersion'
+        $script:Text | Should -Not -Match "upgrade.+Python\.Launcher"
     }
 }
