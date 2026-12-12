@@ -30,3 +30,41 @@ Describe 'Pre-push gate invariants' {
         $text | Should -Match 'failed=1'
     }
 }
+
+Describe 'Pre-commit secret scan invariants' {
+    BeforeAll {
+        $script:PreCommit = Join-Path $script:RepoRoot '.githooks/pre-commit'
+        $script:PreCommitText = [IO.File]::ReadAllText($script:PreCommit)
+    }
+
+    It 'Keeps the tracked pre-commit hook' {
+        Test-Path -LiteralPath $script:PreCommit | Should -BeTrue
+    }
+
+    It 'Starts with the sh shebang and stays ASCII with LF endings' {
+        $bytes = [IO.File]::ReadAllBytes($script:PreCommit)
+        @($bytes | Where-Object { $_ -gt 127 }).Count | Should -Be 0
+        ($script:PreCommitText -split "`n")[0].TrimEnd("`r") | Should -BeExactly '#!/bin/sh'
+        $script:PreCommitText | Should -Not -Match "`r`n"
+    }
+
+    It 'Runs the mojibake staged check before the secret scan' {
+        $mojibakeAt = $script:PreCommitText.IndexOf('Check-Mojibake.ps1" -Files -Staged')
+        $gitleaksAt = $script:PreCommitText.IndexOf('gitleaks git --staged')
+        $mojibakeAt | Should -BeGreaterThan 0
+        $gitleaksAt | Should -BeGreaterThan $mojibakeAt
+    }
+
+    It 'Fails closed with the measured staged gitleaks mode' {
+        # Regression: the hook used the deprecated protect mode and only
+        # warned when gitleaks was missing, so a host without the binary
+        # committed unscanned. The staged git mode is the measured one; the
+        # dedicated pre-commit mode scanned 0 bytes and passed planted
+        # secrets, so it must never appear as a command here.
+        $script:PreCommitText | Should -Match 'gitleaks git --staged --redact=100 --exit-code 1 \.'
+        $script:PreCommitText | Should -Match 'gitleaks not found; secret scan cannot run, refusing the commit'
+        $script:PreCommitText | Should -Not -Match 'gitleaks\s+git\s+--pre-commit'
+        $script:PreCommitText | Should -Not -Match 'gitleaks protect'
+        $script:PreCommitText | Should -Not -Match 'secret scan skipped'
+    }
+}

@@ -22,6 +22,10 @@
 - Keep the log naming rule: `<Name>_<yyyyMMdd_HHmmss>.<ext>`.
 - When adding files, check `.gitignore` scope (log contents must stay out).
 
+### Local Hooks
+
+Run `powershell -NoProfile -File Tools/Install-Hooks.ps1` once per clone. It copies the tracked `.githooks/pre-commit` and `.githooks/pre-push` into `.git/hooks` (keeping a replaced hook as `.bak`) and removes a local `core.hooksPath` override that points at `.githooks`, so a global ggshield wrapper chains the local hook first and `ggshield secret scan ...` second. The pre-commit hook fails closed: without gitleaks it refuses the commit instead of skipping the scan. `-Check` verifies the installed hooks byte-for-byte without changing anything.
+
 ### Commit Message
 
 English, imperative mood, [Conventional Commits](https://www.conventionalcommits.org/) type prefix, short subject + bullet body. Every commit must have both a subject line and bullet details, no empty commits. Types: `feat:` (feature), `fix:` (bug fix), `docs:` (docs only), `style:` (formatting), `refactor:` (no behavior change), `perf:` (performance), `test:` (tests), `build:` (build/deps), `ci:` (CI), `chore:` (maintenance), `revert:` (revert):
@@ -56,6 +60,10 @@ feat: add dry-run mode to cleanup script
 - `Invoke-Pester ./Tests` koşulmalı — tüm testler geçmeli.
 - Log adlandırma kuralı korunmalı: `<Ad>_<yyyyMMdd_HHmmss>.<uzantı>`.
 - Yeni dosya ekleniyorsa `.gitignore` kapsamı kontrol edilmeli (günlük içerikleri repoya girmemeli).
+
+### Yerel Kancalar
+
+Her klonda bir kez `powershell -NoProfile -File Tools/Install-Hooks.ps1` çalıştırın. İzlenen `.githooks/pre-commit` ve `.githooks/pre-push` dosyalarını `.git/hooks` içine kopyalar (değiştirilen kanca `.bak` olarak saklanır) ve `.githooks` klasörünü gösteren yerel bir `core.hooksPath` geçersizleştirmesini kaldırır; böylece global ggshield sarmalayıcısı yerel kancayı önce, `ggshield secret scan ...` komutunu ikinci çalıştırır. Ön-commit kancası güvenli kapanışlıdır: gitleaks yoksa taramayı atlayıp geçmek yerine commit'i reddeder. `-Check`, kurulu kancaları hiçbir şeyi değiştirmeden bayt bayt doğrular.
 
 ### Commit Mesajı
 
