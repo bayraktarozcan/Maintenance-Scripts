@@ -514,6 +514,46 @@ Describe 'Update-Components logging and structure' {
         $script:Text | Should -Match 'Get-Date -Format'
     }
 
+    It 'Writes a phase separator as a genuinely blank line' {
+        # Regression: Write-Log "" produced "[22:05:06] " in the log, so a
+        # phase separator read as a timestamped entry with a trailing space.
+        $tokens = $null; $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($script:Text, [ref]$tokens, [ref]$errors)
+        $fn = @($ast.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Write-Log'
+        }, $true))[0]
+        $fn | Should -Not -BeNullOrEmpty
+        Invoke-Expression $fn.Extent.Text
+        $savedLog = $script:LogFile
+        $savedEncoding = $script:LogEncoding
+        $savedHost = Get-Item -Path 'Function:\Write-Host' -ErrorAction SilentlyContinue
+        try {
+            # Keep the test output quiet; only the log file is under test.
+            function Write-Host { param([Parameter(ValueFromRemainingArguments = $true)]$Rest) }
+            $script:LogFile = Join-Path $TestDrive 'separator.log'
+            $script:LogEncoding = New-Object System.Text.UTF8Encoding -ArgumentList $false
+            [System.IO.File]::WriteAllText($script:LogFile, '', $script:LogEncoding)
+            Write-Log ''
+            Write-Log 'next'
+            $lines = [System.IO.File]::ReadAllLines($script:LogFile)
+            $lines.Count | Should -Be 2
+            $lines[0] | Should -BeExactly ''
+            $lines[1] | Should -Match '^\[\d{2}:\d{2}:\d{2}\] next$'
+        } finally {
+            $script:LogFile = $savedLog
+            $script:LogEncoding = $savedEncoding
+            Remove-Item 'Function:\Write-Log' -ErrorAction SilentlyContinue
+            if ($null -ne $savedHost) { Set-Item -Path 'Function:\Write-Host' -Value $savedHost.ScriptBlock -Force }
+            else { Remove-Item 'Function:\Write-Host' -ErrorAction SilentlyContinue }
+        }
+    }
+
+    It 'Uses one ASCII arrow for version ranges' {
+        # The same upgrade was rendered as "1.2->1.3" in an item line and
+        # "1.2→1.3" in the row detail next to it.
+        $script:Text | Should -Not -Match '→'
+    }
+
     It 'Mirrors each rendered line to the launcher log file' {
         $script:Text | Should -Match '\[string\]\$LogPath'
         $script:Text | Should -Match '\[System\.IO\.File\]::AppendAllText'
@@ -985,6 +1025,15 @@ Describe 'Update-Components Python inventory' {
         $script:Text | Should -Match 'Python Launcher update available'
         $script:Text | Should -Match 'Compare-ToolVersion -Candidate \$pyLauncherAvailable -Current \$pyLauncherVersion'
         $script:Text | Should -Not -Match "upgrade.+Python\.Launcher"
+    }
+
+    It 'Indents the inventory diagnostics with the component rows they describe' {
+        # The section prints its rows at four spaces under "  - Python". The
+        # inventory diagnostics started at column 0 and cut the section in two.
+        foreach ($label in @('Python inventory:', 'Python Install Manager:', 'Python Launcher:', 'Python Launcher update available:')) {
+            $script:Text | Should -Match ("T \('    " + [regex]::Escape($label))
+        }
+        $script:Text | Should -Not -Match "(?m)^Write-Log \(T \('Python "
     }
 
     It 'Counts a pip outdated list as one array on both engines' {

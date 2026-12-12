@@ -145,9 +145,13 @@ function Write-Log {
     $timestamp = Get-Date -Format 'HH:mm:ss'
 
     # The log keeps the established plain-text shape: [time] message for
-    # normal lines, [time] [LEVEL] message for warnings and errors.
+    # normal lines, [time] [LEVEL] message for warnings and errors. A blank
+    # message is a phase separator, so it stays a blank line instead of
+    # entering the log as a timestamp with a trailing space.
     $tagLevel = ($Level -eq 'WARN' -or $Level -eq 'ERROR')
-    $line = if ($tagLevel) { "[$timestamp] [$Level] $Message" } else { "[$timestamp] $Message" }
+    $line = if ([string]::IsNullOrWhiteSpace($Message)) { '' }
+            elseif ($tagLevel) { "[$timestamp] [$Level] $Message" }
+            else { "[$timestamp] $Message" }
 
     $color = switch ($Level) {
         'DEBUG'  { 'DarkGray' }
@@ -1171,18 +1175,18 @@ $pyInventory = Get-PyLauncherInventory
 foreach ($pyItem in $pyInventory) {
     $pyRole = if ($pyItem.IsDefault) { T 'default' 'varsayılan' } else { T 'non-default, manual only' 'varsayılan değil, yalnızca elle' }
     $pyOutdatedText = Format-PipOutdatedCount -IsDefault:$pyItem.IsDefault -Count $pyItem.PipOutdatedCount
-    Write-Log (T ('Python inventory: {0} ({1}) version {2}; pip {3}; outdated pip packages: {4}' -f $pyItem.ListToken, $pyRole, $pyItem.Version, $pyItem.PipVersion, $pyOutdatedText) ('Python envanteri: {0} ({1}) sürüm {2}; pip {3}; eski pip paketleri: {4}' -f $pyItem.ListToken, $pyRole, $pyItem.Version, $pyItem.PipVersion, $pyOutdatedText)) 'INFO'
+    Write-Log (T ('    Python inventory: {0} ({1}) version {2}; pip {3}; outdated pip packages: {4}' -f $pyItem.ListToken, $pyRole, $pyItem.Version, $pyItem.PipVersion, $pyOutdatedText) ('    Python envanteri: {0} ({1}) sürüm {2}; pip {3}; eski pip paketleri: {4}' -f $pyItem.ListToken, $pyRole, $pyItem.Version, $pyItem.PipVersion, $pyOutdatedText)) 'INFO'
 }
 $pyManagerRuntimes = Get-PyManagerInventory
 $pyManagerTags = if ($pyManagerRuntimes.Count -gt 0) { ($pyManagerRuntimes | ForEach-Object { '{0} ({1})' -f $_.Tag, $_.Version }) -join ', ' } else { T 'none detected' 'algılanmadı' }
 $pyManagerVersion = Get-PythonManagerVersion
-Write-Log (T ('Python Install Manager: version {0}; managed/registered runtimes: {1}' -f $pyManagerVersion, $pyManagerTags) ('Python Install Manager: sürüm {0}; yönetilen/kayıtlı çalışma zamanları: {1}' -f $pyManagerVersion, $pyManagerTags)) 'INFO'
+Write-Log (T ('    Python Install Manager: version {0}; managed/registered runtimes: {1}' -f $pyManagerVersion, $pyManagerTags) ('    Python Install Manager: sürüm {0}; yönetilen/kayıtlı çalışma zamanları: {1}' -f $pyManagerVersion, $pyManagerTags)) 'INFO'
 $pyRegistered = ($pyInventory | ForEach-Object { $_.ListToken }) -join ', '
 $pyLauncherVersion = Get-PyLauncherVersion
-Write-Log (T ('Python Launcher: version {0}; registered interpreters: {1}' -f $pyLauncherVersion, $pyRegistered) ('Python Launcher: sürüm {0}; kayıtlı yorumlayıcılar: {1}' -f $pyLauncherVersion, $pyRegistered)) 'INFO'
+Write-Log (T ('    Python Launcher: version {0}; registered interpreters: {1}' -f $pyLauncherVersion, $pyRegistered) ('    Python Launcher: sürüm {0}; kayıtlı yorumlayıcılar: {1}' -f $pyLauncherVersion, $pyRegistered)) 'INFO'
 $pyLauncherAvailable = Get-PyLauncherUpdate
 if ($pyLauncherAvailable -and (Compare-ToolVersion -Candidate $pyLauncherAvailable -Current $pyLauncherVersion) -eq 'Newer') {
-    Write-Log (T ('Python Launcher update available: {0} -> {1} (WinGet-Upgrade.bat applies it)' -f $pyLauncherVersion, $pyLauncherAvailable) ('Python Launcher güncellemesi mevcut: {0} -> {1} (WinGet-Upgrade.bat uygular)' -f $pyLauncherVersion, $pyLauncherAvailable)) 'WARN'
+    Write-Log (T ('    Python Launcher update available: {0} -> {1} (WinGet-Upgrade.bat applies it)' -f $pyLauncherVersion, $pyLauncherAvailable) ('    Python Launcher güncellemesi mevcut: {0} -> {1} (WinGet-Upgrade.bat uygular)' -f $pyLauncherVersion, $pyLauncherAvailable)) 'WARN'
 }
 
 Write-Log "  - pip" 'INFO'
@@ -1234,7 +1238,7 @@ if (Test-Command 'py') {
         # up-to-date result, so it is planned as Unknown and named.
         Set-Plan 'pip packages' 'Unknown' '' '' (T 'outdated list could not be read' 'eski paket listesi okunamadı')
     } elseif ($outdated.Count -gt 0) {
-        $details = ($outdated | ForEach-Object { "$($_.name) $($_.version)→$($_.latest_version)" }) -join ', '
+        $details = ($outdated | ForEach-Object { "$($_.name) $($_.version) -> $($_.latest_version)" }) -join ', '
         $countLabel = T ('{0} package(s)' -f $outdated.Count) ('{0} paket' -f $outdated.Count)
         Set-Plan 'pip packages' 'Update available' $countLabel $countLabel $details
         $planRow = $script:Plan | Where-Object { $_.Component -eq 'pip packages' }
@@ -1354,7 +1358,7 @@ if (Test-Command 'npm') {
 if (Test-Command 'npm') {
     $npmOutdated = Get-NpmOutdatedGlobal
     if ($npmOutdated -and $npmOutdated.Count -gt 0) {
-        $details = ($npmOutdated | ForEach-Object { "$($_.name) $($_.current)→$($_.latest)" }) -join ', '
+        $details = ($npmOutdated | ForEach-Object { "$($_.name) $($_.current) -> $($_.latest)" }) -join ', '
         $countLabel = T ('{0} package(s)' -f $npmOutdated.Count) ('{0} paket' -f $npmOutdated.Count)
         Set-Plan 'npm packages' 'Update available' $countLabel $countLabel $details
         $planRow = $script:Plan | Where-Object { $_.Component -eq 'npm packages' }
@@ -1525,7 +1529,7 @@ if ($pipPkgRow.Action -eq 'Update available') {
             Write-Log (T ('Upgrading {0} ({1} -> {2})...' -f $name, $fromVer, $toVer) ('{0} yükseltiliyor ({1} -> {2})...' -f $name, $fromVer, $toVer)) 'STEP'
             $commandExit = Run-Command 'py' @('-m', 'pip', 'install', '--upgrade', $name) ((T 'pip upgrade' 'pip yükseltmesi') + " $name")
             if ($commandExit -eq 0) {
-                $pipPkgDetails += "$name $fromVer→$toVer"
+                $pipPkgDetails += "$name $fromVer -> $toVer"
             } else {
                 $pipPkgDetails += ('{0} {1}' -f $name, (T 'FAILED' 'BAŞARISIZ'))
                 $pipPkgFailed = $true
@@ -1669,13 +1673,13 @@ if ($npmPkgRow.Action -eq 'Update available') {
             if (-not $name -or -not $toVer) { continue }
             Write-Log (T ('Upgrading {0} ({1} -> {2})...' -f $name, $fromVer, $toVer) ('{0} yükseltiliyor ({1} -> {2})...' -f $name, $fromVer, $toVer)) 'STEP'
             $commandExit = Run-Command 'npm' @('install', '--global', "$name@$toVer", "--allow-scripts=$name") ((T 'npm upgrade' 'npm yükseltmesi') + " $name")
-            if ($commandExit -eq 0) { $npmPkgDetails += "$name $fromVer→$toVer" }
+            if ($commandExit -eq 0) { $npmPkgDetails += "$name $fromVer -> $toVer" }
             else { $npmPkgDetails += ('{0} {1}' -f $name, (T 'FAILED' 'BAŞARISIZ')); $npmPkgFailed = $true; $script:OverallFailed = $true }
         }
     }
     $npmAfterList = Get-NpmOutdatedGlobal
     $npmAfterCount = if ($npmAfterList) { @($npmAfterList).Count } else { 0 }
-    $afterDetails = if ($npmAfterCount -gt 0) { ($npmAfterList | ForEach-Object { "$($_.name) $($_.current)→$($_.latest)" }) -join ', ' } else { ($npmPkgDetails -join ', ') }
+    $afterDetails = if ($npmAfterCount -gt 0) { ($npmAfterList | ForEach-Object { "$($_.name) $($_.current) -> $($_.latest)" }) -join ', ' } else { ($npmPkgDetails -join ', ') }
     if ($npmAfterCount -eq 0 -and -not $npmPkgFailed) {
         Set-Result 'npm packages' 'Updated' "$($npmPkgRow.Current)" (T '0 packages' '0 paket') $afterDetails
     } elseif ($npmAfterCount -gt 0) {

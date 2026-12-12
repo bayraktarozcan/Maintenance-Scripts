@@ -10,6 +10,9 @@
 
 ### Unreleased
 
+**Changed:**
+- `Tools/Update-Components.ps1` and `Scripts/Update-Components.bat` — the log layout is consistent now. Phase separators are true blank lines instead of timestamped lines carrying a trailing space, the Python inventory, Install Manager and Launcher diagnostics sit at the same indent as the component rows they describe, version ranges use one ASCII arrow everywhere, and the launcher writes its blank lines and the `> Update-Components.ps1` header without the stray space cmd left in the file.
+
 **Fixed:**
 - `Tools/Update-Components.ps1` — a completed run no longer ends with exit code `1` because of pipx. `py -m pipx upgrade pipx` needs a pipx-managed pipx venv and failed on every host where pipx is a plain pip package (the documented `py -m pip install pipx` setup) after the pip packages step had already upgraded it; five logs from 28 November to 12 December 2026 recorded a finished upgrade with `Exit code: 1`. pipx is now upgraded by the manager that installed it: the mode is read from `pipx list --json` (a venv named `pipx`) versus `pip show pipx`, the installed version is re-read before any command runs so an already-reached target is reported once without a second command, and an undetermined mode fails the row instead of guessing.
 - `Tools/Update-Components.ps1` — a package-manager warning on stderr no longer marks a successful command as failed. Windows PowerShell 5.1 raised native stderr lines as terminating errors under `ErrorActionPreference=Stop`, so pip's `The script pipx.exe is installed ... which is not on PATH` warning produced `pipx: Error` although pipx had reached `1.21.1` and pip had exited `0`. `Run-Command` now runs native calls through `Invoke-NativeCapture`, which relaxes the preference around the child call only, trusts `$LASTEXITCODE`, and reports every non-empty output line instead of only the first, so a truncated message no longer hides the real cause.
@@ -201,6 +204,9 @@ First release: personal Windows maintenance script collection.
 ## Türkçe
 
 ### Unreleased
+
+**Değişen:**
+- `Tools/Update-Components.ps1` ve `Scripts/Update-Components.bat` — günlük düzeni artık tutarlı. Aşama ayırıcıları, sonunda boşluk taşıyan zaman damgalı satırlar yerine gerçek boş satır; Python envanteri, Install Manager ve Launcher tanılama satırları anlattıkları bileşen satırlarıyla aynı girintide; sürüm aralıkları her yerde tek bir ASCII ok kullanıyor; başlatıcı boş satırlarını ve `> Update-Components.ps1` başlığını cmd'nin dosyada bıraktığı fazladan boşluk olmadan yazıyor.
 
 **Düzeltilen:**
 - `Tools/Update-Components.ps1` — tamamlanan koşu artık pipx yüzünden `1` çıkış koduyla bitmiyor. `py -m pipx upgrade pipx`, pipx'in kendi yönettiği bir sanal ortam ister ve pipx'in düz pip paketi olduğu (belgelenen `py -m pip install pipx` kurulumu) her makinede, pip paketleri adımı pipx'i zaten yükselttikten sonra başarısız oluyordu; 28 Kasım – 12 Aralık 2026 arasındaki beş günlük tamamlanmış bir yükseltmeyi `Exit code: 1` ile kaydetti. pipx'i artık onu kuran yönetici güncelliyor: kurulum biçimi `pipx list --json` (adı `pipx` olan sanal ortam) ile `pip show pipx` çıktısından okunur, herhangi bir komut çalışmadan önce yüklü sürüm yeniden okunur; böylece ulaşılmış hedef ikinci bir komut olmadan bir kez bildirilir ve belirlenemeyen biçim tahmin yerine satırı başarısız işaretler.

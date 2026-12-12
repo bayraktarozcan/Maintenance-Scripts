@@ -34,6 +34,19 @@ Describe 'Update-Components.bat log skeleton' {
         $script:Text | Should -Match '0xEF,0xBB,0xBF'
     }
 
+    It 'Writes its separator lines without a stray space' {
+        # Regression: `echo. >> "%LOG%"` passed the space before the redirect
+        # to echo, so every separator line in the log held a single space.
+        @($script:Lines | Where-Object { $_ -match '^echo\.\s*>>' }).Count | Should -Be 0
+        @($script:Lines | Where-Object { $_ -eq '>>"%LOG%" echo.' }).Count | Should -BeGreaterThan 0
+    }
+
+    It 'Echoes the command header without a trailing space' {
+        # Without arguments the old line ended in a space and the log kept it.
+        $script:Text | Should -Match '(?m)^set "RUNARGS=%\*"$'
+        $script:Text | Should -Match '(?m)^>>"%LOG%" echo \^> Update-Components\.ps1%RUNARGS%$'
+    }
+
     It 'Forwards arguments to Tools/Update-Components.ps1' {
         $script:Text | Should -Match 'Tools\\Update-Components\.ps1'
         $script:Text | Should -Match '-File "%SCRIPT%" -LogPath "%LOG%" %\*'
