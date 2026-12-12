@@ -10,6 +10,9 @@
 
 ### Unreleased
 
+**Added:**
+- `Tools/Update-Components.ps1` — PSScriptAnalyzer is now a checked component beside Pester: phase 1 compares the installed version with the PSGallery latest and phase 2 updates an outdated module with `Update-Module`. It was the one installed developer tool no updater covered (Git and shellcheck already ride the winget channel via `WinGet-Upgrade.bat`, and the gate and CI do not invoke the analyzer), so its row keeps the editor-side lint tool current.
+
 **Changed:**
 - `Tools/Update-Components.ps1` and `Scripts/Update-Components.bat` — the log layout is consistent now. Phase separators are true blank lines instead of timestamped lines carrying a trailing space, the Python inventory, Install Manager and Launcher diagnostics sit at the same indent as the component rows they describe, version ranges use one ASCII arrow everywhere, and the launcher writes its blank lines and the `> Update-Components.ps1` header without the stray space cmd left in the file.
 - `Tools/Update-Components.ps1` — a line wider than the console window wraps with a hanging indent that resumes under the message it continues, so a wrapped detail reads as that line's continuation instead of a new record at column 0 (measured on a 120-column window: the 126-character Python inventory line now breaks after 119 columns and resumes 15 columns in, under the message). The log keeps the single unwrapped record, and a redirected stream is not wrapped at all, so nothing depends on a window width that only the console has.
@@ -206,6 +209,9 @@ First release: personal Windows maintenance script collection.
 ## Türkçe
 
 ### Unreleased
+
+**Eklendi:**
+- `Tools/Update-Components.ps1` — PSScriptAnalyzer artık Pester'ın yanında denetlenen bir bileşen: faz 1 kurulu sürüm ile PSGallery en güncelini karşılaştırıyor, faz 2 eski modülü `Update-Module` ile güncelliyor. Kurulu geliştirici araçlarından hiçbir güncelleyicinin kapsamadığı tek kalem oydu (Git ve shellcheck zaten `WinGet-Upgrade.bat` üzerinden winget kanalında; kapı ve CI analiz aracını çağırmıyor), bu satır editör tarafı lint aracını güncel tutuyor.
 
 **Değişen:**
 - `Tools/Update-Components.ps1` ve `Scripts/Update-Components.bat` — günlük düzeni artık tutarlı. Aşama ayırıcıları, sonunda boşluk taşıyan zaman damgalı satırlar yerine gerçek boş satır; Python envanteri, Install Manager ve Launcher tanılama satırları anlattıkları bileşen satırlarıyla aynı girintide; sürüm aralıkları her yerde tek bir ASCII ok kullanıyor; başlatıcı boş satırlarını ve `> Update-Components.ps1` başlığını cmd'nin dosyada bıraktığı fazladan boşluk olmadan yazıyor.

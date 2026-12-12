@@ -220,6 +220,19 @@ Describe 'Update-Components host tools' {
         $script:Text | Should -Match "Set-Plan 'Pester'"
     }
 
+    It 'Covers PSScriptAnalyzer as a PSGallery module row like Pester' {
+        # PSScriptAnalyzer was the one installed developer tool that no
+        # updater covered: winget does not know the module and the gate
+        # does not invoke it. Its row mirrors the Pester pattern exactly
+        # (ListAvailable current, Find-Module latest, Update-Module apply).
+        @([regex]::Matches($script:Text, "Component = 'PSScriptAnalyzer';")).Count | Should -Be 2
+        $script:Text | Should -Match 'Get-Module -ListAvailable PSScriptAnalyzer'
+        $script:Text | Should -Match 'Find-Module PSScriptAnalyzer'
+        $script:Text | Should -Match "Set-Plan 'PSScriptAnalyzer'"
+        $script:Text | Should -Match 'Update-Module PSScriptAnalyzer -Force'
+        $script:Text | Should -Match "Set-Result 'PSScriptAnalyzer'"
+    }
+
     It 'Compares versions numerically instead of as raw strings' {
         $script:Text | Should -Match 'function Compare-ToolVersion'
         $script:Text | Should -Not -Match 'Available\s+-ne\s+\$'
@@ -1064,7 +1077,7 @@ Describe 'Update-Components Python inventory' {
     It 'Keeps the inventory read-only and ahead of the pip section' {
         # The audit must never update, install or repoint any interpreter:
         # it only reads through Invoke-NativeCapture and reports. The
-        # existing thirteen-row collector is unchanged; non-default series
+        # existing fourteen-row collector is unchanged; non-default series
         # are named manual-only in the log line.
         foreach ($name in @('ConvertFrom-PyLauncherList', 'ConvertFrom-PipOutdatedJson', 'Get-InterpreterPipAudit', 'Format-PipOutdatedCount', 'Get-PyLauncherInventory', 'ConvertFrom-PyManagerList', 'Get-PyManagerInventory', 'Get-PythonManagerVersion', 'Get-PyLauncherVersion', 'Get-PyLauncherUpdate')) {
             $func = @($script:InventoryAst.FindAll({ param($n)
@@ -1086,7 +1099,7 @@ Describe 'Update-Components Python inventory' {
         $blockStart = $script:Text.IndexOf('# --- Python inventory')
         $blockStart | Should -BeGreaterThan 0
         $script:Text.Substring($blockStart, $pipAt - $blockStart) | Should -Not -Match 'Run-Command'
-        @([regex]::Matches($script:Text, "Component = '")).Count | Should -Be 26
+        @([regex]::Matches($script:Text, "Component = '")).Count | Should -Be 28
     }
 
     It 'Detects a Python Launcher update without owning the upgrade' {

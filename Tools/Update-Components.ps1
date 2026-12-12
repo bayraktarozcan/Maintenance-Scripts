@@ -115,6 +115,7 @@ $script:Plan = @(
     @{ Component = 'lychee';             Action = 'Skip';    Current = ''; Target = ''; Details = '' }
     @{ Component = 'PowerShell 7';       Action = 'Skip';    Current = ''; Target = ''; Details = '' }
     @{ Component = 'Pester';             Action = 'Skip';    Current = ''; Target = ''; Details = '' }
+    @{ Component = 'PSScriptAnalyzer';   Action = 'Skip';    Current = ''; Target = ''; Details = '' }
 )
 
 # Result collector (what WAS updated - execution phase)
@@ -132,6 +133,7 @@ $script:Result = @(
     @{ Component = 'lychee';             Status = 'Skipped'; Before = ''; After = ''; Details = '' }
     @{ Component = 'PowerShell 7';       Status = 'Skipped'; Before = ''; After = ''; Details = '' }
     @{ Component = 'Pester';             Status = 'Skipped'; Before = ''; After = ''; Details = '' }
+    @{ Component = 'PSScriptAnalyzer';   Status = 'Skipped'; Before = ''; After = ''; Details = '' }
 )
 
 # Single source of truth for the collector shape. Derived once, before any
@@ -1491,6 +1493,23 @@ if (Test-Command 'pwsh') {
     Set-Plan 'Pester' 'Skipped' '' '' (T 'pwsh not found' 'pwsh bulunamadı')
 }
 
+# --- PSScriptAnalyzer (PowerShell module, latest from PSGallery) ---
+Write-Log "  - PSScriptAnalyzer (PSGallery)" 'INFO'
+if (Test-Command 'pwsh') {
+    $scriptAnalyzerCur = (& pwsh -NoProfile -Command "(Get-Module -ListAvailable PSScriptAnalyzer | Sort-Object Version -Descending | Select-Object -First 1).Version.ToString()" 2>&1 | Out-String).Trim()
+    if (-not $scriptAnalyzerCur) { $scriptAnalyzerCur = T 'not installed' 'kurulu değil' }
+    $scriptAnalyzerLatest = (& pwsh -NoProfile -Command "(Find-Module PSScriptAnalyzer -ErrorAction SilentlyContinue).Version.ToString()" 2>&1 | Out-String).Trim()
+    if ($scriptAnalyzerLatest -and $scriptAnalyzerLatest -ne $scriptAnalyzerCur) {
+        Set-Plan 'PSScriptAnalyzer' 'Update available' $scriptAnalyzerCur $scriptAnalyzerLatest (T 'PSGallery latest' 'PSGallery en son sürüm')
+    } elseif ($scriptAnalyzerLatest) {
+        Set-Plan 'PSScriptAnalyzer' 'Up to date' $scriptAnalyzerCur $scriptAnalyzerCur (T 'PSGallery latest' 'PSGallery en son sürüm')
+    } else {
+        Set-Plan 'PSScriptAnalyzer' 'Unknown' $scriptAnalyzerCur '' (T 'PSGallery lookup failed' 'PSGallery sorgusu başarısız')
+    }
+} else {
+    Set-Plan 'PSScriptAnalyzer' 'Skipped' '' '' (T 'pwsh not found' 'pwsh bulunamadı')
+}
+
 # Close phase 1 with the total; per-component lines were already streamed.
 Show-PhaseOneTotals
 
@@ -1781,6 +1800,21 @@ if ($pesterRow.Action -eq 'Update available') {
     }
 } else {
     Set-Result 'Pester' $pesterRow.Action $pesterRow.Current $pesterRow.Current $pesterRow.Details
+}
+
+# --- PSScriptAnalyzer (Update-Module to latest) ---
+$scriptAnalyzerRow = $script:Plan | Where-Object { $_.Component -eq 'PSScriptAnalyzer' }
+if ($scriptAnalyzerRow.Action -eq 'Update available') {
+    Write-Log (T 'Updating PSScriptAnalyzer to latest from PSGallery...' 'PSScriptAnalyzer PSGallery üzerinden en son sürüme güncelleniyor...') 'STEP'
+    $scriptAnalyzerUpgrade = Run-Command 'pwsh' @('-NoProfile', '-Command', 'Update-Module PSScriptAnalyzer -Force -ErrorAction Stop') 'PSScriptAnalyzer Update-Module'
+    if ($scriptAnalyzerUpgrade -eq 0) {
+        Set-Result 'PSScriptAnalyzer' 'Updated' $scriptAnalyzerRow.Current $scriptAnalyzerRow.Target
+    } else {
+        Set-Result 'PSScriptAnalyzer' 'Error' $scriptAnalyzerRow.Current '' (T 'Update-Module failed' 'Update-Module başarısız')
+        $script:OverallFailed = $true
+    }
+} else {
+    Set-Result 'PSScriptAnalyzer' $scriptAnalyzerRow.Action $scriptAnalyzerRow.Current $scriptAnalyzerRow.Current $scriptAnalyzerRow.Details
 }
 
 # ============================================================
