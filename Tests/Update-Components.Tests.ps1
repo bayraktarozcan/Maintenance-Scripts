@@ -22,6 +22,19 @@ BeforeAll {
     # default; the nonexistent config below keeps every assertion on English.
     . (Join-Path $PSScriptRoot '..\Scripts\Get-ProjectText.ps1')
     $script:ProjectTextConfigPath = Join-Path $PSScriptRoot 'no-such-language-config.ini'
+
+    # Load the shipped console formatter and log writer, so the runtime
+    # assertions below exercise the real code without running the script.
+    $sourceTokens = $null
+    $sourceErrors = $null
+    $sourceAst = [System.Management.Automation.Language.Parser]::ParseInput($script:Text, [ref]$sourceTokens, [ref]$sourceErrors)
+    foreach ($functionName in @('Write-Log', 'Format-ConsoleLine', 'Get-ConsoleWidth')) {
+        $sourceFunction = @($sourceAst.FindAll({ param($node)
+            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName
+        }, $true))[0]
+        $sourceFunction | Should -Not -BeNullOrEmpty
+        . ([scriptblock]::Create($sourceFunction.Extent.Text))
+    }
 }
 
 Describe 'Update-Components static hygiene' {
@@ -543,6 +556,66 @@ Describe 'Update-Components logging and structure' {
             $script:LogFile = $savedLog
             $script:LogEncoding = $savedEncoding
             Remove-Item 'Function:\Write-Log' -ErrorAction SilentlyContinue
+            if ($null -ne $savedHost) { Set-Item -Path 'Function:\Write-Host' -Value $savedHost.ScriptBlock -Force }
+            else { Remove-Item 'Function:\Write-Host' -ErrorAction SilentlyContinue }
+        }
+    }
+
+    It 'Wraps a long console line with a hanging indent' {
+        # Regression (measured on a 120-column console): the 126-character
+        # inventory line wrapped at the window edge and continued at column 0,
+        # so the continuation read as a new record. It now resumes under the
+        # message it continues, at the prefix plus the message's own indent.
+        $script:Text | Should -Match 'IsOutputRedirected'
+        $prefix = '[12:00:00] '
+        $message = '    Python inventory: -V:3.15 (default) version 3.15.3; pip 26.3.1; outdated pip packages: (see pip packages below)'
+        $out = @(Format-ConsoleLine -Prefix $prefix -Message $message -Width 80)
+        $out.Count | Should -BeGreaterThan 1
+        $out[0] | Should -Match ('^' + [regex]::Escape($prefix) + '    Python inventory:')
+        @($out | Where-Object { $_.Length -gt 79 }).Count | Should -Be 0
+        for ($i = 1; $i -lt $out.Count; $i++) {
+            $out[$i] | Should -Match '^ {15}\S'
+        }
+        # The wrap loses no text, and a line that already fits is untouched.
+        (($out -join ' ') -replace '\s+', ' ').Trim() | Should -BeExactly ((($prefix + $message) -replace '\s+', ' ').Trim())
+        $single = @(Format-ConsoleLine -Prefix $prefix -Message 'next' -Width 80)
+        $single.Count | Should -Be 1
+        $single[0] | Should -BeExactly ($prefix + 'next')
+    }
+
+    It 'Wraps the console line but keeps one record in the log' {
+        # A fixed 40-column window keeps the assertion independent of where the
+        # suite runs; the log must still hold the single unwrapped record.
+        $savedLog = $script:LogFile
+        $savedEncoding = $script:LogEncoding
+        $savedWidth = Get-Item -Path 'Function:\Get-ConsoleWidth' -ErrorAction SilentlyContinue
+        $savedHost = Get-Item -Path 'Function:\Write-Host' -ErrorAction SilentlyContinue
+        $script:WrappedLines = New-Object System.Collections.Generic.List[string]
+        try {
+            function Get-ConsoleWidth { 40 }
+            function Write-Host {
+                param([Parameter(ValueFromRemainingArguments = $true)]$Rest)
+                $script:WrappedLines.Add([string]$Rest[0])
+            }
+            $script:LogFile = Join-Path $TestDrive 'wrap.log'
+            $script:LogEncoding = New-Object System.Text.UTF8Encoding -ArgumentList $false
+            [System.IO.File]::WriteAllText($script:LogFile, '', $script:LogEncoding)
+            $message = '    Python inventory: -V:3.15 (default) version 3.15.3; pip 26.3.1; outdated pip packages: 2'
+            Write-Log $message
+            $logLines = [System.IO.File]::ReadAllLines($script:LogFile)
+            $logLines.Count | Should -Be 1
+            $logLines[0] | Should -Match ('^\[\d{2}:\d{2}:\d{2}\] ' + [regex]::Escape($message) + '$')
+            $script:WrappedLines.Count | Should -BeGreaterThan 1
+            for ($i = 1; $i -lt $script:WrappedLines.Count; $i++) {
+                $script:WrappedLines[$i] | Should -Match '^ {15}\S'
+                $script:WrappedLines[$i].Length -le 39 | Should -BeTrue
+            }
+            (($script:WrappedLines -join ' ') -replace '\s+', ' ').Trim() | Should -BeExactly (($logLines[0] -replace '\s+', ' ').Trim())
+        } finally {
+            $script:LogFile = $savedLog
+            $script:LogEncoding = $savedEncoding
+            if ($null -ne $savedWidth) { Set-Item -Path 'Function:\Get-ConsoleWidth' -Value $savedWidth.ScriptBlock -Force }
+            else { Remove-Item 'Function:\Get-ConsoleWidth' -ErrorAction SilentlyContinue }
             if ($null -ne $savedHost) { Set-Item -Path 'Function:\Write-Host' -Value $savedHost.ScriptBlock -Force }
             else { Remove-Item 'Function:\Write-Host' -ErrorAction SilentlyContinue }
         }

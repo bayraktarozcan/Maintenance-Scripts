@@ -138,6 +138,59 @@ $script:Result = @(
 # execution-phase code can rebind $script:Result.
 $script:ResultComponentNames = @($script:Result | ForEach-Object { $_.Component })
 
+function Get-ConsoleWidth {
+    # Wrapping is a console concern only: a redirected stream (launcher log,
+    # pipe, CI) has no window to measure and its reader does its own wrapping.
+    try {
+        if ([Console]::IsOutputRedirected) { return 0 }
+    } catch {
+        return 0
+    }
+    try {
+        return [int]$Host.UI.RawUI.WindowSize.Width
+    } catch {
+        try { return [int][Console]::WindowWidth } catch { return 0 }
+    }
+}
+
+function Format-ConsoleLine {
+    # A long line used to wrap at the console edge and continue at column 0, so
+    # a continuation read as a new record and lost the indent of the line it
+    # belongs to. The continuation now resumes under the message it continues:
+    # the caller's prefix plus the message's own leading spaces.
+    param([string]$Prefix, [string]$Message, [int]$Width)
+
+    if ($Width -le 0) { return $Prefix + $Message }
+    # One cell of slack: a line that fills the window exactly can wrap on its
+    # own before the newline is written.
+    $limit = $Width - 1
+    if (($Prefix.Length + $Message.Length) -le $limit) { return $Prefix + $Message }
+
+    $lead = [regex]::Match($Message, '^ +').Value
+    $indent = $Prefix.Length + $lead.Length
+    $available = $limit - $indent
+    # Below this a hanging indent leaves too little text per line to help.
+    if ($available -lt 20) { return $Prefix + $Message }
+
+    $pad = ' ' * $indent
+    $remaining = $Message.Substring($lead.Length).Trim()
+    $chunks = New-Object System.Collections.Generic.List[string]
+    while ($remaining.Length -gt $available) {
+        # Break at the last space that still fits; a token wider than the line
+        # is split so no chunk can overflow the window.
+        $cut = $remaining.Substring(0, $available + 1).LastIndexOf(' ')
+        if ($cut -lt 1) { $cut = $available }
+        $chunks.Add($remaining.Substring(0, $cut).TrimEnd())
+        $remaining = $remaining.Substring($cut).TrimStart()
+    }
+    $chunks.Add($remaining)
+
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add($Prefix + $lead + $chunks[0])
+    for ($i = 1; $i -lt $chunks.Count; $i++) { $lines.Add($pad + $chunks[$i]) }
+    return $lines.ToArray()
+}
+
 function Write-Log {
 
     param([string]$Message, [string]$Level = 'INFO')
@@ -149,9 +202,9 @@ function Write-Log {
     # message is a phase separator, so it stays a blank line instead of
     # entering the log as a timestamp with a trailing space.
     $tagLevel = ($Level -eq 'WARN' -or $Level -eq 'ERROR')
-    $line = if ([string]::IsNullOrWhiteSpace($Message)) { '' }
-            elseif ($tagLevel) { "[$timestamp] [$Level] $Message" }
-            else { "[$timestamp] $Message" }
+    $blank = [string]::IsNullOrWhiteSpace($Message)
+    $prefix = if ($tagLevel) { "[$timestamp] [$Level] " } else { "[$timestamp] " }
+    $line = if ($blank) { '' } else { $prefix + $Message }
 
     $color = switch ($Level) {
         'DEBUG'  { 'DarkGray' }
@@ -163,10 +216,16 @@ function Write-Log {
         default  { $null }
     }
 
-    if ($color) {
-        Write-Host $line -ForegroundColor $color
-    } else {
-        Write-Host $line
+    # The console shows a wrapped line with a hanging indent; the log keeps one
+    # record per line, because a fixed wrap width in a file would be another
+    # reader's problem, not a repair.
+    $consoleLines = if ($blank) { @('') } else { @(Format-ConsoleLine -Prefix $prefix -Message $Message -Width (Get-ConsoleWidth)) }
+    foreach ($consoleLine in $consoleLines) {
+        if ($color) {
+            Write-Host $consoleLine -ForegroundColor $color
+        } else {
+            Write-Host $consoleLine
+        }
     }
 
     if ($script:LogFile) {
