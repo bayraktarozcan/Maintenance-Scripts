@@ -22,6 +22,21 @@ Describe 'WinGet-Upgrade static hygiene' {
         $script:Text | Should -Match '--include-unknown --accept-source-agreements --accept-package-agreements'
     }
 
+    It 'Exempts Corsair iCUE from winget upgrades with a blocking pin' {
+        # Regression: the iCUE installer crashed with exit code 3221226525
+        # (0xC000041D) in the September and November 2026 runs, so --all must
+        # never attempt it. A blocking pin is the winget-native exemption and
+        # is ensured before the upgrade step; pin add exits 0 when the pin
+        # already exists, so the check is safe on every run.
+        $script:Text | Should -Match ([regex]::Escape('winget pin add --id Corsair.iCUE.5 --exact --blocking'))
+        $script:Text | Should -Match '0xC000041D'
+        $script:Text | Should -Match '>>"%LOG%" echo \^> winget pin add Corsair\.iCUE\.5 --blocking'
+        $pin = $script:Text.IndexOf('winget pin add --id Corsair.iCUE.5 --exact --blocking')
+        $upgrade = $script:Text.IndexOf('winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements > "%OUT%"')
+        $pin | Should -BeGreaterThan 0
+        $upgrade | Should -BeGreaterThan $pin
+    }
+
     It 'Announces each network step before the winget command runs' {
         $source = [regex]::Match($script:Text, 'echo %MSG_SOURCE%')
         $upgrade = [regex]::Match($script:Text, 'echo %MSG_CHECK%')

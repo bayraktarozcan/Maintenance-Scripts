@@ -70,6 +70,17 @@ echo.
 echo. >> "%LOG%"
 echo.
 echo. >> "%LOG%"
+rem Exempt Corsair iCUE from winget upgrades: its installer crashed with exit
+rem code 3221226525 (0xC000041D) in the September and November 2026 runs. A
+rem blocking pin makes --all skip it entirely; pin add is idempotent (exit 0
+rem when the pin already exists), so ensuring it here is safe on every run.
+echo ^> winget pin add Corsair.iCUE.5 --blocking (exempt: installer crash 0xC000041D)
+>>"%LOG%" echo ^> winget pin add Corsair.iCUE.5 --blocking (exempt: installer crash 0xC000041D)
+winget pin add --id Corsair.iCUE.5 --exact --blocking > "%OUT%" 2>&1
+type "%OUT%"
+type "%OUT%" >> "%LOG%" 2>&1
+echo.
+echo. >> "%LOG%"
 echo ^> (2/2) winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements
 >>"%LOG%" echo ^> (2/2) winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements
 echo %MSG_CHECK%
