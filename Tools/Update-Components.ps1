@@ -497,18 +497,20 @@ function ConvertFrom-PyLauncherList {
 
 function ConvertFrom-PipOutdatedJson {
     param([string]$Json)
-    # Counts the entries of a `pip list --outdated --format=json` payload.
-    # The array must be read as a whole: piping it through ConvertFrom-Json
-    # emits the array as one object under Windows PowerShell 5.1, so
-    # @(... | ConvertFrom-Json).Count returns 1 for any array (an empty one
-    # included), while PowerShell 7 enumerates it. -InputObject gives both
-    # engines one shape. Returns $null when the payload cannot be parsed, so
-    # the caller reports Unknown instead of a false zero; empty output is zero.
-    if ([string]::IsNullOrWhiteSpace($Json)) { return 0 }
+    # Reads the entries of a `pip list --outdated --format=json` payload and
+    # keeps their shape. The array must be read as a whole: piping it through
+    # ConvertFrom-Json emits the array as one object under Windows PowerShell
+    # 5.1, so @(... | ConvertFrom-Json).Count returned 1 for any array, an
+    # empty one included, while PowerShell 7 enumerated it; two engines
+    # reported different numbers for the same host. -InputObject gives both
+    # one shape. An empty payload and an empty array both mean "no entry",
+    # while $null means the payload could not be read, because a failed read
+    # must never read as an empty (up-to-date) list.
+    if ([string]::IsNullOrWhiteSpace($Json)) { return $null }
     try { $parsed = ConvertFrom-Json -InputObject $Json -ErrorAction Stop } catch { return $null }
-    if ($null -eq $parsed) { return 0 }
-    if ($parsed -is [System.Array]) { return $parsed.Count }
-    return 1
+    if ($null -eq $parsed) { return ,@() }
+    if ($parsed -is [System.Array]) { return ,$parsed }
+    return ,@($parsed)
 }
 
 function Get-InterpreterPipAudit {
@@ -523,7 +525,8 @@ function Get-InterpreterPipAudit {
         try {
             $listCapture = Invoke-NativeCapture -Command 'py' -Arguments @($Selector, '-m', 'pip', 'list', '--outdated', '--format=json') -DiscardError
             if ($listCapture.ExitCode -eq 0) {
-                $outdatedCount = ConvertFrom-PipOutdatedJson -Json $listCapture.Output
+                $outdatedList = ConvertFrom-PipOutdatedJson -Json $listCapture.Output
+                if ($null -ne $outdatedList) { $outdatedCount = $outdatedList.Count }
             }
         } catch { }
     }
@@ -663,26 +666,41 @@ function Get-NpmVersion {
     return $ver.Trim()
 }
 
-function Get-PipOutdated {
-    $jsonSupported = $true
-    $outdated = $null
+function Get-NativeFailureTail {
+    param([string]$Command, [string[]]$Arguments, [int]$LineCount = 3)
+    # A native command explains a failure on stderr, which the JSON read
+    # discards. This re-reads the failing command once with stderr merged and
+    # returns its last non-empty lines, joined and capped, so the log names
+    # the cause instead of only the exit code.
     try {
-        $outdated = py -m pip list --outdated --format=json 2>$null | ConvertFrom-Json
+        $merged = Invoke-NativeCapture -Command $Command -Arguments $Arguments
+        $tail = @($merged.Output -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Last $LineCount)
+        if ($tail.Count -eq 0) { return (T 'no error text' 'hata metni yok') }
+        $text = $tail -join ' | '
+        if ($text.Length -gt 300) { $text = $text.Substring(0, 300) + ' ...' }
+        return $text
     } catch {
-        $jsonSupported = $false
+        return $_.Exception.Message
     }
-    if (-not $jsonSupported -or -not $outdated) {
-        $text = py -m pip list --outdated 2>$null
-        if ($text -and $text -match '^\S') {
-            $outdated = @()
-            $text -split "`n" | ForEach-Object {
-                if ($_ -match '^(\S+)\s+(\S+)\s+(\S+)') {
-                    $outdated += [pscustomobject]@{ name = $matches[1]; version = $matches[2]; latest_version = $matches[3] }
-                }
-            }
-        }
+}
+
+function Get-PipOutdated {
+    # Returns the outdated package list as an array (@() when pip reports
+    # none) or $null when the list could not be read. $null is not an empty
+    # list: a failed read that reads as "0 packages" is false good news, and
+    # the old piped read also let a pip failure reach the trap under Windows
+    # PowerShell 5.1 and end the whole run. Both the JSON parse and the native
+    # call now report the failure instead.
+    $capture = Invoke-NativeCapture -Command 'py' -Arguments @('-m', 'pip', 'list', '--outdated', '--format=json') -DiscardError
+    if ($capture.ExitCode -eq 0) {
+        $list = ConvertFrom-PipOutdatedJson -Json $capture.Output
+        # The comma keeps an empty list an empty array: a bare return of @()
+        # emits nothing and the caller would read it as $null (Unknown).
+        if ($null -ne $list) { return ,$list }
     }
-    return $outdated
+    $cause = Get-NativeFailureTail -Command 'py' -Arguments @('-m', 'pip', 'list', '--outdated', '--format=json')
+    Write-Log (T ('pip list --outdated could not be read (exit {0}): {1}' -f $capture.ExitCode, $cause) ('pip list --outdated okunamadı (çıkış {0}): {1}' -f $capture.ExitCode, $cause)) 'WARN'
+    return $null
 }
 
 function Get-PipxList {
@@ -1196,7 +1214,11 @@ if (Test-Command 'py') {
 # --- pip packages ---
 if (Test-Command 'py') {
     $outdated = Get-PipOutdated
-    if ($outdated -and $outdated.Count -gt 0) {
+    if ($null -eq $outdated) {
+        # The list could not be read; that is a gap in the check, not an
+        # up-to-date result, so it is planned as Unknown and named.
+        Set-Plan 'pip packages' 'Unknown' '' '' (T 'outdated list could not be read' 'eski paket listesi okunamadı')
+    } elseif ($outdated.Count -gt 0) {
         $details = ($outdated | ForEach-Object { "$($_.name) $($_.version)→$($_.latest_version)" }) -join ', '
         $countLabel = T ('{0} package(s)' -f $outdated.Count) ('{0} paket' -f $outdated.Count)
         Set-Plan 'pip packages' 'Update available' $countLabel $countLabel $details

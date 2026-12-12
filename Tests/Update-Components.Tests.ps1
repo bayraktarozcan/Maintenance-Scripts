@@ -5,7 +5,8 @@
 # Python/Node runtime updates via winget,
 # robust winget table parsing (--upgrade-available + fixed-width + honest Unknown status),
 # Python winget ID resolution (Get-PythonWingetId/Resolve-PythonWingetPackage),
-# pip JSON fallback text parsing, npm post-update recheck, and command patterns.
+# pip outdated JSON parsing that reports Unknown instead of an empty list, npm
+# post-update recheck, and command patterns.
 # pipx is tracked as the tool and its managed packages separately, one line
 # per package with its from and to versions, never through upgrade-all.
 # The Python inventory reads py --list and pymanager list, and counts each
@@ -991,17 +992,23 @@ Describe 'Update-Components Python inventory' {
         # array under Windows PowerShell 5.1 (the array arrives as a single
         # object), so a non-default interpreter with two outdated packages
         # reported 1 and one with none also reported 1. The payload is read
-        # with -InputObject and counted by shape on both engines.
+        # with -InputObject and kept in its array shape on both engines, so
+        # the caller takes one Count from one shape.
         $func = @($script:InventoryAst.FindAll({ param($n)
             $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'ConvertFrom-PipOutdatedJson'
         }, $true))[0]
         $func | Should -Not -BeNullOrEmpty
         Invoke-Expression $func.Extent.Text
 
-        (ConvertFrom-PipOutdatedJson -Json '') | Should -Be 0
-        (ConvertFrom-PipOutdatedJson -Json '[]') | Should -Be 0
-        (ConvertFrom-PipOutdatedJson -Json '[{"name":"pip"},{"name":"PyYAML"}]') | Should -Be 2
-        (ConvertFrom-PipOutdatedJson -Json '{"name":"pip"}') | Should -Be 1
+        $empty = ConvertFrom-PipOutdatedJson -Json '[]'
+        $null -ne $empty | Should -BeTrue
+        $empty.Count | Should -Be 0
+        (ConvertFrom-PipOutdatedJson -Json '[{"name":"pip"},{"name":"PyYAML"}]').Count | Should -Be 2
+        (ConvertFrom-PipOutdatedJson -Json '{"name":"pip"}').Count | Should -Be 1
+        # No payload and an unreadable payload are Unknown, never an empty
+        # (up-to-date) list.
+        (ConvertFrom-PipOutdatedJson -Json '') | Should -BeNullOrEmpty
+        (ConvertFrom-PipOutdatedJson -Json '   ') | Should -BeNullOrEmpty
         (ConvertFrom-PipOutdatedJson -Json 'not json') | Should -BeNullOrEmpty
     }
 
@@ -1025,5 +1032,80 @@ Describe 'Update-Components Python inventory' {
         $audit | Should -Not -BeNullOrEmpty
         $audit.Extent.Text | Should -Match 'ConvertFrom-PipOutdatedJson -Json'
         $audit.Extent.Text | Should -Not -Match '\$json \| ConvertFrom-Json'
+    }
+}
+
+Describe 'Update-Components pip packages read path' {
+    BeforeAll {
+        $tokens = $null; $errors = $null
+        $script:PipAst = [System.Management.Automation.Language.Parser]::ParseInput($script:Text, [ref]$tokens, [ref]$errors)
+        $errors | Should -BeNullOrEmpty
+        $wanted = @('Invoke-NativeCapture', 'ConvertFrom-PipOutdatedJson', 'Get-NativeFailureTail', 'Get-PipOutdated')
+        $script:PipFuncs = @($script:PipAst.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $n.Name
+        }, $true))
+        $script:PipFuncs.Count | Should -Be $wanted.Count
+    }
+
+    It 'Returns an entry list for success and $null when the read fails' {
+        # Regression: the piped read returned $null on a failed command, and
+        # the caller read that as "0 packages / Up to date"; under Windows
+        # PowerShell 5.1 the same failure reached the trap and ended the run.
+        $savedLog = Get-Item -Path 'Function:\Write-Log' -ErrorAction SilentlyContinue
+        $savedPy = Get-Item -Path 'Function:\py' -ErrorAction SilentlyContinue
+        try {
+            foreach ($f in $script:PipFuncs) { Invoke-Expression $f.Extent.Text }
+            $script:PipLogs = New-Object System.Collections.ArrayList
+            function Write-Log { param([string]$Message, [string]$Level = 'INFO') [void]$script:PipLogs.Add([pscustomobject]@{ Message = $Message; Level = $Level }) }
+            $script:PipStubOut = New-Object System.Collections.Queue
+            $script:PipStubExit = New-Object System.Collections.Queue
+            function py { $global:LASTEXITCODE = [int]$script:PipStubExit.Dequeue(); $script:PipStubOut.Dequeue() }
+
+            # No outdated package: an empty array, not $null.
+            $script:PipStubOut.Enqueue('[]'); $script:PipStubExit.Enqueue(0)
+            $none = Get-PipOutdated
+            $null -ne $none | Should -BeTrue
+            $none.Count | Should -Be 0
+            $script:PipLogs.Count | Should -Be 0
+
+            # Two outdated packages keep their fields.
+            $script:PipStubOut.Enqueue('[{"name":"pip","version":"26.2.2","latest_version":"26.3.1"},{"name":"PyYAML","version":"6.0.3","latest_version":"6.0.4"}]')
+            $script:PipStubExit.Enqueue(0)
+            $two = Get-PipOutdated
+            $two.Count | Should -Be 2
+            $two[1].name | Should -Be 'PyYAML'
+            $two[1].latest_version | Should -Be '6.0.4'
+
+            # A failing command is Unknown and names its cause, never "up to date".
+            $script:PipStubOut.Enqueue(''); $script:PipStubExit.Enqueue(1)
+            $script:PipStubOut.Enqueue("Traceback (most recent call last):`nERROR: Exception:`nimportlib.metadata.MetadataNotFound: No package metadata was found.")
+            $script:PipStubExit.Enqueue(1)
+            $failed = Get-PipOutdated
+            $failed | Should -BeNullOrEmpty
+            @($script:PipLogs | Where-Object { $_.Level -eq 'WARN' }).Count | Should -Be 1
+            $script:PipLogs[0].Message | Should -Match 'could not be read \(exit 1\)'
+            $script:PipLogs[0].Message | Should -Match 'MetadataNotFound'
+
+            # Exit 0 with an unreadable payload is Unknown too.
+            $script:PipStubOut.Enqueue('not json'); $script:PipStubExit.Enqueue(0)
+            (Get-PipOutdated) | Should -BeNullOrEmpty
+            @($script:PipLogs | Where-Object { $_.Level -eq 'WARN' }).Count | Should -Be 2
+        } finally {
+            foreach ($item in @(@{ Name = 'Write-Log'; Saved = $savedLog }, @{ Name = 'py'; Saved = $savedPy })) {
+                if ($null -ne $item.Saved) { Set-Item -Path "Function:\$($item.Name)" -Value $item.Saved.ScriptBlock -Force }
+                else { Remove-Item -Path "Function:\$($item.Name)" -ErrorAction SilentlyContinue }
+            }
+        }
+    }
+
+    It 'Reads the list through the capture helper and plans Unknown on failure' {
+        $func = @($script:PipFuncs | Where-Object { $_.Name -eq 'Get-PipOutdated' })[0]
+        $func.Extent.Text | Should -Match "Invoke-NativeCapture -Command 'py'"
+        # No bare native call: the piped form was the crash path on 5.1.
+        $func.Extent.Text | Should -Not -Match '(?m)^\s*py -m pip'
+        $func.Extent.Text | Should -Not -Match '\| ConvertFrom-Json'
+        # The caller must branch on $null before it can say "up to date".
+        $script:Text | Should -Match "(?s)if \(\`$null -eq \`$outdated\) \{.*?Set-Plan 'pip packages' 'Unknown'"
+        $script:Text | Should -Match "(?s)elseif \(\`$outdated\.Count -gt 0\) \{"
     }
 }
