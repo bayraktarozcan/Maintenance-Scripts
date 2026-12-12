@@ -1494,7 +1494,13 @@ $pipPkgRow = $script:Plan | Where-Object { $_.Component -eq 'pip packages' }
 if ($pipPkgRow.Action -eq 'Update available') {
     Write-Log (T 'Checking for outdated pip packages...' 'Güncelliği eskimiş pip paketleri denetleniyor...') 'STEP'
     $outdated = Get-PipOutdated
-    if ($outdated -and $outdated.Count -gt 0) {
+    if ($null -eq $outdated) {
+        # The list was readable when the plan was built and is not now. An
+        # empty result here would report "0 packages / Up to date" for a read
+        # that failed, so the failure is named and fails the run.
+        Set-Result 'pip packages' 'Unknown' '' '' (T 'outdated list could not be read' 'eski paket listesi okunamadı')
+        $script:OverallFailed = $true
+    } elseif ($outdated.Count -gt 0) {
         $pipPkgDetails = @()
         $pipPkgFailed = $false
         foreach ($pkg in $outdated) {

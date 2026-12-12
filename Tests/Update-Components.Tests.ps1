@@ -1108,4 +1108,13 @@ Describe 'Update-Components pip packages read path' {
         $script:Text | Should -Match "(?s)if \(\`$null -eq \`$outdated\) \{.*?Set-Plan 'pip packages' 'Unknown'"
         $script:Text | Should -Match "(?s)elseif \(\`$outdated\.Count -gt 0\) \{"
     }
+
+    It 'Branches on $null at both pip outdated call sites' {
+        # The plan and the apply step both read the list. A truthiness test
+        # ("$outdated -and ...") in either place reads a failed read as an
+        # empty list, and the row then closes with "0 packages / Up to date".
+        @([regex]::Matches($script:Text, '\$null -eq \$outdated')).Count | Should -Be 2
+        $script:Text | Should -Not -Match '\$outdated -and'
+        $script:Text | Should -Match "(?s)if \(\`$null -eq \`$outdated\) \{\s+# .*\r?\n\s+# .*\r?\n\s+Set-Result 'pip packages' 'Unknown'"
+    }
 }
