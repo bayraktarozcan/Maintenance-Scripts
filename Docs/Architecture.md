@@ -111,6 +111,7 @@ lines.
 
 **Phase 1 — Detection (Plan)**:
 - Python runtime: `winget list --id Python.Python.X.Y --exact` → available version
+- Python inventory (read-only): `py --list` enumerates every registered interpreter; each line reports its exact version, its own pip version and (for non-default series) its outdated pip count, plus the Install Manager version with its managed runtimes and the Launcher file version. Non-default series are audited and never updated, installed or repointed, so a deliberately pinned series stays untouched and the default interpreter is never changed by the inventory
 - pip self: `pip install --upgrade --dry-run --ignore-installed --report` → JSON report for target version
 - pip packages: `pip list --outdated --format=json` → array of `{name, version, latest_version}`
 - pipx itself: `pipx --version` → current version; `pip index versions pipx` → latest version; the install mode is read from `pipx list --json` (a venv named `pipx`) versus `pip show pipx` (a plain pip package). Its own plan/result row is separate from the packages it manages
@@ -408,6 +409,7 @@ Türkçe satırlarda kalması kuralına bağlar.
 
 **Aşama 1 — Tespit (Plan)**:
 - Python çalışma zamanı: `winget list --id Python.Python.X.Y --exact` → mevcut sürüm
+- Python envanteri (salt okunur): `py --list` kayıtlı her yorumlayıcıyı sıralar; her satır kesin sürümünü, kendi pip sürümünü ve (varsayılan dışı seriler için) eski pip paketi sayısını bildirir; ayrıca Install Manager sürümü ile yönetilen çalışma zamanları ve Launcher dosya sürümü raporlanır. Varsayılan dışı seriler denetlenir, asla güncellenmez, kurulmaz veya yeniden işaretlenmez; böylece bilinçli sabitlenmiş seri el değmeden kalır ve varsayılan yorumlayıcı envanter tarafından hiçbir zaman değiştirilmez
 - pip kendisi: `pip install --upgrade --dry-run --ignore-installed --report` → JSON raporu hedef sürüm için
 - pip paketleri: `pip list --outdated --format=json` → `{name, version, latest_version}` dizisi
 - pipx kendisi: `pipx --version` → mevcut sürüm; `pip index versions pipx` → en son sürüm; kurulum biçimi `pipx list --json` (adı `pipx` olan sanal ortam) ile `pip show pipx` (düz pip paketi) çıktılarından okunur. Kendi plan/sonuç satırı yönettiği paketlerden ayrıdır

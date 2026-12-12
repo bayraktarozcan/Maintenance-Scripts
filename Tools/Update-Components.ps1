@@ -467,6 +467,145 @@ function Get-PyManagerRuntimeLatest {
     return [pscustomobject]@{ Version = $version; Tag = [string]$record.tag; Source = 'pymanager index' }
 }
 
+function ConvertFrom-PyLauncherList {
+    param([string[]]$Lines)
+    # Parses `py --list` output. Measured shape on this host:
+    #   -V:3.15 *        Python 3.15.3
+    #   -V:3.12          Python 3.12 (64-bit)
+    # The asterisk marks the default interpreter. The invocation selector is
+    # derived from the major.minor family (-3.12), never from the list token.
+    $items = @()
+    foreach ($line in $Lines) {
+        if ($line -match '^\s*(-V:\S+|-?\d+\.\d+\S*)\s+(\*)?\s*(.+?)\s*$') {
+            $token = $Matches[1]
+            $isDefault = ($Matches[2] -eq '*')
+            $description = $Matches[3]
+            $mm = $null
+            if ($token -match '(\d+\.\d+)') { $mm = $Matches[1] }
+            if (-not $mm) { continue }
+            $items += [pscustomobject]@{
+                ListToken   = $token
+                Selector    = "-$mm"
+                MajorMinor  = $mm
+                IsDefault   = $isDefault
+                Description = $description
+            }
+        }
+    }
+    return ,@($items)
+}
+
+function Get-InterpreterPipAudit {
+    param([string]$Selector, [switch]$IncludeOutdated)
+    $pipVersion = 'unknown'
+    $outdatedCount = $null
+    try {
+        $verCapture = Invoke-NativeCapture -Command 'py' -Arguments @($Selector, '-m', 'pip', '--version') -DiscardError
+        if ($verCapture.Output -match 'pip ([\d.]+)') { $pipVersion = $Matches[1] }
+    } catch { }
+    if ($IncludeOutdated) {
+        try {
+            $listCapture = Invoke-NativeCapture -Command 'py' -Arguments @($Selector, '-m', 'pip', 'list', '--outdated', '--format=json') -DiscardError
+            if ($listCapture.ExitCode -eq 0) {
+                $json = $listCapture.Output.Trim()
+                if ($json) {
+                    try { $outdatedCount = @($json | ConvertFrom-Json).Count } catch { $outdatedCount = $null }
+                } else {
+                    $outdatedCount = 0
+                }
+            }
+        } catch { }
+    }
+    return [pscustomobject]@{ PipVersion = $pipVersion; OutdatedCount = $outdatedCount }
+}
+
+function Get-PyLauncherInventory {
+    # Read-only audit of every interpreter the py launcher has registered.
+    # The default interpreter keeps the existing Python runtime row; every
+    # other series is reported (exact version, its own pip, its outdated pip
+    # count) and never updated, installed or repointed here, so a deliberately
+    # pinned series stays exactly as installed.
+    $items = @()
+    if (-not (Test-Command 'py')) { return ,@($items) }
+    try {
+        $listCapture = Invoke-NativeCapture -Command 'py' -Arguments @('--list') -DiscardError
+        if ($listCapture.ExitCode -ne 0) { return ,@($items) }
+        $entries = ConvertFrom-PyLauncherList -Lines @($listCapture.Output -split "`r?`n")
+    } catch {
+        return ,@($items)
+    }
+    foreach ($entry in $entries) {
+        $version = 'unknown'
+        try {
+            $verCapture = Invoke-NativeCapture -Command 'py' -Arguments @($entry.Selector, '--version') -DiscardError
+            if ($verCapture.Output -match 'Python (\d+\.\d+\.\d+)') { $version = $Matches[1] }
+        } catch { }
+        if ($version -eq 'unknown' -and $entry.Description -match '(\d+\.\d+\.\d+)') { $version = $Matches[1] }
+        $pipAudit = Get-InterpreterPipAudit -Selector $entry.Selector -IncludeOutdated:(-not $entry.IsDefault)
+        $items += [pscustomobject]@{
+            ListToken       = $entry.ListToken
+            Selector        = $entry.Selector
+            MajorMinor      = $entry.MajorMinor
+            IsDefault       = $entry.IsDefault
+            Version         = $version
+            PipVersion      = $pipAudit.PipVersion
+            PipOutdatedCount = $pipAudit.OutdatedCount
+        }
+    }
+    return ,@($items)
+}
+
+function ConvertFrom-PyManagerList {
+    param([string[]]$Lines)
+    # Parses `pymanager list`. Measured shape on this host:
+    #   3.15[-64]  *  Python 3.15.3         PythonCore  3.15.3   python3[-64].exe, ...
+    #   3.12          Python 3.12 (64-bit)  PythonCore  3.12.10
+    # Header, separator and the unmanaged-runtimes note line do not match.
+    $items = @()
+    foreach ($line in $Lines) {
+        if ($line -match '^(?<Tag>\S+)\s+(?<Star>\*)?\s*Python\s+.*?\s{2,}PythonCore\s+(?<Version>\d+\.\d+\.\d+)') {
+            $items += [pscustomobject]@{ Tag = $Matches.Tag; Version = $Matches.Version; IsDefault = ($Matches.Star -eq '*') }
+        }
+    }
+    return ,@($items)
+}
+
+function Get-PyManagerInventory {
+    $runtimes = @()
+    if (Test-Command 'pymanager') {
+        try {
+            $capture = Invoke-NativeCapture -Command 'pymanager' -Arguments @('list') -DiscardError
+            if ($capture.ExitCode -eq 0) { $runtimes = ConvertFrom-PyManagerList -Lines @($capture.Output -split "`r?`n") }
+        } catch { }
+    }
+    return ,@($runtimes)
+}
+
+function Get-PythonManagerVersion {
+    # The install manager's own version, for reporting only. It is never a
+    # runtime target (see Get-PyManagerRuntimeLatest).
+    if (-not (Test-Command 'winget')) { return 'unknown' }
+    try {
+        $r = Invoke-WingetList -Arguments @('list', '--id', 'Python.PythonInstallManager', '--exact')
+        $row = @($r.Rows | Where-Object { (Get-WingetTableField $_ @('Id')) -eq 'Python.PythonInstallManager' }) | Select-Object -First 1
+        if ($row) {
+            $version = Get-WingetTableField $row @('Version', 'Sürüm')
+            if ($version -match '^>\s*(\S+)$') { $version = $Matches[1] }
+            if ($version) { return $version }
+        }
+    } catch { }
+    return 'unknown'
+}
+
+function Get-PyLauncherVersion {
+    try {
+        $pyPath = (Get-Command 'py' -ErrorAction Stop).Source
+        $fileVersion = (Get-Item -LiteralPath $pyPath).VersionInfo.FileVersion
+        if ($fileVersion) { return $fileVersion }
+    } catch { }
+    return 'unknown'
+}
+
 function Get-PipVersion {
     $out = py -m pip --version 2>&1
     $match = [System.Text.RegularExpressions.Regex]::Match($out, 'pip ([\d.]+)')
@@ -947,6 +1086,27 @@ if (Test-Command 'winget' -and (Test-Command 'py')) {
 } else {
     Set-Plan 'Python runtime' 'Skipped' '' '' $(if (-not (Test-Command 'winget')) { T 'winget not found' 'winget bulunamadı' } else { T 'py not found' 'py bulunamadı' })
 }
+
+# --- Python inventory (read-only audit of every registered interpreter) ---
+# The runtime row above manages only the default interpreter's family. The
+# inventory below additionally reports every other registered series with
+# its own pip state, plus the manager and launcher versions, without ever
+# updating, installing or repointing them: a deliberately pinned series
+# (for example a kept 3.12) stays exactly as installed, and the default
+# interpreter is never changed here.
+$pyInventory = Get-PyLauncherInventory
+foreach ($pyItem in $pyInventory) {
+    $pyRole = if ($pyItem.IsDefault) { T 'default' 'varsayılan' } else { T 'non-default, manual only' 'varsayılan değil, yalnızca elle' }
+    $pyOutdatedText = if ($null -ne $pyItem.PipOutdatedCount) { [string]$pyItem.PipOutdatedCount } else { T '(see pip packages below)' '(aşağıdaki pip paketlerine bakın)' }
+    Write-Log (T ('Python inventory: {0} ({1}) version {2}; pip {3}; outdated pip packages: {4}' -f $pyItem.ListToken, $pyRole, $pyItem.Version, $pyItem.PipVersion, $pyOutdatedText) ('Python envanteri: {0} ({1}) sürüm {2}; pip {3}; eski pip paketleri: {4}' -f $pyItem.ListToken, $pyRole, $pyItem.Version, $pyItem.PipVersion, $pyOutdatedText)) 'INFO'
+}
+$pyManagerRuntimes = Get-PyManagerInventory
+$pyManagerTags = if ($pyManagerRuntimes.Count -gt 0) { ($pyManagerRuntimes | ForEach-Object { '{0} ({1})' -f $_.Tag, $_.Version }) -join ', ' } else { T 'none detected' 'algılanmadı' }
+$pyManagerVersion = Get-PythonManagerVersion
+Write-Log (T ('Python Install Manager: version {0}; managed/registered runtimes: {1}' -f $pyManagerVersion, $pyManagerTags) ('Python Install Manager: sürüm {0}; yönetilen/kayıtlı çalışma zamanları: {1}' -f $pyManagerVersion, $pyManagerTags)) 'INFO'
+$pyRegistered = ($pyInventory | ForEach-Object { $_.ListToken }) -join ', '
+$pyLauncherVersion = Get-PyLauncherVersion
+Write-Log (T ('Python Launcher: version {0}; registered interpreters: {1}' -f $pyLauncherVersion, $pyRegistered) ('Python Launcher: sürüm {0}; kayıtlı yorumlayıcılar: {1}' -f $pyLauncherVersion, $pyRegistered)) 'INFO'
 
 Write-Log "  - pip" 'INFO'
 

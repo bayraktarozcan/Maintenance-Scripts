@@ -81,7 +81,25 @@ Describe 'Update-Components command patterns' {
         # compared against the runtime version (3.15.2) and planned a bogus
         # runtime update; the second run then treated "no manager upgrade" as
         # "runtime up to date" while 3.15.3 was already released.
-        $script:Text | Should -Not -Match 'Python\.PythonInstallManager'
+        # The manager package id may appear only in the reporting-only
+        # version read; it must never enter runtime resolution or upgrading.
+        $tokens = $null; $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($script:Text, [ref]$tokens, [ref]$errors)
+        $errors | Should -BeNullOrEmpty
+        foreach ($name in @('Resolve-PythonWingetPackage', 'Get-PyManagerRuntimeLatest')) {
+            $func = @($ast.FindAll({ param($n)
+                $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name
+            }, $true))[0]
+            $func | Should -Not -BeNullOrEmpty
+            $func.Extent.Text | Should -Not -Match 'Python\.PythonInstallManager'
+        }
+        $reportFunc = @($ast.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-PythonManagerVersion'
+        }, $true))[0]
+        $reportFunc | Should -Not -BeNullOrEmpty
+        $reportFunc.Extent.Text | Should -Match '--id., .Python\.PythonInstallManager., .--exact.'
+        $reportFunc.Extent.Text | Should -Not -Match 'Run-Command'
+        $script:Text | Should -Not -Match "upgrade.+Python\.PythonInstallManager"
         $script:Text | Should -Match 'function Resolve-PythonWingetPackage'
         $script:Text | Should -Match 'function Get-PyManagerRuntimeLatest'
         $script:Text | Should -Match "'list', '--online', '-1', '-f', 'jsonl'"
@@ -872,5 +890,81 @@ Describe 'Update-Components result collector invariant' {
                 else { Remove-Item -Path "Function:\$name" -ErrorAction SilentlyContinue }
             }
         }
+    }
+}
+
+Describe 'Update-Components Python inventory' {
+    BeforeAll {
+        $tokens = $null; $errors = $null
+        $script:InventoryAst = [System.Management.Automation.Language.Parser]::ParseInput($script:Text, [ref]$tokens, [ref]$errors)
+        $errors | Should -BeNullOrEmpty
+    }
+
+    It 'Parses the measured py --list shape with the default marker' {
+        $func = @($script:InventoryAst.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'ConvertFrom-PyLauncherList'
+        }, $true))[0]
+        $func | Should -Not -BeNullOrEmpty
+        Invoke-Expression $func.Extent.Text
+
+        $items = ConvertFrom-PyLauncherList -Lines @(
+            ' -V:3.15 *        Python 3.15.3'
+            ' -V:3.12          Python 3.12 (64-bit)'
+            'not a launcher line'
+        )
+        $items.Count | Should -Be 2
+        $items[0].ListToken | Should -Be '-V:3.15'
+        $items[0].Selector | Should -Be '-3.15'
+        $items[0].MajorMinor | Should -Be '3.15'
+        $items[0].IsDefault | Should -BeTrue
+        $items[1].ListToken | Should -Be '-V:3.12'
+        $items[1].Selector | Should -Be '-3.12'
+        $items[1].IsDefault | Should -BeFalse
+    }
+
+    It 'Parses the measured pymanager list shape' {
+        $func = @($script:InventoryAst.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'ConvertFrom-PyManagerList'
+        }, $true))[0]
+        $func | Should -Not -BeNullOrEmpty
+        Invoke-Expression $func.Extent.Text
+
+        $items = ConvertFrom-PyManagerList -Lines @(
+            'Tag           Name                  Managed By  Version  Alias'
+            '3.15[-64]  *  Python 3.15.3         PythonCore  3.15.3   python3[-64].exe, python3.15[-64].exe'
+            ''
+            '* These runtimes were found, but cannot be updated or uninstalled. *'
+            '3.12          Python 3.12 (64-bit)  PythonCore  3.12.10'
+        )
+        $items.Count | Should -Be 2
+        $items[0].Tag | Should -Be '3.15[-64]'
+        $items[0].Version | Should -Be '3.15.3'
+        $items[0].IsDefault | Should -BeTrue
+        $items[1].Tag | Should -Be '3.12'
+        $items[1].Version | Should -Be '3.12.10'
+        $items[1].IsDefault | Should -BeFalse
+    }
+
+    It 'Keeps the inventory read-only and ahead of the pip section' {
+        # The audit must never update, install or repoint any interpreter:
+        # it only reads through Invoke-NativeCapture and reports. The
+        # existing thirteen-row collector is unchanged; non-default series
+        # are named manual-only in the log line.
+        foreach ($name in @('ConvertFrom-PyLauncherList', 'Get-InterpreterPipAudit', 'Get-PyLauncherInventory', 'ConvertFrom-PyManagerList', 'Get-PyManagerInventory', 'Get-PythonManagerVersion', 'Get-PyLauncherVersion')) {
+            $func = @($script:InventoryAst.FindAll({ param($n)
+                $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name
+            }, $true))[0]
+            $func | Should -Not -BeNullOrEmpty
+            if ($name -eq 'Get-PyLauncherInventory') {
+                $func.Extent.Text | Should -Not -Match 'Run-Command'
+            }
+        }
+        $script:Text | Should -Match 'non-default, manual only'
+        $script:Text | Should -Match 'Python inventory:'
+        $inventoryAt = $script:Text.IndexOf('Get-PyLauncherInventory')
+        $pipAt = $script:Text.IndexOf('Write-Log "  - pip"')
+        $inventoryAt | Should -BeGreaterThan 0
+        $pipAt | Should -BeGreaterThan $inventoryAt
+        @([regex]::Matches($script:Text, "Component = '")).Count | Should -Be 26
     }
 }
