@@ -703,6 +703,21 @@ function Get-PipOutdated {
     return $null
 }
 
+function Test-PipMetadataHealth {
+    # Every pip read needs every installed distribution's metadata, so one
+    # dist-info left half-removed by an upgrade (pip renames before deleting,
+    # and a file locked on Windows survives the rename) makes `pip list`,
+    # `pip list --outdated` and anything else that scans the installed set
+    # fail. `pip list --format=json` reads that set without touching an index,
+    # so it isolates metadata health from a network failure. Returns $true when
+    # the set reads and $false when it does not, naming the cause in a warning.
+    $capture = Invoke-NativeCapture -Command 'py' -Arguments @('-m', 'pip', 'list', '--format=json') -DiscardError
+    if ($capture.ExitCode -eq 0) { return $true }
+    $cause = Get-NativeFailureTail -Command 'py' -Arguments @('-m', 'pip', 'list', '--format=json')
+    Write-Log (T ('pip metadata is unreadable after the upgrade (exit {0}): {1}' -f $capture.ExitCode, $cause) ('yükseltmeden sonra pip metadata okunamıyor (çıkış {0}): {1}' -f $capture.ExitCode, $cause)) 'WARN'
+    return $false
+}
+
 function Get-PipxList {
     # Returns pipx-managed packages as array of {Name, Version}; $null means the
     # list could not be read, which is a gap the caller must report, not an
@@ -1517,10 +1532,20 @@ if ($pipPkgRow.Action -eq 'Update available') {
                 $script:OverallFailed = $true
             }
         }
-        $status = if ($pipPkgFailed) { 'Partially updated' } else { 'Updated' }
+        # A finished upgrade is not evidence that the environment still reads.
+        # pip's uninstall renames files before deleting them, so a file locked
+        # on Windows can leave a dist-info with no METADATA behind; every later
+        # metadata read then fails, which is what hid the 12 December damage.
+        $metadataOk = Test-PipMetadataHealth
+        if (-not $metadataOk) { $script:OverallFailed = $true }
+        $status = if (-not $metadataOk) { 'Error' } elseif ($pipPkgFailed) { 'Partially updated' } else { 'Updated' }
         $beforeLabel = T ('{0} package(s)' -f $outdated.Count) ('{0} paket' -f $outdated.Count)
         $afterLabel = T ('{0} processed' -f $pipPkgDetails.Count) ('{0} işlendi' -f $pipPkgDetails.Count)
-        Set-Result 'pip packages' $status $beforeLabel $afterLabel ($pipPkgDetails -join ', ')
+        $detailsText = $pipPkgDetails -join ', '
+        if (-not $metadataOk) {
+            $detailsText = (T 'pip metadata is unreadable after the upgrade' 'yükseltmeden sonra pip metadata okunamıyor') + '; ' + $detailsText
+        }
+        Set-Result 'pip packages' $status $beforeLabel $afterLabel $detailsText
     } else {
         $zeroLabel = T '0 packages' '0 paket'
         Set-Result 'pip packages' 'Up to date' $zeroLabel $zeroLabel

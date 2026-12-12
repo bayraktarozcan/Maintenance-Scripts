@@ -1040,7 +1040,7 @@ Describe 'Update-Components pip packages read path' {
         $tokens = $null; $errors = $null
         $script:PipAst = [System.Management.Automation.Language.Parser]::ParseInput($script:Text, [ref]$tokens, [ref]$errors)
         $errors | Should -BeNullOrEmpty
-        $wanted = @('Invoke-NativeCapture', 'ConvertFrom-PipOutdatedJson', 'Get-NativeFailureTail', 'Get-PipOutdated')
+        $wanted = @('Invoke-NativeCapture', 'ConvertFrom-PipOutdatedJson', 'Get-NativeFailureTail', 'Get-PipOutdated', 'Test-PipMetadataHealth')
         $script:PipFuncs = @($script:PipAst.FindAll({ param($n)
             $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $wanted -contains $n.Name
         }, $true))
@@ -1116,5 +1116,47 @@ Describe 'Update-Components pip packages read path' {
         @([regex]::Matches($script:Text, '\$null -eq \$outdated')).Count | Should -Be 2
         $script:Text | Should -Not -Match '\$outdated -and'
         $script:Text | Should -Match "(?s)if \(\`$null -eq \`$outdated\) \{\s+# .*\r?\n\s+# .*\r?\n\s+Set-Result 'pip packages' 'Unknown'"
+    }
+
+    It 'Verifies the installed set still reads after an upgrade' {
+        # Regression: the upgrade of pipx 1.21.1 -> 1.21.2 on 12 December 2026
+        # left pipx-1.21.1.dist-info without METADATA, and every later metadata
+        # read raised MetadataNotFound while the run still reported success.
+        # The check reads the installed set through pip itself, which needs no
+        # index and therefore separates metadata damage from a network failure.
+        $savedLog = Get-Item -Path 'Function:\Write-Log' -ErrorAction SilentlyContinue
+        $savedPy = Get-Item -Path 'Function:\py' -ErrorAction SilentlyContinue
+        try {
+            foreach ($f in $script:PipFuncs) { Invoke-Expression $f.Extent.Text }
+            $script:HealthLogs = New-Object System.Collections.ArrayList
+            function Write-Log { param([string]$Message, [string]$Level = 'INFO') [void]$script:HealthLogs.Add([pscustomobject]@{ Message = $Message; Level = $Level }) }
+            $script:HealthOut = New-Object System.Collections.Queue
+            $script:HealthExit = New-Object System.Collections.Queue
+            function py { $global:LASTEXITCODE = [int]$script:HealthExit.Dequeue(); $script:HealthOut.Dequeue() }
+
+            $script:HealthOut.Enqueue('[{"name":"pip"}]'); $script:HealthExit.Enqueue(0)
+            (Test-PipMetadataHealth) | Should -BeTrue
+            $script:HealthLogs.Count | Should -Be 0
+
+            $script:HealthOut.Enqueue(''); $script:HealthExit.Enqueue(2)
+            $script:HealthOut.Enqueue("ERROR: Exception:`nimportlib.metadata.MetadataNotFound: No package metadata was found.")
+            $script:HealthExit.Enqueue(2)
+            (Test-PipMetadataHealth) | Should -BeFalse
+            @($script:HealthLogs | Where-Object { $_.Level -eq 'WARN' }).Count | Should -Be 1
+            $script:HealthLogs[0].Message | Should -Match 'unreadable after the upgrade \(exit 2\)'
+            $script:HealthLogs[0].Message | Should -Match 'MetadataNotFound'
+        } finally {
+            foreach ($item in @(@{ Name = 'Write-Log'; Saved = $savedLog }, @{ Name = 'py'; Saved = $savedPy })) {
+                if ($null -ne $item.Saved) { Set-Item -Path "Function:\$($item.Name)" -Value $item.Saved.ScriptBlock -Force }
+                else { Remove-Item -Path "Function:\$($item.Name)" -ErrorAction SilentlyContinue }
+            }
+        }
+    }
+
+    It 'Runs the metadata check before the result it can fail' {
+        $script:Text | Should -Match '(?s)\$metadataOk = Test-PipMetadataHealth\s+if \(-not \$metadataOk\) \{ \$script:OverallFailed = \$true \}'
+        $script:Text | Should -Match "(?s)\`$status = if \(-not \`$metadataOk\) \{ 'Error' \}"
+        $script:Text | Should -Match "(?s)Set-Result 'pip packages' \`$status"
+        $script:Text | Should -Match 'pip metadata is unreadable after the upgrade'
     }
 }
