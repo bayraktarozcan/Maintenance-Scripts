@@ -312,6 +312,20 @@ function Clean-OldReports {
         if ($files.Count -gt $Keep) {
             $files | Select-Object -Skip $Keep | Remove-Item -Force
             Write-Host (T ('[~] {0} old file(s) removed' -f ($files.Count - $Keep)) ('[~] {0} eski dosya temizlendi' -f ($files.Count - $Keep))) -ForegroundColor Yellow
+            # The index lists every report ever written; without pruning it
+            # keeps pointing at files retention just deleted (56 Daily and 20
+            # Weekly entries were stale), so rewrite it to the kept files.
+            $indexFile = Join-Path $Path 'index.txt'
+            if (Test-Path -LiteralPath $indexFile) {
+                $keptNames = @($files | Select-Object -First $Keep | ForEach-Object { $_.Name })
+                $keptLines = @()
+                foreach ($line in @(Get-Content -LiteralPath $indexFile)) {
+                    if ($line -match '^Script:') { $keptLines += $line; continue }
+                    $entryName = ($line -split '\s+')[-1]
+                    if ($keptNames -contains $entryName) { $keptLines += $line }
+                }
+                Set-Content -LiteralPath $indexFile -Value $keptLines -Encoding utf8
+            }
         }
     } catch {
         Write-Warning ((T 'Cleanup failed: ' 'Temizlik başarısız: ') + $_.Exception.Message)

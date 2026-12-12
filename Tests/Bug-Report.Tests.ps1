@@ -106,6 +106,31 @@ Describe 'Clean-OldReports' {
         (Test-Path -LiteralPath (Join-Path $root 'r1.html')) | Should -Be $true
         (Test-Path -LiteralPath (Join-Path $root 'r5.html')) | Should -Be $false
     }
+
+    It 'Prunes index entries for the files it removes' {
+        # Regression: retention deleted old reports but the index kept
+        # listing them (56 Daily and 20 Weekly stale entries), so the index
+        # read as evidence for files that no longer exist.
+        $root = Join-Path $TestDrive 'logs-index'
+        New-Item -ItemType Directory -Path $root | Out-Null
+        1..5 | ForEach-Object {
+            $p = Join-Path $root ("r{0}.html" -f $_)
+            Set-Content -LiteralPath $p -Value 'x'
+            (Get-Item -LiteralPath $p).LastWriteTime = (Get-Date).AddDays(-$_)
+        }
+        $indexFile = Join-Path $root 'index.txt'
+        Set-Content -LiteralPath $indexFile -Encoding utf8 -Value (@('Script: Bug-Report Daily - Dir: x - Created: 20260101_000000') + @(1..5 | ForEach-Object { '2026010{0}_220000 r{0}.html' -f $_ }) + @('20251231_220000 ghost.html'))
+
+        Clean-OldReports -Path $root -Keep 3
+
+        $after = @(Get-Content -LiteralPath $indexFile)
+        $after[0] | Should -Match '^Script:'
+        $after.Count | Should -Be 4
+        ($after -join "`n") | Should -Match 'r1\.html'
+        ($after -join "`n") | Should -Match 'r3\.html'
+        ($after -join "`n") | Should -Not -Match 'r4\.html'
+        ($after -join "`n") | Should -Not -Match 'ghost\.html'
+    }
 }
 
 Describe 'New-DarkHtmlReport smoke' {

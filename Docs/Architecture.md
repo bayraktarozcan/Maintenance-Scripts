@@ -293,7 +293,9 @@ the `Schannel` provider and IDs 36882/36888. Pure functions
 (`Format-HtmlSafe`, `Get-ReportConfig`, `Clean-OldReports`,
 `New-DarkHtmlReport`) are covered by Pester. Retention per period: Daily
 keeps 30 reports (1-day window), Weekly keeps 4 (7-day window), Monthly
-keeps 3 (30-day window). Output is a dark-themed, dependency-free HTML
+keeps 3 (30-day window); `Clean-OldReports` prunes the `index.txt` ledger
+along with the files it removes, so the index never lists a deleted report.
+Output is a dark-themed, dependency-free HTML
 file with client-side filters (provider, event ID, message text,
 System/Application toggles). See
 [Overview and Setup](Overview-And-Setup.md) for scheduling.
@@ -588,7 +590,9 @@ Application günlüklerindeki 2. düzey olayları `Get-WinEvent` ile okur;
 (`Format-HtmlSafe`, `Get-ReportConfig`, `Clean-OldReports`,
 `New-DarkHtmlReport`) Pester kapsamındadır. Dönem başına saklama: Daily
 30 rapor (1 günlük pencere), Weekly 4 rapor (7 günlük pencere), Monthly
-3 rapor (30 günlük pencere) tutar. Çıktı, istemci yanı süzgeçli
+3 rapor (30 günlük pencere) tutar; `Clean-OldReports`, kaldırdığı dosyalarla
+birlikte `index.txt` defterini de budar, böylece indeks silinmiş bir raporu
+hiçbir zaman listelemaz. Çıktı, istemci yanı süzgeçli
 (sağlayıcı, olay ID'si, ileti metni, System/Application düğmeleri),
 bağımlılıksız, koyu temalı HTML dosyasıdır. Zamanlama için
 [Genel Bakış ve Kurulum](Overview-And-Setup.md) dosyasına bakın.
