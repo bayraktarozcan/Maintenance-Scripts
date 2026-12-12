@@ -8,6 +8,8 @@
 # pip JSON fallback text parsing, npm post-update recheck, and command patterns.
 # pipx is tracked as the tool and its managed packages separately, one line
 # per package with its from and to versions, never through upgrade-all.
+# The Python inventory reads py --list and pymanager list, and counts each
+# non-default interpreter's outdated pip packages from its JSON array.
 # Never executes the script or package managers.
 
 BeforeAll {
@@ -950,7 +952,7 @@ Describe 'Update-Components Python inventory' {
         # it only reads through Invoke-NativeCapture and reports. The
         # existing thirteen-row collector is unchanged; non-default series
         # are named manual-only in the log line.
-        foreach ($name in @('ConvertFrom-PyLauncherList', 'Get-InterpreterPipAudit', 'Get-PyLauncherInventory', 'ConvertFrom-PyManagerList', 'Get-PyManagerInventory', 'Get-PythonManagerVersion', 'Get-PyLauncherVersion', 'Get-PyLauncherUpdate')) {
+        foreach ($name in @('ConvertFrom-PyLauncherList', 'ConvertFrom-PipOutdatedJson', 'Get-InterpreterPipAudit', 'Format-PipOutdatedCount', 'Get-PyLauncherInventory', 'ConvertFrom-PyManagerList', 'Get-PyManagerInventory', 'Get-PythonManagerVersion', 'Get-PyLauncherVersion', 'Get-PyLauncherUpdate')) {
             $func = @($script:InventoryAst.FindAll({ param($n)
                 $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name
             }, $true))[0]
@@ -961,10 +963,15 @@ Describe 'Update-Components Python inventory' {
         }
         $script:Text | Should -Match 'non-default, manual only'
         $script:Text | Should -Match 'Python inventory:'
-        $inventoryAt = $script:Text.IndexOf('Get-PyLauncherInventory')
+        # Pin the call site, not the definition: the audit must run before the
+        # pip section, and its whole invocation block must stay mutation-free.
+        $inventoryAt = $script:Text.IndexOf('$pyInventory = Get-PyLauncherInventory')
         $pipAt = $script:Text.IndexOf('Write-Log "  - pip"')
         $inventoryAt | Should -BeGreaterThan 0
         $pipAt | Should -BeGreaterThan $inventoryAt
+        $blockStart = $script:Text.IndexOf('# --- Python inventory')
+        $blockStart | Should -BeGreaterThan 0
+        $script:Text.Substring($blockStart, $pipAt - $blockStart) | Should -Not -Match 'Run-Command'
         @([regex]::Matches($script:Text, "Component = '")).Count | Should -Be 26
     }
 
@@ -977,5 +984,46 @@ Describe 'Update-Components Python inventory' {
         $script:Text | Should -Match 'Python Launcher update available'
         $script:Text | Should -Match 'Compare-ToolVersion -Candidate \$pyLauncherAvailable -Current \$pyLauncherVersion'
         $script:Text | Should -Not -Match "upgrade.+Python\.Launcher"
+    }
+
+    It 'Counts a pip outdated list as one array on both engines' {
+        # Regression: @($json | ConvertFrom-Json).Count returns 1 for any
+        # array under Windows PowerShell 5.1 (the array arrives as a single
+        # object), so a non-default interpreter with two outdated packages
+        # reported 1 and one with none also reported 1. The payload is read
+        # with -InputObject and counted by shape on both engines.
+        $func = @($script:InventoryAst.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'ConvertFrom-PipOutdatedJson'
+        }, $true))[0]
+        $func | Should -Not -BeNullOrEmpty
+        Invoke-Expression $func.Extent.Text
+
+        (ConvertFrom-PipOutdatedJson -Json '') | Should -Be 0
+        (ConvertFrom-PipOutdatedJson -Json '[]') | Should -Be 0
+        (ConvertFrom-PipOutdatedJson -Json '[{"name":"pip"},{"name":"PyYAML"}]') | Should -Be 2
+        (ConvertFrom-PipOutdatedJson -Json '{"name":"pip"}') | Should -Be 1
+        (ConvertFrom-PipOutdatedJson -Json 'not json') | Should -BeNullOrEmpty
+    }
+
+    It 'Keeps the default pointer apart from an unknown non-default count' {
+        $func = @($script:InventoryAst.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Format-PipOutdatedCount'
+        }, $true))[0]
+        $func | Should -Not -BeNullOrEmpty
+        Invoke-Expression $func.Extent.Text
+
+        (Format-PipOutdatedCount -IsDefault $true -Count $null) | Should -Be '(see pip packages below)'
+        (Format-PipOutdatedCount -IsDefault $false -Count 0) | Should -Be '0'
+        (Format-PipOutdatedCount -IsDefault $false -Count 2) | Should -Be '2'
+        (Format-PipOutdatedCount -IsDefault $false -Count $null) | Should -Be 'unknown'
+    }
+
+    It 'Reads the non-default pip list through the shared array counter' {
+        $audit = @($script:InventoryAst.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-InterpreterPipAudit'
+        }, $true))[0]
+        $audit | Should -Not -BeNullOrEmpty
+        $audit.Extent.Text | Should -Match 'ConvertFrom-PipOutdatedJson -Json'
+        $audit.Extent.Text | Should -Not -Match '\$json \| ConvertFrom-Json'
     }
 }

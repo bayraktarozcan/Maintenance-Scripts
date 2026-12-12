@@ -495,6 +495,22 @@ function ConvertFrom-PyLauncherList {
     return ,@($items)
 }
 
+function ConvertFrom-PipOutdatedJson {
+    param([string]$Json)
+    # Counts the entries of a `pip list --outdated --format=json` payload.
+    # The array must be read as a whole: piping it through ConvertFrom-Json
+    # emits the array as one object under Windows PowerShell 5.1, so
+    # @(... | ConvertFrom-Json).Count returns 1 for any array (an empty one
+    # included), while PowerShell 7 enumerates it. -InputObject gives both
+    # engines one shape. Returns $null when the payload cannot be parsed, so
+    # the caller reports Unknown instead of a false zero; empty output is zero.
+    if ([string]::IsNullOrWhiteSpace($Json)) { return 0 }
+    try { $parsed = ConvertFrom-Json -InputObject $Json -ErrorAction Stop } catch { return $null }
+    if ($null -eq $parsed) { return 0 }
+    if ($parsed -is [System.Array]) { return $parsed.Count }
+    return 1
+}
+
 function Get-InterpreterPipAudit {
     param([string]$Selector, [switch]$IncludeOutdated)
     $pipVersion = 'unknown'
@@ -507,16 +523,22 @@ function Get-InterpreterPipAudit {
         try {
             $listCapture = Invoke-NativeCapture -Command 'py' -Arguments @($Selector, '-m', 'pip', 'list', '--outdated', '--format=json') -DiscardError
             if ($listCapture.ExitCode -eq 0) {
-                $json = $listCapture.Output.Trim()
-                if ($json) {
-                    try { $outdatedCount = @($json | ConvertFrom-Json).Count } catch { $outdatedCount = $null }
-                } else {
-                    $outdatedCount = 0
-                }
+                $outdatedCount = ConvertFrom-PipOutdatedJson -Json $listCapture.Output
             }
         } catch { }
     }
     return [pscustomobject]@{ PipVersion = $pipVersion; OutdatedCount = $outdatedCount }
+}
+
+function Format-PipOutdatedCount {
+    param([bool]$IsDefault, $Count)
+    # The default interpreter's packages are listed by the pip section below,
+    # so its line points there; a non-default series reports its own count,
+    # and an unreadable count stays Unknown instead of borrowing the default
+    # section's numbers.
+    if ($IsDefault) { return (T '(see pip packages below)' '(aşağıdaki pip paketlerine bakın)') }
+    if ($null -ne $Count) { return [string]$Count }
+    return (T 'unknown' 'bilinmiyor')
 }
 
 function Get-PyLauncherInventory {
@@ -1115,7 +1137,7 @@ if (Test-Command 'winget' -and (Test-Command 'py')) {
 $pyInventory = Get-PyLauncherInventory
 foreach ($pyItem in $pyInventory) {
     $pyRole = if ($pyItem.IsDefault) { T 'default' 'varsayılan' } else { T 'non-default, manual only' 'varsayılan değil, yalnızca elle' }
-    $pyOutdatedText = if ($null -ne $pyItem.PipOutdatedCount) { [string]$pyItem.PipOutdatedCount } else { T '(see pip packages below)' '(aşağıdaki pip paketlerine bakın)' }
+    $pyOutdatedText = Format-PipOutdatedCount -IsDefault:$pyItem.IsDefault -Count $pyItem.PipOutdatedCount
     Write-Log (T ('Python inventory: {0} ({1}) version {2}; pip {3}; outdated pip packages: {4}' -f $pyItem.ListToken, $pyRole, $pyItem.Version, $pyItem.PipVersion, $pyOutdatedText) ('Python envanteri: {0} ({1}) sürüm {2}; pip {3}; eski pip paketleri: {4}' -f $pyItem.ListToken, $pyRole, $pyItem.Version, $pyItem.PipVersion, $pyOutdatedText)) 'INFO'
 }
 $pyManagerRuntimes = Get-PyManagerInventory
