@@ -230,13 +230,24 @@ function Run-Command {
         $output = $_.Exception.Message
         Write-Log (T ('Exception: {0}' -f $_.Exception.Message) ('Özel durum: {0}' -f $_.Exception.Message)) 'ERROR'
     }
+    # A blocked install script is not a warning to wave through: the package
+    # installed without its lifecycle scripts, so the run must name it and
+    # fail instead of reporting a silent success. Callers pass a scoped
+    # --allow-scripts for the package being installed, so a block that still
+    # reaches this point is a residual (for example a dependency script).
+    if ($Command -eq 'npm' -and $output -match 'install scripts blocked') {
+        $blockedDetail = ((@($output -split "`n") | ForEach-Object { $_.Trim() } | Where-Object { $_ -match 'install-scripts' }) -join ' | ')
+        if ($blockedDetail.Length -gt 300) { $blockedDetail = $blockedDetail.Substring(0, 300) + ' ...' }
+        Write-Log (T ('{0} completed but install scripts were blocked: {1}' -f $Description, $blockedDetail) ('{0} tamamlandı ancak kurulum betikleri engellendi: {1}' -f $Description, $blockedDetail)) 'WARN'
+        return 1
+    }
     # winget returns negative codes when no updates available - treat as success
     $wingetAlreadyUpToDateCodes = @(-1978335212, -1978335189, -1978335190, -1978335191)
     if ($exitCode -eq 0 -or ($Command -eq 'winget' -and $wingetAlreadyUpToDateCodes -contains $exitCode)) {
         Write-Log (T ('{0} completed' -f $Description) ('{0} tamamlandı' -f $Description)) 'INFO'
         return 0
     }
-    # npm returns exit code 1 for warnings (e.g., blocked install scripts) - check if only warnings
+    # npm returns exit code 1 for warnings - check if only warnings
     if ($Command -eq 'npm' -and $exitCode -eq 1 -and $output -match '^npm (warn|notice)') {
         Write-Log (T ('{0} completed with warnings' -f $Description) ('{0} uyarılarla tamamlandı' -f $Description)) 'INFO'
         return 0
@@ -1373,7 +1384,7 @@ if ($nodeRow.Action -eq 'Update available') {
 $npmRow = $script:Plan | Where-Object { $_.Component -eq 'npm' }
 if ($npmRow.Action -eq 'Update available') {
     Write-Log (T 'Upgrading npm...' 'npm yükseltiliyor...') 'STEP'
-    $npmUpgrade = Run-Command 'npm' @('install', '--global', 'npm@latest') (T 'npm self-upgrade' 'npm kendini yükseltme')
+    $npmUpgrade = Run-Command 'npm' @('install', '--global', 'npm@latest', '--allow-scripts=npm') (T 'npm self-upgrade' 'npm kendini yükseltme')
     $npmAfter = Get-NpmVersion
     if ($npmUpgrade -eq 0) {
         $status = if ($npmCurrent -eq $npmAfter) { 'Up to date' } else { 'Updated' }
@@ -1400,7 +1411,7 @@ if ($npmPkgRow.Action -eq 'Update available') {
             $toVer = [string]$pkg.latest
             if (-not $name -or -not $toVer) { continue }
             Write-Log (T ('Upgrading {0} ({1} -> {2})...' -f $name, $fromVer, $toVer) ('{0} yükseltiliyor ({1} -> {2})...' -f $name, $fromVer, $toVer)) 'STEP'
-            $commandExit = Run-Command 'npm' @('install', '--global', "$name@$toVer") ((T 'npm upgrade' 'npm yükseltmesi') + " $name")
+            $commandExit = Run-Command 'npm' @('install', '--global', "$name@$toVer", "--allow-scripts=$name") ((T 'npm upgrade' 'npm yükseltmesi') + " $name")
             if ($commandExit -eq 0) { $npmPkgDetails += "$name $fromVer→$toVer" }
             else { $npmPkgDetails += ('{0} {1}' -f $name, (T 'FAILED' 'BAŞARISIZ')); $npmPkgFailed = $true; $script:OverallFailed = $true }
         }

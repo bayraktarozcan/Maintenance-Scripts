@@ -116,6 +116,15 @@ Describe 'Update-Components command patterns' {
         $script:Text | Should -Not -Match "npm', @\('update', '--global'\)"
     }
 
+    It 'Allows install scripts only for the package being installed' {
+        # Regression: without a scoped allow, npm's allowScripts policy blocks
+        # the postinstall of global tools (@opencode/cli, 2026-11-05 log) and
+        # the install silently completes without its lifecycle scripts.
+        $script:Text | Should -Match ([regex]::Escape("'--allow-scripts=npm'"))
+        $script:Text | Should -Match '--allow-scripts=\$name'
+        $script:Text | Should -Not -Match 'dangerously-allow-all-scripts'
+    }
+
     It 'Upgrades Node.js LTS via winget' {
         $script:Text | Should -Match 'OpenJS\.NodeJS\.LTS'
         $script:Text | Should -Match '@\(.+upgrade.+--id.+nodeExecId.+--exact.+--accept-source-agreements.+--accept-package-agreements'
@@ -575,6 +584,43 @@ Describe 'Update-Components logging and structure' {
         $script:Text | Should -Not -Match '\$firstLine'
         $script:Text | Should -Match '\$detail = \(\(@\(\$output -split'
         $script:Text | Should -Match 'Substring\(0, 400\)'
+    }
+
+    It 'Fails an npm install whose install scripts were blocked' {
+        # Regression: the 2026-11-05 run recorded @opencode/cli installed
+        # without its postinstall (blocked by the allowScripts policy) and
+        # still completed. Callers now pass a scoped --allow-scripts, and any
+        # residual block must fail by name instead of passing silently.
+        $tokens = $null; $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($script:Text, [ref]$tokens, [ref]$errors)
+        $errors | Should -BeNullOrEmpty
+        $func = @($ast.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Run-Command'
+        }, $true))[0]
+        $func | Should -Not -BeNullOrEmpty
+        $runCommandText = $func.Extent.Text
+
+        $blockedOutput = "npm warn install-scripts 1 package had install scripts blocked because they are not covered by allowScripts:`nnpm warn install-scripts   @opencode/cli@2.5.1 (postinstall: node ./postinstall.mjs)"
+        $cases = @(
+            @{ Output = $blockedOutput; Code = 0; Expect = 1 }
+            @{ Output = 'added 1 package'; Code = 0; Expect = 0 }
+            @{ Output = 'npm warn deprecated x@1.0.0'; Code = 1; Expect = 0 }
+        )
+        foreach ($case in $cases) {
+            $logs = [System.Collections.ArrayList]@()
+            $invoke = {
+                param([string]$OutText, [int]$OutCode)
+                function T { param($En, $Tr) $En }
+                function Write-Log { param($Msg, $Level) $null = $logs.Add($Msg) }
+                function Invoke-NativeCapture { param($Command, $Arguments, $DiscardError) [pscustomobject]@{ Output = $OutText; ExitCode = $OutCode } }
+                $Check = $false
+                Invoke-Expression $runCommandText
+                Run-Command 'npm' @('install', '--global', 'x@1.0.0') 'npm upgrade x'
+            }
+            $rc = & $invoke $case.Output $case.Code
+            $rc | Should -Be $case.Expect
+            if ($case.Expect -eq 1) { ($logs -join "`n") | Should -Match 'install scripts were blocked' }
+        }
     }
 
     It 'Retries a transient winget source failure once' {
