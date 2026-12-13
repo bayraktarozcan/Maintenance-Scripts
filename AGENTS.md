@@ -676,12 +676,13 @@ The shipped product is the set of scripts users run: the `Scripts/` launchers wi
 | `Tools/verify_mirror.py` | Developer-side mirror verifier: sync-sha + structure parity; `--selftest` runs its fixture suite, `--allow-missing` is the CI case; never makes network calls |
 | `Tools/Invoke-Gate.ps1` | Single local gate command running every CI-declared check |
 | `Tools/Install-Dependencies.ps1` | Single host dependency setup command (per-user scope, `-Check` verifies) |
+| `Tools/Install-Hooks.ps1` | Local hook installer: copies the tracked hooks into `.git/hooks` (`.bak` preserves the previous hook), `-Check` verifies byte identity, removes a local `core.hooksPath` override |
 | `Tools/Update-Components.ps1` | User-scope host component updater with `-Check`, one live line per component with a closing total, and JSON report |
 | `Tools/Build-ReleaseNotes.ps1` | Derives the canonical release title and bilingual body from `CHANGELOG.md` |
 | `Tools/Check-PythonFloor.ps1` | Read-only PEP EOL calendar check and CI floor parity; never holds a credential |
 | `Tools/Check-ReleaseHygiene.ps1` | Read-only two-host release audit with seven named checks and a generator check |
-| `Tests/` | Pester suites for report, encoding, source encoding, updater, language, gate, mirror, version parity, naming, heading case, hidden layers, line endings, final newline, release hygiene, generator, action refs, expression boundaries and hooks (25 files) |
-| `.githooks/` | Bundled local hooks; enable with `git config core.hooksPath .githooks` |
+| `Tests/` | Pester suites for report, encoding, source encoding, updater, language, gate, mirror, version parity, naming, heading case, hidden layers, line endings, final newline, release hygiene, generator, action refs, expression boundaries and hooks (27 files) |
+| `.githooks/` | Tracked local hooks; `Tools/Install-Hooks.ps1` copies pre-commit/pre-push into `.git/hooks` so the global ggshield wrapper chains them (commit-msg tracked, not wrapper-armed) |
 | `.github/` | GitHub quality gates |
 | `Docs/` | Tracked chapters: overview/setup, architecture, troubleshooting |
 | `Planning/` | Work plans and task tracking (local-only, assistant-managed) |
@@ -720,8 +721,8 @@ git show --format= --unified=0 HEAD | Select-String -Pattern '^\+.*[ \t]+$'
 # Mojibake / encoding gate (tracked files; also covered by Pester)
 powershell -NoProfile -File Tools/Check-Mojibake.ps1 -Files
 
-# Enable the bundled local hooks
-git config core.hooksPath .githooks
+# Arm the bundled local hooks (copy into .git/hooks; keeps the global ggshield wrapper chain)
+powershell -NoProfile -File Tools/Install-Hooks.ps1
 ```
 
 `.bat` launchers are covered statically by Pester (batch checks in `Tests/Bug-Report.Tests.ps1`, `Tests/LauncherLanguage.Tests.ps1`, and per-launcher suites) and are never executed by tests. The GitHub/GitLab validate gates run `Tools/Check-Mojibake.ps1` per push, and a weekly text audit scans the platforms' public fields.
@@ -783,4 +784,4 @@ Exemptions: `.github/`, `.githooks/`, `.idea/` (platform/tool fixed paths); `Log
 - Do not add scripts that make network calls or persist elevated privileges. Five named exceptions exist: `WinGet-Upgrade.bat` and `Update-Components.bat` (via `Tools/Update-Components.ps1`) delegate to `winget`, `pip`, or `npm`, which query configured sources and download packages; `Brave-Internal-Nightly-Updater.bat` (via `Tools/Brave-Internal-Nightly-Updater.ps1`) is user-triggered only and reads `versions.brave.com`, the GitHub API and release download, and the two Brave thumbprint files over HTTPS, installing only after explicit consent and hash/signature verification; `Tools/Check-PythonFloor.ps1` and `Tools/Check-ReleaseHygiene.ps1` make read-only HTTPS GETs to the Python release calendar and the public GitHub/GitLab APIs. None uploads user data, writes registry keys, or holds a credential; the two checks use no token and fail closed on transport errors.
 - The active `main-guard` ruleset lists the repository owner (`User` actor `86029038`, `bypass_mode: always`) in `bypass_actors`, so that actor can push to `main` directly and the ruleset rules are skipped for it. The rules are `deletion`, `non_fast_forward`, `required_linear_history`, `required_status_checks` and `pull_request`; classic branch protection also reports `allow_force_pushes: true` and `enforce_admins: false`. CI and the second host's pipeline therefore run after the push rather than gating it; the local gate is the pre-push control.
 
-<!-- mirror-sync: sync-sha=3266dfb82c801743e3b780c0dbaafb509d6900e7 -->
+<!-- mirror-sync: sync-sha=c57a7ac9163cb08e1770cbb01911309467286cd6 -->
