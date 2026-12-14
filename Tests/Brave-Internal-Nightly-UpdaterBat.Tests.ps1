@@ -46,6 +46,20 @@ Describe 'Brave-Internal-Nightly-Updater.bat log skeleton' {
         $script:Text | Should -Not -Match '%TEMP%\\Brave-Internal-Nightly-Updater'
     }
 
+    It 'Writes its separator lines without a stray space' {
+        # Regression: `echo. >> "%LOG%"` passed the space before the redirect
+        # to echo, so every separator line in the log held a single space
+        # (measured: 3 trailing-whitespace lines in every Brave log).
+        @($script:Lines | Where-Object { $_ -match '^echo\.\s*>>' }).Count | Should -Be 0
+        @($script:Lines | Where-Object { $_ -eq '>>"%LOG%" echo.' }).Count | Should -BeGreaterThan 1
+    }
+
+    It 'Echoes the command header without a trailing space' {
+        # Without arguments the old line ended in a space and the log kept it.
+        $script:Text | Should -Match '(?m)^set "RUNARGS=%\*"$'
+        $script:Text | Should -Match '(?m)^>>"%LOG%" echo \^> Brave-Internal-Nightly-Updater\.ps1%RUNARGS%$'
+    }
+
     It 'Forwards arguments to Tools/Brave-Internal-Nightly-Updater.ps1' {
         $script:Text | Should -Match 'Tools\\Brave-Internal-Nightly-Updater\.ps1'
         $script:Text | Should -Match '-File "%SCRIPT%" -LogPath "%LOG%" %\*'

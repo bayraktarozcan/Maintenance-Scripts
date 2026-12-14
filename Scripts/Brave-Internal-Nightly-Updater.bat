@@ -49,14 +49,17 @@ echo %MSG_INDEX% %INDEX%
 >>"%LOG%" echo %MSG_INDEX% %INDEX%
 set "EXITCODE=0"
 set "SCRIPT=%~dp0..\Tools\Brave-Internal-Nightly-Updater.ps1"
+rem Echo the header without a dangling space when no argument was given.
+set "RUNARGS=%*"
+if defined RUNARGS set "RUNARGS= %RUNARGS%"
 echo.
-echo. >> "%LOG%"
-echo ^> Brave-Internal-Nightly-Updater.ps1 %*
->>"%LOG%" echo ^> Brave-Internal-Nightly-Updater.ps1 %*
+>>"%LOG%" echo.
+echo ^> Brave-Internal-Nightly-Updater.ps1%RUNARGS%
+>>"%LOG%" echo ^> Brave-Internal-Nightly-Updater.ps1%RUNARGS%
 "%PSEXE%" -NoProfile -File "%SCRIPT%" -LogPath "%LOG%" %*
 set "EXITCODE=%ERRORLEVEL%"
 echo.
-echo. >> "%LOG%"
+>>"%LOG%" echo.
 echo %MSG_EXITCODE% %EXITCODE%
 >>"%LOG%" echo %MSG_EXITCODE% %EXITCODE%
 echo.
