@@ -17,7 +17,7 @@ BeforeAll {
     $script:ProjectTextConfigPath = Join-Path $PSScriptRoot 'no-such-language-config.ini'
 
     $script:FunctionNames = @(
-        'Write-Log', 'Stop-Nightly', 'Get-NightlyLocalAppData',
+        'Write-Log', 'Get-ConsoleWidth', 'Format-ConsoleLine', 'Stop-Nightly', 'Get-NightlyLocalAppData',
         'ConvertTo-BraveVersion', 'ConvertTo-NightlyVersionParts', 'Compare-NightlyVersion',
         'Get-NightlyAction', 'Get-NightlyVersionFromText', 'Get-NightlyVersionPrefix',
         'Test-BraveNightlyProductName', 'Test-BravePublisher', 'Test-SameWindowsPath',
@@ -33,7 +33,7 @@ BeforeAll {
         'Test-BraveNightlyRunning', 'Get-NightlyProcessId', 'Get-NightlyProcessTreeOrder',
         'Stop-BraveNightlyProcesses',
         'Start-BraveNightly', 'Test-NightlyInteractiveSession', 'Resolve-NightlyChoice',
-        'Read-NightlyKey', 'Read-NightlyChoice', 'Read-NightlyYesNo', 'Read-NightlyConsent',
+        'Read-NightlyKey', 'Clear-NightlyKeyBuffer', 'Read-NightlyChoice', 'Read-NightlyYesNo', 'Read-NightlyConsent',
         'Read-NightlyCloseConsent', 'Read-NightlyBackupConsent',
         'Read-NightlyContinueWithoutBackup', 'Remove-OldNightlyBackups', 'Clear-NightlyCache',
         'Get-NightlyFullBackupRoot', 'Remove-NightlyFullBackup',
@@ -471,9 +471,81 @@ Describe 'Brave-Internal-Nightly-Updater key consent' {
         $text | Should -Match 'Press Y or Enter for yes, N or Backspace for no'
     }
 
+    It 'Prints the prompt once, shows the hint once, and drains typed-ahead keys' {
+        # Regression: the prompt was rewritten for every unrecognized key, so
+        # one consent question could be listed again and again (arrow keys,
+        # held-key repeats, letters typed ahead of the previous prompt)
+        # before a single answer counted. The prompt and the hint now print
+        # once, and buffered keys are drained after the decision.
+        Mock Test-NightlyInteractiveSession { return $true }
+        $script:ClearCalls = 0
+        Mock Clear-NightlyKeyBuffer { $script:ClearCalls++ }
+        $script:KeyQueue = [System.Collections.Queue]::new()
+        $script:KeyQueue.Enqueue([System.ConsoleKeyInfo]::new([char]'x', [ConsoleKey]::X, $false, $false, $false))
+        $script:KeyQueue.Enqueue([System.ConsoleKeyInfo]::new([char]'x', [ConsoleKey]::X, $false, $false, $false))
+        $script:KeyQueue.Enqueue([System.ConsoleKeyInfo]::new([char]13, [ConsoleKey]::Enter, $false, $false, $false))
+        Mock Read-NightlyKey { return $script:KeyQueue.Dequeue() }
+
+        $script:Decision = $null
+        $output = & { $script:Decision = Read-NightlyChoice -Prompt 'Proceed? ' } 6>&1
+        $text = (@($output | ForEach-Object { $_.ToString() }) -join "`n")
+
+        $script:Decision | Should -BeTrue
+        $script:ClearCalls | Should -Be 1
+        @([regex]::Matches($text, 'Proceed\? ')).Count | Should -Be 1
+        @([regex]::Matches($text, 'Press Y or Enter')).Count | Should -Be 1
+    }
+
     It 'Cancels instead of guessing when no interactive session exists' {
         Mock Test-NightlyInteractiveSession { return $false }
         (Get-NightlyExit { Read-NightlyChoice -Prompt 'Proceed? ' }) | Should -Be 2
+    }
+}
+
+Describe 'Brave-Internal-Nightly-Updater console wrapping' {
+    It 'Wraps the console line under its message but keeps one log record' {
+        # Regression: long lines wrapped at the window edge and continued at
+        # column 0, so a continuation read as a new record. The console now
+        # resumes under the message (prefix + own indent); the log file
+        # keeps the single unwrapped record.
+        $fn = @($script:Ast.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Write-Log'
+        }, $true))[0]
+        $fn | Should -Not -BeNullOrEmpty
+        $savedWriteLog = Get-Item -Path 'Function:\Write-Log' -ErrorAction SilentlyContinue
+        Invoke-Expression $fn.Extent.Text
+        $savedLog = $script:LogFile
+        $savedEncoding = $script:LogEncoding
+        $savedWidth = Get-Item -Path 'Function:\Get-ConsoleWidth' -ErrorAction SilentlyContinue
+        $savedHost = Get-Item -Path 'Function:\Write-Host' -ErrorAction SilentlyContinue
+        $script:WrappedLines = New-Object System.Collections.Generic.List[string]
+        try {
+            function Get-ConsoleWidth { 40 }
+            function Write-Host { param([Parameter(ValueFromRemainingArguments = $true)]$Rest) $script:WrappedLines.Add([string]$Rest[0]) }
+            $script:LogFile = Join-Path $TestDrive 'brave-wrap.log'
+            $script:LogEncoding = New-Object System.Text.UTF8Encoding -ArgumentList $false
+            [System.IO.File]::WriteAllText($script:LogFile, '', $script:LogEncoding)
+            $message = 'Profile file count or size changed. Before: 5461 files / 1256190036 bytes; after: 5461 files / 1242985930 bytes.'
+            Write-Log $message 'WARN'
+            $logLines = [System.IO.File]::ReadAllLines($script:LogFile)
+            $logLines.Count | Should -Be 1
+            $logLines[0] | Should -Match ('^\[\d{2}:\d{2}:\d{2}\] \[WARN\] ' + [regex]::Escape($message) + '$')
+            $script:WrappedLines.Count | Should -BeGreaterThan 1
+            for ($i = 1; $i -lt $script:WrappedLines.Count; $i++) {
+                # WARN prefix is 18 chars: [HH:mm:ss] [WARN] plus one space.
+                $script:WrappedLines[$i] | Should -Match '^ {18}\S'
+                $script:WrappedLines[$i].Length -le 39 | Should -BeTrue
+            }
+            (($script:WrappedLines -join ' ') -replace '\s+', ' ').Trim() | Should -BeExactly (($logLines[0] -replace '\s+', ' ').Trim())
+        } finally {
+            $script:LogFile = $savedLog
+            $script:LogEncoding = $savedEncoding
+            if ($null -ne $savedWidth) { Set-Item -Path 'Function:\Get-ConsoleWidth' -Value $savedWidth.ScriptBlock -Force }
+            else { Remove-Item 'Function:\Get-ConsoleWidth' -ErrorAction SilentlyContinue }
+            if ($null -ne $savedWriteLog) { Set-Item -Path 'Function:\Write-Log' -Value $savedWriteLog.ScriptBlock -Force }
+            if ($null -ne $savedHost) { Set-Item -Path 'Function:\Write-Host' -Value $savedHost.ScriptBlock -Force }
+            else { Remove-Item 'Function:\Write-Host' -ErrorAction SilentlyContinue }
+        }
     }
 }
 

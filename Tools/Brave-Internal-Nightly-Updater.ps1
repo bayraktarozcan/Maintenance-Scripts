@@ -101,6 +101,60 @@ $script:ExitPostInstall = 7
 $script:ExitDetection = 8
 $script:ExitRollback = 9
 
+function Get-ConsoleWidth {
+    # Wrapping is a console concern only: a redirected stream (pipe, CI) has
+    # no window to measure and its reader does its own wrapping.
+    try {
+        if ([Console]::IsOutputRedirected) { return 0 }
+    } catch {
+        return 0
+    }
+    try {
+        return [int]$Host.UI.RawUI.WindowSize.Width
+    } catch {
+        try { return [int][Console]::WindowWidth } catch { return 0 }
+    }
+}
+
+function Format-ConsoleLine {
+    # A long line used to wrap at the console edge and continue at column 0, so
+    # a continuation lost the indent of the line it belongs to. The
+    # continuation now resumes under the message it continues: the caller's
+    # prefix plus the message's own leading spaces. Same contract as
+    # Update-Components.ps1.
+    param([string]$Prefix, [string]$Message, [int]$Width)
+
+    if ($Width -le 0) { return $Prefix + $Message }
+    # One cell of slack: a line that fills the window exactly can wrap on its
+    # own before the newline is written.
+    $limit = $Width - 1
+    if (($Prefix.Length + $Message.Length) -le $limit) { return $Prefix + $Message }
+
+    $lead = [regex]::Match($Message, '^ +').Value
+    $indent = $Prefix.Length + $lead.Length
+    $available = $limit - $indent
+    # Below this a hanging indent leaves too little text per line to help.
+    if ($available -lt 20) { return $Prefix + $Message }
+
+    $pad = ' ' * $indent
+    $remaining = $Message.Substring($lead.Length).Trim()
+    $chunks = New-Object System.Collections.Generic.List[string]
+    while ($remaining.Length -gt $available) {
+        # Break at the last space that still fits; a token wider than the line
+        # is split so no chunk can overflow the window.
+        $cut = $remaining.Substring(0, $available + 1).LastIndexOf(' ')
+        if ($cut -lt 1) { $cut = $available }
+        $chunks.Add($remaining.Substring(0, $cut).TrimEnd())
+        $remaining = $remaining.Substring($cut).TrimStart()
+    }
+    $chunks.Add($remaining)
+
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add($Prefix + $lead + $chunks[0])
+    for ($i = 1; $i -lt $chunks.Count; $i++) { $lines.Add($pad + $chunks[$i]) }
+    return $lines.ToArray()
+}
+
 function Write-Log {
     param(
         [string]$Message,
@@ -110,7 +164,9 @@ function Write-Log {
 
     $timestamp = Get-Date -Format 'HH:mm:ss'
     $tagged = ($Level -eq 'WARN' -or $Level -eq 'ERROR')
-    $line = if ($tagged) { "[$timestamp] [$Level] $Message" } else { "[$timestamp] $Message" }
+    $prefix = if ($tagged) { "[$timestamp] [$Level] " } else { "[$timestamp] " }
+    $blank = [string]::IsNullOrWhiteSpace($Message)
+    $line = if ($blank) { '' } else { $prefix + $Message }
 
     $color = switch ($Level) {
         'STEP'  { 'Cyan' }
@@ -121,7 +177,13 @@ function Write-Log {
         default { 'Gray' }
     }
 
-    Write-Host $line -ForegroundColor $color
+    # The console shows a wrapped line with a hanging indent; the log keeps
+    # one record per line, because a fixed wrap width in a file would be
+    # another reader's problem, not a repair.
+    $consoleLines = if ($blank) { @('') } else { @(Format-ConsoleLine -Prefix $prefix -Message $Message -Width (Get-ConsoleWidth)) }
+    foreach ($consoleLine in $consoleLines) {
+        Write-Host $consoleLine -ForegroundColor $color
+    }
 
     if ($script:LogFile) {
         try {
@@ -1862,6 +1924,16 @@ function Test-NightlyConsentAnswer {
     return ($normalized -in @('E', 'EVET', 'Y', 'YES'))
 }
 
+function Clear-NightlyKeyBuffer {
+    # Discard keystrokes typed ahead of the decision (held-key auto-repeat or
+    # a word typed at the previous prompt) so the console buffer cannot be
+    # mistaken for answers at the next prompt. Best effort: when input is
+    # redirected there is no buffer to clear.
+    try {
+        while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) }
+    } catch { }
+}
+
 function Read-NightlyChoice {
     param([string]$Prompt)
 
@@ -1869,8 +1941,13 @@ function Read-NightlyChoice {
         Stop-Nightly (T 'No interactive session; user consent cannot be obtained.' 'Etkileşimli oturum yok; kullanıcı onayı alınamaz.') $script:ExitCancelled
     }
 
+    # The prompt is printed once. An unrecognized key only earns the hint
+    # line (once); reprinting the prompt for every stray keystroke (arrow
+    # keys, held-key repeats, letters typed ahead of the previous prompt)
+    # listed the same question again and again before one answer counted.
+    Write-Host $Prompt -NoNewline
+    $hintShown = $false
     while ($true) {
-        Write-Host $Prompt -NoNewline
         try {
             $key = Read-NightlyKey
         } catch {
@@ -1884,6 +1961,7 @@ function Read-NightlyChoice {
 
         $decision = Resolve-NightlyChoice -Key $key
         if ($decision -ne $null) {
+            Clear-NightlyKeyBuffer
             if ($decision) {
                 Write-Host (T 'Yes' 'Evet') -ForegroundColor Green
             } else {
@@ -1892,8 +1970,11 @@ function Read-NightlyChoice {
             return $decision
         }
 
-        Write-Host ''
-        Write-Host (T 'Press Y or Enter for yes, N or Backspace for no.' 'Evet için E veya Enter, hayır için H veya Backspace tuşuna basın.') -ForegroundColor Yellow
+        if (-not $hintShown) {
+            Write-Host ''
+            Write-Host (T 'Press Y or Enter for yes, N or Backspace for no.' 'Evet için E veya Enter, hayır için H veya Backspace tuşuna basın.') -ForegroundColor Yellow
+            $hintShown = $true
+        }
     }
 }
 
