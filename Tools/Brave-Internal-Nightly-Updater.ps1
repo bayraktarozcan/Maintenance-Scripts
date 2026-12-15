@@ -121,8 +121,7 @@ function Format-ConsoleLine {
     # A long line used to wrap at the console edge and continue at column 0, so
     # a continuation lost the indent of the line it belongs to. The
     # continuation now resumes under the message it continues: the caller's
-    # prefix plus the message's own leading spaces. Same contract as
-    # Update-Components.ps1.
+    # prefix plus the message's own leading spaces.
     param([string]$Prefix, [string]$Message, [int]$Width)
 
     if ($Width -le 0) { return $Prefix + $Message }
@@ -134,8 +133,10 @@ function Format-ConsoleLine {
     $lead = [regex]::Match($Message, '^ +').Value
     $indent = $Prefix.Length + $lead.Length
     $available = $limit - $indent
-    # Below this a hanging indent leaves too little text per line to help.
-    if ($available -lt 20) { return $Prefix + $Message }
+    # Below this a hanging indent leaves too little text per line to help; the
+    # unwrapped line is left to the host only when a word cannot fit beside
+    # the indent at all.
+    if ($available -lt 8) { return $Prefix + $Message }
 
     $pad = ' ' * $indent
     $remaining = $Message.Substring($lead.Length).Trim()
@@ -154,6 +155,35 @@ function Format-ConsoleLine {
     $lines.Add($Prefix + $lead + $chunks[0])
     for ($i = 1; $i -lt $chunks.Count; $i++) { $lines.Add($pad + $chunks[$i]) }
     return $lines.ToArray()
+}
+
+function Write-NightlyConsoleLine {
+    # Console-only counterpart of Write-Log for lines that have no log record
+    # (the log itself could not be opened or written). Same hanging indent,
+    # so a long path or exception continues under its prefix instead of
+    # resuming at column 0 like a new, unindented record.
+    param([string]$Prefix, [string]$Message, [string]$ForegroundColor)
+
+    $lines = @(Format-ConsoleLine -Prefix $Prefix -Message $Message -Width (Get-ConsoleWidth))
+    foreach ($line in $lines) {
+        if ($ForegroundColor) { Write-Host $line -ForegroundColor $ForegroundColor }
+        else { Write-Host $line }
+    }
+}
+
+function Write-NightlyPrompt {
+    # The prompt starts at column 0, so every continuation resumes at column
+    # 0 under the prompt it continues. Pre-wrapping through the same
+    # formatter keeps each break at a word boundary (with the one-cell slack
+    # the formatter reserves) instead of the host splitting whatever reaches
+    # the edge; the last chunk stays open for the typed answer.
+    param([string]$Prompt)
+
+    $lines = @(Format-ConsoleLine -Prefix '' -Message $Prompt -Width (Get-ConsoleWidth))
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($i -eq $lines.Count - 1) { Write-Host $lines[$i] -NoNewline }
+        else { Write-Host $lines[$i] }
+    }
 }
 
 function Write-Log {
@@ -195,7 +225,7 @@ function Write-Log {
             )
         } catch {
             $script:LogWriteFailed = $true
-            Write-Host (T "[WARN] Log write failed: $($_.Exception.Message)" "[WARN] Günlüğe yazılamadı: $($_.Exception.Message)") -ForegroundColor Yellow
+            Write-NightlyConsoleLine -Prefix '[WARN] ' -Message (T "Log write failed: $($_.Exception.Message)" "Günlüğe yazılamadı: $($_.Exception.Message)") -ForegroundColor Yellow
         }
     }
 }
@@ -216,7 +246,7 @@ function Initialize-NightlyLog {
             $script:LogFile = $resolved
             return
         } catch {
-            Write-Host (T "[ERROR] Log file could not be opened: $($_.Exception.Message)" "[ERROR] Günlük dosyası açılamadı: $($_.Exception.Message)") -ForegroundColor Red
+            Write-NightlyConsoleLine -Prefix '[ERROR] ' -Message (T "Log file could not be opened: $($_.Exception.Message)" "Günlük dosyası açılamadı: $($_.Exception.Message)") -ForegroundColor Red
             exit $script:ExitEnvironment
         }
     }
@@ -251,7 +281,7 @@ function Initialize-NightlyLog {
 
         $script:LogFile = $logFile
     } catch {
-        Write-Host (T "[ERROR] Log folder could not be created: $($_.Exception.Message)" "[ERROR] Günlük klasörü oluşturulamadı: $($_.Exception.Message)") -ForegroundColor Red
+        Write-NightlyConsoleLine -Prefix '[ERROR] ' -Message (T "Log folder could not be created: $($_.Exception.Message)" "Günlük klasörü oluşturulamadı: $($_.Exception.Message)") -ForegroundColor Red
         exit $script:ExitEnvironment
     }
 }
@@ -1946,7 +1976,7 @@ function Read-NightlyChoice {
     # line (once); reprinting the prompt for every stray keystroke (arrow
     # keys, held-key repeats, letters typed ahead of the previous prompt)
     # listed the same question again and again before one answer counted.
-    Write-Host $Prompt -NoNewline
+    Write-NightlyPrompt -Prompt $Prompt
     $hintShown = $false
     while ($true) {
         try {
@@ -1973,7 +2003,7 @@ function Read-NightlyChoice {
 
         if (-not $hintShown) {
             Write-Host ''
-            Write-Host (T 'Press Y or Enter for yes, N or Backspace for no.' 'Evet için E veya Enter, hayır için H veya Backspace tuşuna basın.') -ForegroundColor Yellow
+            Write-Log (T 'Press Y or Enter for yes, N or Backspace for no.' 'Evet için E veya Enter, hayır için H veya Backspace tuşuna basın.') 'WARN'
             $hintShown = $true
         }
     }
@@ -1983,7 +2013,7 @@ function Read-NightlyYesNo {
     param([string]$Prompt)
 
     if ($script:NightlyAutoMode) {
-        Write-Host $Prompt -NoNewline
+        Write-NightlyPrompt -Prompt $Prompt
         Write-Host (T 'Yes (Auto mode)' 'Evet (Otomatik kip)') -ForegroundColor Green
         Write-Log ((T 'Auto mode accepted the default answer for: ' 'Otomatik kip varsayılan yanıtı kabul etti: ') + $Prompt) 'INFO'
         return $true
@@ -1993,9 +2023,9 @@ function Read-NightlyYesNo {
 
 function Read-NightlyCloseConsent {
     Write-Host ''
-    Write-Host (T 'Brave Nightly is open or a related background process is running.' 'Brave Nightly açık veya ilgili arka plan işlemi çalışıyor.') -ForegroundColor Yellow
-    Write-Host (T 'The updater needs it closed for the profile backup and installation.' 'Güncelleyici, profil yedeği ve kurulum için kapatılmasını gerektiriyor.') -ForegroundColor Yellow
-    Write-Host (T 'Other Brave channels (Stable, Beta, Dev, Origin) are not touched.' 'Diğer Brave kanallarına (Stable, Beta, Dev, Origin) dokunulmaz.') -ForegroundColor Yellow
+    Write-Log (T 'Brave Nightly is open or a related background process is running.' 'Brave Nightly açık veya ilgili arka plan işlemi çalışıyor.') 'WARN'
+    Write-Log (T 'The updater needs it closed for the profile backup and installation.' 'Güncelleyici, profil yedeği ve kurulum için kapatılmasını gerektiriyor.') 'WARN'
+    Write-Log (T 'Other Brave channels (Stable, Beta, Dev, Origin) are not touched.' 'Diğer Brave kanallarına (Stable, Beta, Dev, Origin) dokunulmaz.') 'WARN'
     return (Read-NightlyYesNo -Prompt (T `
         'May I close Brave Nightly for this update? [Y/N] (Enter=Yes, Backspace=No)' `
         'Brave Nightly bu güncelleme için kapatılsın mı? [E/H] (Enter=Evet, Backspace=Hayır)'))
@@ -2010,9 +2040,9 @@ function Read-NightlyConsent {
 function Read-NightlyAutoModeConsent {
     $script:NightlyAutoMode = $false
     Write-Host ''
-    Write-Host (T `
+    Write-Log (T `
         'Auto mode answers every later question from this tool in this run with its default (Enter = Yes), including closing Brave Nightly, creating or skipping the profile backup, and deleting the full backup after the update.' `
-        'Otomatik kip bu aracın bu çalışmadaki sonraki tüm sorularını varsayılan yanıtıyla (Enter = Evet) yanıtlar; Brave Nightly uygulamasını kapatma, profil yedeğini oluşturma veya atlama ve güncelleme sonrasında tam yedeği silme dahil.') -ForegroundColor Cyan
+        'Otomatik kip bu aracın bu çalışmadaki sonraki tüm sorularını varsayılan yanıtıyla (Enter = Evet) yanıtlar; Brave Nightly uygulamasını kapatma, profil yedeğini oluşturma veya atlama ve güncelleme sonrasında tam yedeği silme dahil.') 'STEP'
     $enabled = Read-NightlyYesNo -Prompt (T `
         'Enable Auto mode for this run? [Y/N] (Enter=Yes, Backspace=No)' `
         'Bu çalışma için Otomatik kip etkinleştirilsin mi? [E/H] (Enter=Evet, Backspace=Hayır)')
@@ -2029,7 +2059,7 @@ function Read-NightlyBackupConsent {
     param([string]$BackupPath)
 
     Write-Host ''
-    Write-Host (T 'A dated copy of your user profile can be saved before installation.' 'Kurulumdan önce kullanıcı profilinizin tarihli bir kopyası kaydedilebilir.') -ForegroundColor Cyan
+    Write-Log (T 'A dated copy of your user profile can be saved before installation.' 'Kurulumdan önce kullanıcı profilinizin tarihli bir kopyası kaydedilebilir.') 'STEP'
     return (Read-NightlyYesNo -Prompt (T `
         ('Create this backup at {0} before installation? [Y/N] (Enter=Yes, Backspace=No)' -f $BackupPath) `
         ('Kurulumdan önce bu yedeği {0} konumuna almak ister misiniz? [E/H] (Enter=Evet, Backspace=Hayır)' -f $BackupPath)))
@@ -2053,9 +2083,9 @@ function Read-NightlyBackupRemovalConsent {
     }
 
     Write-Host ''
-    Write-Host (T 'The update is complete and the installed version was verified.' 'Güncelleme tamamlandı ve kurulu sürüm doğrulandı.') -ForegroundColor Cyan
-    Write-Host (T ('The full profile backup from this run is still on disk: {0}' -f $BackupPath) ('Bu koşuda alınan tam profil yedeği hâlâ diskte: {0}' -f $BackupPath))
-    Write-Host (T 'Deleting it is permanent: the pre-update profile copy cannot be restored afterwards.' 'Silme kalıcıdır: güncelleme öncesi profil kopyası sonrasında geri getirilemez.') -ForegroundColor Yellow
+    Write-Log (T 'The update is complete and the installed version was verified.' 'Güncelleme tamamlandı ve kurulu sürüm doğrulandı.') 'STEP'
+    Write-Log (T ('The full profile backup from this run is still on disk: {0}' -f $BackupPath) ('Bu koşuda alınan tam profil yedeği hâlâ diskte: {0}' -f $BackupPath))
+    Write-Log (T 'Deleting it is permanent: the pre-update profile copy cannot be restored afterwards.' 'Silme kalıcıdır: güncelleme öncesi profil kopyası sonrasında geri getirilemez.') 'WARN'
     return (Read-NightlyYesNo -Prompt (T `
         'Delete this full backup permanently? [Y/N] (Enter=Yes, Backspace=No)' `
         'Bu tam yedek kalıcı olarak silinsin mi? [E/H] (Enter=Evet, Backspace=Hayır)'))
@@ -2440,7 +2470,7 @@ $exitCode = Invoke-BraveInternalNightlyUpdate -CheckMode:$Check
 
 if ($script:LogWriteFailed -and $exitCode -eq 0) {
     $exitCode = $script:ExitEnvironment
-    Write-Host (T '[WARN] The operation completed, but the log was written incompletely.' '[WARN] İşlem tamamlandı ancak günlük eksik yazıldı.') -ForegroundColor Yellow
+    Write-NightlyConsoleLine -Prefix '[WARN] ' -Message (T 'The operation completed, but the log was written incompletely.' 'İşlem tamamlandı ancak günlük eksik yazıldı.') -ForegroundColor Yellow
 }
 
 exit $exitCode

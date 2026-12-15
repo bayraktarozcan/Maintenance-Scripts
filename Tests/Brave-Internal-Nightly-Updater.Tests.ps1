@@ -17,7 +17,7 @@ BeforeAll {
     $script:ProjectTextConfigPath = Join-Path $PSScriptRoot 'no-such-language-config.ini'
 
     $script:FunctionNames = @(
-        'Write-Log', 'Get-ConsoleWidth', 'Format-ConsoleLine', 'Stop-Nightly', 'Get-NightlyLocalAppData',
+        'Write-Log', 'Get-ConsoleWidth', 'Format-ConsoleLine', 'Write-NightlyConsoleLine', 'Write-NightlyPrompt', 'Stop-Nightly', 'Get-NightlyLocalAppData',
         'ConvertTo-BraveVersion', 'ConvertTo-NightlyVersionParts', 'Compare-NightlyVersion',
         'Get-NightlyAction', 'Get-NightlyVersionFromText', 'Get-NightlyVersionPrefix',
         'Test-BraveNightlyProductName', 'Test-BravePublisher', 'Test-SameWindowsPath',
@@ -405,6 +405,8 @@ Describe 'Brave-Internal-Nightly-Updater backup consent' {
         $destination = Join-Path $TestDrive 'Brave-Software\Backups\BraveNightly-Backup-20261207-120000'
         $script:consentPrompt = $null
         Mock Read-NightlyYesNo { param([string]$Prompt) $script:consentPrompt = $Prompt; return $true }
+        # The introduction is a logged record now; surface it as console text.
+        Mock Write-Log { param([string]$Message, [string]$Level = 'INFO') Write-Host $Message }
 
         $output = & { Read-NightlyBackupConsent -BackupPath $destination } 6>&1
         $text = (@($output | ForEach-Object { $_.ToString() }) -join "`n")
@@ -463,6 +465,8 @@ Describe 'Brave-Internal-Nightly-Updater key consent' {
         $script:KeyQueue.Enqueue([System.ConsoleKeyInfo]::new([char]'x', [ConsoleKey]::X, $false, $false, $false))
         $script:KeyQueue.Enqueue([System.ConsoleKeyInfo]::new([char]8, [ConsoleKey]::Backspace, $false, $false, $false))
         Mock Read-NightlyKey { return $script:KeyQueue.Dequeue() }
+        # The hint is a logged WARN record now; surface it as console text.
+        Mock Write-Log { param([string]$Message, [string]$Level = 'INFO') Write-Host $Message }
 
         $script:Decision = $null
         $output = & { $script:Decision = Read-NightlyChoice -Prompt 'Proceed? ' } 6>&1
@@ -486,6 +490,8 @@ Describe 'Brave-Internal-Nightly-Updater key consent' {
         $script:KeyQueue.Enqueue([System.ConsoleKeyInfo]::new([char]'x', [ConsoleKey]::X, $false, $false, $false))
         $script:KeyQueue.Enqueue([System.ConsoleKeyInfo]::new([char]13, [ConsoleKey]::Enter, $false, $false, $false))
         Mock Read-NightlyKey { return $script:KeyQueue.Dequeue() }
+        # The hint is a logged WARN record now; surface it as console text.
+        Mock Write-Log { param([string]$Message, [string]$Level = 'INFO') Write-Host $Message }
 
         $script:Decision = $null
         $output = & { $script:Decision = Read-NightlyChoice -Prompt 'Proceed? ' } 6>&1
@@ -650,6 +656,133 @@ Describe 'Brave-Internal-Nightly-Updater console wrapping' {
             if ($null -ne $savedHost) { Set-Item -Path 'Function:\Write-Host' -Value $savedHost.ScriptBlock -Force }
             else { Remove-Item 'Function:\Write-Host' -ErrorAction SilentlyContinue }
         }
+    }
+
+    It 'Wraps at a narrow width instead of returning one column-0 line' {
+        # Below the old 20-cell floor a WARN line in a narrow window came back
+        # unwrapped and the host resumed it at column 0. The floor is now the
+        # width of a short word, so the hanging indent still applies.
+        $message = 'Profile file count or size changed. Before: 7080 files / 1669271645 bytes; after: 4911 files / 1559276966 bytes. Content immutability could not be verified.'
+        $out = @(Format-ConsoleLine -Prefix '[22:58:01] [WARN] ' -Message $message -Width 30)
+        $out.Count | Should -BeGreaterThan 1
+        $out[0] | Should -Match '^\[22:58:01\] \[WARN\] Profile$'
+        for ($i = 1; $i -lt $out.Count; $i++) {
+            $out[$i] | Should -Match '^ {18}\S'
+            $out[$i].Length -le 29 | Should -BeTrue
+        }
+    }
+
+    It 'Pre-wraps the prompt at word boundaries and keeps the last chunk open' {
+        $savedWidth = Get-Item -Path 'Function:\Get-ConsoleWidth' -ErrorAction SilentlyContinue
+        $savedHost = Get-Item -Path 'Function:\Write-Host' -ErrorAction SilentlyContinue
+        $script:CapturedLines = New-Object System.Collections.Generic.List[object]
+        try {
+            function Get-ConsoleWidth { 40 }
+            function Write-Host {
+                param([Parameter(Position = 0)][string]$Message, [Parameter(ValueFromRemainingArguments = $true)]$Rest, [switch]$NoNewline, [string]$ForegroundColor)
+                $script:CapturedLines.Add([pscustomobject]@{ Text = [string]$Message; NoNewline = [bool]$NoNewline })
+            }
+            $prompt = 'Create this backup at the dated folder before installation? [Y/N] (Enter=Yes, Backspace=No)'
+            Write-NightlyPrompt -Prompt $prompt
+
+            $script:CapturedLines.Count | Should -BeGreaterThan 1
+            @($script:CapturedLines | Where-Object { $_.Text.Length -gt 39 }).Count | Should -Be 0
+            @($script:CapturedLines | Where-Object { $_.NoNewline }).Count | Should -Be 1
+            $script:CapturedLines[$script:CapturedLines.Count - 1].NoNewline | Should -BeTrue
+            (($script:CapturedLines | ForEach-Object { $_.Text }) -join ' ') | Should -BeExactly $prompt
+        } finally {
+            if ($null -ne $savedWidth) { Set-Item -Path 'Function:\Get-ConsoleWidth' -Value $savedWidth.ScriptBlock -Force }
+            else { Remove-Item 'Function:\Get-ConsoleWidth' -ErrorAction SilentlyContinue }
+            if ($null -ne $savedHost) { Set-Item -Path 'Function:\Write-Host' -Value $savedHost.ScriptBlock -Force }
+            else { Remove-Item 'Function:\Write-Host' -ErrorAction SilentlyContinue }
+        }
+    }
+
+    It 'Keeps consent introductions on the record path after the blank separator' {
+        # Regression (run of 15 December 2026, 22:47): after a WARN record and
+        # a blank separator the close-consent guidance was written with raw
+        # Write-Host flush to column 0 (and never reached the log), so its
+        # wrapped lines read as new records. The guidance is a logged WARN
+        # record now; only the prompt and its Auto-mode answer stay at
+        # column 0, the prompt pre-wrapped at word boundaries.
+        $fn = @($script:Ast.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Write-Log'
+        }, $true))[0]
+        $fn | Should -Not -BeNullOrEmpty
+        $savedWriteLog = Get-Item -Path 'Function:\Write-Log' -ErrorAction SilentlyContinue
+        Invoke-Expression $fn.Extent.Text
+        $savedLog = $script:LogFile
+        $savedEncoding = $script:LogEncoding
+        $savedWidth = Get-Item -Path 'Function:\Get-ConsoleWidth' -ErrorAction SilentlyContinue
+        $savedHost = Get-Item -Path 'Function:\Write-Host' -ErrorAction SilentlyContinue
+        $script:CapturedLines = New-Object System.Collections.Generic.List[object]
+        try {
+            function Get-ConsoleWidth { 40 }
+            function Write-Host {
+                param([Parameter(Position = 0)][string]$Message, [Parameter(ValueFromRemainingArguments = $true)]$Rest, [switch]$NoNewline, [string]$ForegroundColor)
+                $script:CapturedLines.Add([pscustomobject]@{ Text = [string]$Message; NoNewline = [bool]$NoNewline })
+            }
+            $script:LogFile = Join-Path $TestDrive 'brave-consent.log'
+            $script:LogEncoding = New-Object System.Text.UTF8Encoding -ArgumentList $false
+            [System.IO.File]::WriteAllText($script:LogFile, '', $script:LogEncoding)
+            $script:NightlyAutoMode = $true
+
+            $script:CloseAnswer = $null
+            $script:CloseAnswer = Read-NightlyCloseConsent
+
+            $script:CloseAnswer | Should -BeTrue
+            $texts = @($script:CapturedLines | ForEach-Object { $_.Text })
+            # Blank separator first, then the three WARN records, the prompt,
+            # its answer, and the logged Auto-mode acceptance.
+            $texts[0] | Should -BeExactly ''
+            @($texts | Where-Object { $_ -match '^\[\d{2}:\d{2}:\d{2}\] \[WARN\] ' }).Count | Should -Be 3
+            @($texts | Where-Object { $_ -match '^(Brave Nightly is open or|The updater needs|Other Brave channels)' }).Count | Should -Be 0
+            @($texts | Where-Object { $_.Length -gt 39 }).Count | Should -Be 0
+
+            $promptIndex = -1
+            for ($i = 0; $i -lt $texts.Count; $i++) {
+                if ($texts[$i] -match '^May I close Brave Nightly') { $promptIndex = $i; break }
+            }
+            $promptIndex | Should -BeGreaterThan 1
+            for ($i = 1; $i -lt $promptIndex; $i++) {
+                if ($texts[$i] -match '^\[\d{2}:\d{2}:\d{2}\] \[WARN\] ') { continue }
+                $texts[$i] | Should -Match '^ {18}\S'
+            }
+            $answerIndex = $promptIndex
+            while ($answerIndex -lt $texts.Count -and $texts[$answerIndex] -ne 'Yes (Auto mode)') { $answerIndex++ }
+            $answerIndex | Should -BeLessThan $texts.Count
+            for ($i = $answerIndex + 1; $i -lt $texts.Count; $i++) {
+                if ($texts[$i] -match '^\[\d{2}:\d{2}:\d{2}\] ') { continue }
+                $texts[$i] | Should -Match '^ {11}\S'
+            }
+
+            $logLines = [System.IO.File]::ReadAllLines($script:LogFile)
+            $logLines.Count | Should -Be 4
+            ($logLines -join "`n") | Should -Match 'Brave Nightly is open or a related'
+            ($logLines -join "`n") | Should -Match 'The updater needs it closed'
+            ($logLines -join "`n") | Should -Match 'Other Brave channels'
+            ($logLines -join "`n") | Should -Match 'Auto mode accepted the default answer for: May I close Brave Nightly'
+        } finally {
+            $script:NightlyAutoMode = $false
+            $script:LogFile = $savedLog
+            $script:LogEncoding = $savedEncoding
+            if ($null -ne $savedWidth) { Set-Item -Path 'Function:\Get-ConsoleWidth' -Value $savedWidth.ScriptBlock -Force }
+            else { Remove-Item 'Function:\Get-ConsoleWidth' -ErrorAction SilentlyContinue }
+            if ($null -ne $savedWriteLog) { Set-Item -Path 'Function:\Write-Log' -Value $savedWriteLog.ScriptBlock -Force }
+            if ($null -ne $savedHost) { Set-Item -Path 'Function:\Write-Host' -Value $savedHost.ScriptBlock -Force }
+            else { Remove-Item 'Function:\Write-Host' -ErrorAction SilentlyContinue }
+        }
+    }
+
+    It 'Routes every consent introduction through Write-Log, never raw Write-Host' {
+        $script:Text | Should -Not -Match "Write-Host \(T 'Brave Nightly is open or"
+        $script:Text | Should -Not -Match "Write-Host \(T 'The updater needs it closed"
+        $script:Text | Should -Not -Match "Write-Host \(T 'Other Brave channels"
+        $script:Text | Should -Not -Match "Write-Host \(T 'A dated copy of your user profile"
+        $script:Text | Should -Not -Match "Write-Host \(T 'The update is complete and the installed version"
+        $script:Text | Should -Not -Match "Write-Host \(T 'Deleting it is permanent"
+        $script:Text | Should -Not -Match "Write-Host \(T 'Press Y or Enter"
+        @([regex]::Matches($script:Text, 'Write-NightlyPrompt -Prompt')).Count | Should -Be 2
     }
 }
 

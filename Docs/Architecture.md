@@ -202,6 +202,11 @@ no automatic update; a run starts only when the user runs the launcher.
    installer cached. Unless Auto mode was enabled for the run, every consent
    prompt reads a single key: Enter or `Y`/`E` means yes, Backspace or `N`/`H`
    means no, and an unknown key shows the key hint once and keeps waiting.
+   The consent introductions (close, backup, backup removal, the Auto mode
+   choice and the hint) are logged `Write-Log` records, so they carry the
+   timestamp prefix and the hanging indent like every other line; the prompt
+   itself starts at column 0 and is pre-wrapped at word boundaries, with its
+   continuation under the prompt.
 8. **Browser state and backups**: when Nightly is running, a second prompt
    asks whether it may be closed for this run only. A yes lets the tool ask
    the browser window to close normally (`CloseMainWindow`) and, after a grace
@@ -510,7 +515,11 @@ başlar.
    reddetmek `2` ile iptal eder ve doğrulanmış paketi önbellekte bırakır.
    Koşu için Otomatik kip etkinleştirilmediyse her onay istemi tek tuş okur:
    Enter veya `E`/`Y` evet, Backspace veya `H`/`N` hayır demektir; bilinmeyen
-   tuş ipucunu bir kez gösterir ve beklemeye devam eder.
+   tuş ipucunu bir kez gösterir ve beklemeye devam eder. Onay girişleri
+   (kapatma, yedek, yedek kaldırma, Otomatik kip seçimi ve ipucu) günlük
+   `Write-Log` kayıtlarıdır; bu yüzden her öteki satır gibi zaman damgası
+   öneki ve askı girintisi taşırlar. İstemin kendisi sütun 0'da başlar ve
+   sözcük sınırlarında önceden sarılır; devamı istemin altında sürer.
 8. **Tarayıcı durumu ve yedekler**: Nightly açıksa yalnızca bu koşu için
    kapatılmasına izin verilip verilmediği ikinci bir istemle sorulur. Evet
    denirse araç önce tarayıcı penceresini normal yolla kapatmasını ister
