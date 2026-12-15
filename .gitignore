@@ -60,3 +60,8 @@ __pycache__/
 # [TR] Yalnızca yerel JetBrains önbellek betikleri; ürünleşene kadar hariç tutulur.
 /Scripts/Clear-JetBrainsCaches.ps1
 /Tests/Clear-JetBrainsCaches.Tests.ps1
+
+# 12. BİLGİ BANKASI / KNOWLEDGE BASEMENT
+# [EN] Local-only know-how library; reference material stays out of version control.
+# [TR] Yalnızca yerel bilgi kütüphanesi; başvuru malzemesi sürüm kontrolüne girmez.
+/Knowledge-Basement/
