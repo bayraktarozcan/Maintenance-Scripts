@@ -34,6 +34,7 @@ BeforeAll {
         'Stop-BraveNightlyProcesses',
         'Start-BraveNightly', 'Test-NightlyInteractiveSession', 'Resolve-NightlyChoice',
         'Read-NightlyKey', 'Clear-NightlyKeyBuffer', 'Read-NightlyChoice', 'Read-NightlyYesNo', 'Read-NightlyConsent',
+        'Read-NightlyAutoModeConsent',
         'Read-NightlyCloseConsent', 'Read-NightlyBackupConsent',
         'Read-NightlyContinueWithoutBackup', 'Remove-OldNightlyBackups', 'Clear-NightlyCache',
         'Get-NightlyFullBackupRoot', 'Remove-NightlyFullBackup',
@@ -499,6 +500,109 @@ Describe 'Brave-Internal-Nightly-Updater key consent' {
     It 'Cancels instead of guessing when no interactive session exists' {
         Mock Test-NightlyInteractiveSession { return $false }
         (Get-NightlyExit { Read-NightlyChoice -Prompt 'Proceed? ' }) | Should -Be 2
+    }
+}
+
+Describe 'Brave-Internal-Nightly-Updater Auto mode' {
+    BeforeEach {
+        $script:NightlyAutoMode = $false
+        $script:ReadKeyCalls = 0
+        Mock Test-NightlyInteractiveSession { return $true }
+    }
+
+    AfterEach {
+        $script:NightlyAutoMode = $false
+    }
+
+    It 'Offers Auto mode before download and enables it when approved' {
+        Mock Read-NightlyKey { $script:ReadKeyCalls++; return [System.ConsoleKeyInfo]::new([char]13, [ConsoleKey]::Enter, $false, $false, $false) }
+
+        $script:AutoAnswer = $null
+        $null = & { $script:AutoAnswer = Read-NightlyAutoModeConsent } 6>&1
+
+        $script:AutoAnswer | Should -BeTrue
+        $script:NightlyAutoMode | Should -BeTrue
+        $script:ReadKeyCalls | Should -Be 1
+    }
+
+    It 'Resets a stale Auto flag before asking its own question' {
+        $script:NightlyAutoMode = $true
+        Mock Read-NightlyKey { $script:ReadKeyCalls++; return [System.ConsoleKeyInfo]::new([char]8, [ConsoleKey]::Backspace, $false, $false, $false) }
+
+        $script:AutoAnswer = $null
+        $null = & { $script:AutoAnswer = Read-NightlyAutoModeConsent } 6>&1
+
+        $script:AutoAnswer | Should -BeFalse
+        $script:NightlyAutoMode | Should -BeFalse
+        $script:ReadKeyCalls | Should -Be 1
+    }
+
+    It 'Keeps the existing flow when Auto mode is declined' {
+        Mock Read-NightlyKey { $script:ReadKeyCalls++; return [System.ConsoleKeyInfo]::new([char]8, [ConsoleKey]::Backspace, $false, $false, $false) }
+
+        $script:AutoAnswer = $null
+        $null = & { $script:AutoAnswer = Read-NightlyAutoModeConsent } 6>&1
+
+        $script:AutoAnswer | Should -BeFalse
+        $script:NightlyAutoMode | Should -BeFalse
+        $script:ReadKeyCalls | Should -Be 1
+
+        # A later question still waits for its own answer instead of using a default.
+        Mock Read-NightlyKey { $script:ReadKeyCalls++; return [System.ConsoleKeyInfo]::new([char]13, [ConsoleKey]::Enter, $false, $false, $false) }
+        $script:ConsentAnswer = $null
+        $null = & { $script:ConsentAnswer = Read-NightlyConsent } 6>&1
+        $script:ConsentAnswer | Should -BeTrue
+        $script:ReadKeyCalls | Should -Be 2
+    }
+
+    It 'Accepts the default answer for every later consent without reading a key' {
+        $script:NightlyAutoMode = $true
+        Mock Read-NightlyKey { $script:ReadKeyCalls++; throw 'Auto mode must not read a key.' }
+
+        $script:ConsentAnswer = $null
+        $script:CloseAnswer = $null
+        $script:BackupAnswer = $null
+        $script:ContinueAnswer = $null
+        $script:RemoveAnswer = $null
+        $backupPath = Join-Path $TestDrive 'UserData_20261215_100000'
+
+        $null = & {
+            $script:ConsentAnswer = Read-NightlyConsent
+            $script:CloseAnswer = Read-NightlyCloseConsent
+            $script:BackupAnswer = Read-NightlyBackupConsent -BackupPath $backupPath
+            $script:ContinueAnswer = Read-NightlyContinueWithoutBackup
+            $script:RemoveAnswer = Read-NightlyBackupRemovalConsent -BackupPath $backupPath
+        } 6>&1
+
+        $script:ConsentAnswer | Should -BeTrue
+        $script:CloseAnswer | Should -BeTrue
+        $script:BackupAnswer | Should -BeTrue
+        $script:ContinueAnswer | Should -BeTrue
+        $script:RemoveAnswer | Should -BeTrue
+        $script:ReadKeyCalls | Should -Be 0
+    }
+
+    It 'Cancels when Auto mode consent cannot be asked interactively' {
+        Mock Test-NightlyInteractiveSession { return $false }
+        (Get-NightlyExit { Read-NightlyAutoModeConsent }) | Should -Be 2
+        $script:NightlyAutoMode | Should -BeFalse
+    }
+
+    It 'Offers Auto mode once after check mode and before any download or install' {
+        $checkStart = $script:Text.IndexOf('if ($CheckMode) {')
+        $checkEnd = $script:Text.IndexOf('return $script:ExitSuccess', $checkStart)
+        $autoCall = $script:Text.IndexOf('$null = Read-NightlyAutoModeConsent')
+        $downloadIndex = $script:Text.IndexOf('[4/5] Downloading and verifying the package')
+        $installIndex = $script:Text.IndexOf('Read-NightlyConsent', $autoCall)
+
+        $checkStart | Should -BeGreaterThan 0
+        $checkEnd | Should -BeGreaterThan $checkStart
+        $autoCall | Should -BeGreaterThan $checkEnd
+        $autoCall | Should -BeLessThan $downloadIndex
+        $installIndex | Should -BeGreaterThan $autoCall
+        ($script:Text.Substring($checkStart, $checkEnd - $checkStart)) | Should -Not -Match 'Read-NightlyAutoModeConsent'
+        $script:Text | Should -Match 'Auto mode answers every later question from this tool in this run with its default'
+        $script:Text | Should -Match 'Enable Auto mode for this run\?'
     }
 }
 

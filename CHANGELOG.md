@@ -11,6 +11,7 @@
 ### Unreleased
 
 **Added:**
+- `Tools/Brave-Internal-Nightly-Updater.ps1` — startup Auto mode for a real update run: once before the download the tool asks whether to enable it for that run, an approval answers every later consent prompt with its default (Enter = Yes, including closing Brave Nightly, profile backup, continuing without a backup, and permanent full-backup deletion) and logs each automatic acceptance, while a decline keeps every later prompt separate; Auto mode never bypasses version, hash, signature, or process checks and is not offered in `-Check`. `Tests/Brave-Internal-Nightly-Updater.Tests.ps1` covers approval, decline, every consent wrapper, noninteractive cancellation, and placement outside check mode.
 - `Tools/Update-Components.ps1` — PSScriptAnalyzer is now a checked component beside Pester: phase 1 compares the installed version with the PSGallery latest and phase 2 updates an outdated module with `Update-Module`. It was the one installed developer tool no updater covered (Git and shellcheck already ride the winget channel via `WinGet-Upgrade.bat`, and the gate and CI do not invoke the analyzer), so its row keeps the editor-side lint tool current.
 
 **Changed:**
@@ -213,6 +214,7 @@ First release: personal Windows maintenance script collection.
 ### Unreleased
 
 **Eklendi:**
+- `Tools/Brave-Internal-Nightly-Updater.ps1` — gerçek güncelleme koşusu için başlangıç Otomatik kipi: araç indirmeden önce bir kez bu koşu için etkinleştirilip etkinleştirilmeyeceğini sorar; onay sonraki her onay istemini varsayılanıyla (Enter = Evet; Brave Nightly'yi kapatma, profil yedeği, yedeksiz devam etme ve tam yedeği kalıcı olarak silme dahil) yanıtlar ve her otomatik kabulü günlüğe yazar, reddetme ise sonraki her istemi ayrı tutar; Otomatik kip sürüm, karma, imza veya süreç denetimlerini asla atlamaz ve `-Check` içinde sunulmaz. `Tests/Brave-Internal-Nightly-Updater.Tests.ps1` onayı, reddi, her onay sarmalayıcısını, etkileşimsiz iptali ve check kipi dışındaki konumunu kapsar.
 - `Tools/Update-Components.ps1` — PSScriptAnalyzer artık Pester'ın yanında denetlenen bir bileşen: faz 1 kurulu sürüm ile PSGallery en güncelini karşılaştırıyor, faz 2 eski modülü `Update-Module` ile güncelliyor. Kurulu geliştirici araçlarından hiçbir güncelleyicinin kapsamadığı tek kalem oydu (Git ve shellcheck zaten `WinGet-Upgrade.bat` üzerinden winget kanalında; kapı ve CI analiz aracını çağırmıyor), bu satır editör tarafı lint aracını güncel tutuyor.
 
 **Değişen:**

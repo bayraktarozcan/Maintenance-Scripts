@@ -86,6 +86,7 @@ $script:MainThumbprintUrl = 'https://brave-browser-downloads.s3.brave.com/latest
 $script:AltThumbprintUrl = 'https://brave-browser-downloads.s3.brave.com/latest/alt-windows-authenticode-cert-thumbprint.txt'
 $script:LogFile = $null
 $script:LogWriteFailed = $false
+$script:NightlyAutoMode = $false
 $script:LogEncoding = New-Object System.Text.UTF8Encoding -ArgumentList $false
 $script:CacheRoot = $null
 $script:StartedAt = Get-Date
@@ -1981,6 +1982,12 @@ function Read-NightlyChoice {
 function Read-NightlyYesNo {
     param([string]$Prompt)
 
+    if ($script:NightlyAutoMode) {
+        Write-Host $Prompt -NoNewline
+        Write-Host (T 'Yes (Auto mode)' 'Evet (Otomatik kip)') -ForegroundColor Green
+        Write-Log ((T 'Auto mode accepted the default answer for: ' 'Otomatik kip varsayılan yanıtı kabul etti: ') + $Prompt) 'INFO'
+        return $true
+    }
     return (Read-NightlyChoice -Prompt $Prompt)
 }
 
@@ -1998,6 +2005,24 @@ function Read-NightlyConsent {
     return (Read-NightlyYesNo -Prompt (T `
         'Do you want to install this update now? [Y/N] (Enter=Yes, Backspace=No)' `
         'Bu güncellemeyi şimdi kurmak istiyor musunuz? [E/H] (Enter=Evet, Backspace=Hayır)'))
+}
+
+function Read-NightlyAutoModeConsent {
+    $script:NightlyAutoMode = $false
+    Write-Host ''
+    Write-Host (T `
+        'Auto mode answers every later question from this tool in this run with its default (Enter = Yes), including closing Brave Nightly, creating or skipping the profile backup, and deleting the full backup after the update.' `
+        'Otomatik kip bu aracın bu çalışmadaki sonraki tüm sorularını varsayılan yanıtıyla (Enter = Evet) yanıtlar; Brave Nightly uygulamasını kapatma, profil yedeğini oluşturma veya atlama ve güncelleme sonrasında tam yedeği silme dahil.') -ForegroundColor Cyan
+    $enabled = Read-NightlyYesNo -Prompt (T `
+        'Enable Auto mode for this run? [Y/N] (Enter=Yes, Backspace=No)' `
+        'Bu çalışma için Otomatik kip etkinleştirilsin mi? [E/H] (Enter=Evet, Backspace=Hayır)')
+    if ($enabled) {
+        $script:NightlyAutoMode = $true
+        Write-Log (T 'Auto mode enabled: every later question from this tool in this run uses the default answer (Yes).' 'Otomatik kip etkin: bu aracın bu çalışmadaki sonraki tüm soruları varsayılan yanıtı (Evet) kullanır.') 'INFO'
+        return $true
+    }
+    Write-Log (T 'Auto mode was declined; every later question is asked separately.' 'Otomatik kip reddedildi; sonraki tüm sorular ayrı ayrı sorulur.') 'INFO'
+    return $false
 }
 
 function Read-NightlyBackupConsent {
@@ -2204,6 +2229,7 @@ function Install-NightlyPackage {
 function Invoke-BraveInternalNightlyUpdate {
     param([switch]$CheckMode)
 
+    $script:NightlyAutoMode = $false
     Write-Log '========================================'
     Write-Log (T 'Brave Internal Nightly Updater' 'Brave Internal Nightly Güncelleyici')
     Write-Log '========================================'
@@ -2259,6 +2285,8 @@ function Invoke-BraveInternalNightlyUpdate {
             Write-Log (T 'Check completed; no package was downloaded and no installation was started.' 'Kontrol tamamlandı; hiçbir paket indirilmedi ve kurulum başlatılmadı.') 'OK'
             return $script:ExitSuccess
         }
+
+        $null = Read-NightlyAutoModeConsent
 
         Write-Log (T '[4/5] Downloading and verifying the package...' '[4/5] Paket indiriliyor ve doğrulanıyor...') 'STEP'
         $hashInfo = Get-NightlyExpectedHash -Release $release -Asset $asset -Version $available

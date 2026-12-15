@@ -178,6 +178,14 @@ no automatic update; a run starts only when the user runs the launcher.
    rejected explicitly with exit `4`; silent setups are never downloaded or
    run because they can bypass the interactive consent, and the plan and log
    both state that only the full interactive installer is used.
+   **Auto mode choice**: after the release lookup, only outside `-Check`, and
+   before the download, the tool asks once whether to enable Auto mode for this
+   run. Approving it answers every later consent prompt in the run with its
+   default (Enter = Yes: installation, closing Nightly, profile backup,
+   continuing without a backup, and permanent full-backup deletion) and logs
+   each automatic acceptance; declining leaves every later prompt separate.
+   Auto mode never bypasses a version, hash, signature or process check, and a
+   noninteractive session cancels with `2` because consent cannot be obtained.
 5. **Integrity**: the asset's API `digest`, when present, must be
    `sha256:<64 hex>`. When a `.sha256` sidecar is published, it must name the
    same installer and carry the same hash; at least one hash source is
@@ -191,8 +199,9 @@ no automatic update; a run starts only when the user runs the launcher.
    missing or untrusted signature exits `5`.
 7. **Install consent**: the plan is printed and the user must approve the
    installation explicitly; a decline cancels with `2` and keeps the verified
-   installer cached. Every consent prompt reads a single key: Enter or `Y`/`E`
-   means yes, Backspace or `N`/`H` means no, and an unknown key re-prompts.
+   installer cached. Unless Auto mode was enabled for the run, every consent
+   prompt reads a single key: Enter or `Y`/`E` means yes, Backspace or `N`/`H`
+   means no, and an unknown key shows the key hint once and keeps waiting.
 8. **Browser state and backups**: when Nightly is running, a second prompt
    asks whether it may be closed for this run only. A yes lets the tool ask
    the browser window to close normally (`CloseMainWindow`) and, after a grace
@@ -271,8 +280,8 @@ The tool writes only to its own log, cache, temporary critical-file and
 (with consent) full-backup folders.
 It does not change the registry, Omaha update entries or the hosts file, never
 modifies the browser profile, and closes the browser only with explicit
-consent for the current run; that consent grants no standing termination
-authority. Logs live
+consent for the current run (answered per prompt, or once through Auto mode
+for that run); that consent grants no standing termination authority. Logs live
 under `Logs/Brave-Internal-Nightly-Updater/` with an `index.txt` ledger; the
 launcher passes `-LogPath`, and the engine appends every line as it prints it.
 A log folder that cannot be created fails the run instead of falling back to
@@ -478,6 +487,15 @@ başlar.
    etkileşimli onayı atlayabildiği için sessiz kurulumlar asla indirilmez veya
    çalıştırılmaz, plan ve günlük yalnızca tam etkileşimli paketin
    kullanıldığını yazar.
+   **Otomatik kip seçimi**: sürüm bulma sorgusundan sonra, yalnızca `-Check`
+   dışında ve indirmeden önce araç bu koşu için Otomatik kipin
+   etkinleştirilip etkinleştirilmeyeceğini bir kez sorar. Onay, koşudaki
+   sonraki tüm onay istemlerini varsayılanıyla (Enter = Evet: kurulum,
+   Nightly'yi kapatma, profil yedeği, yedeksiz devam etme ve tam yedeği
+   kalıcı olarak silme) yanıtlar ve her otomatik kabulü günlüğe yazar;
+   reddetme sonraki her istemi ayrı tutar. Otomatik kip sürüm, karma, imza
+   veya süreç denetimini asla atlamaz; etkileşimsiz oturum, onay alınamadığı
+   için `2` ile iptal eder.
 5. **Bütünlük**: varlığın API `digest` değeri varsa `sha256:<64 hex>` olmalıdır.
    Bir `.sha256` yan dosyası yayımlandıysa aynı kurulum paketini adlandırmalı
    ve aynı karmayı taşımalıdır; en az bir karma kaynağı zorunludur. İndirme
@@ -489,9 +507,10 @@ başlar.
    bildirmeli ve imzalayan sertifikanın parmak izi listede olmalıdır. Eksik
    veya güvenilmeyen imza `5` ile çıkar.
 7. **Kurulum onayı**: plan yazılır ve kullanıcı kurulumu açıkça onaylamalıdır;
-   reddetmek `2` ile iptal eder ve doğrulanmış paketi önbellekte bırakır. Her
-   onay istemi tek tuş okur: Enter veya `E`/`Y` evet, Backspace veya `H`/`N`
-   hayır demektir; bilinmeyen tuş istemi yeniden gösterir.
+   reddetmek `2` ile iptal eder ve doğrulanmış paketi önbellekte bırakır.
+   Koşu için Otomatik kip etkinleştirilmediyse her onay istemi tek tuş okur:
+   Enter veya `E`/`Y` evet, Backspace veya `H`/`N` hayır demektir; bilinmeyen
+   tuş ipucunu bir kez gösterir ve beklemeye devam eder.
 8. **Tarayıcı durumu ve yedekler**: Nightly açıksa yalnızca bu koşu için
    kapatılmasına izin verilip verilmediği ikinci bir istemle sorulur. Evet
    denirse araç önce tarayıcı penceresini normal yolla kapatmasını ister
@@ -568,7 +587,8 @@ sürümü, `5` bütünlük veya imza, `6` kurulum başlatma, `7` kurulum sonras�
 Araç yalnızca kendi günlük, önbellek, geçici kritik dosya ve (onay verilirse)
 tam yedek klasörlerine yazar. Kayıt defterini, Omaha güncelleme kayıtlarını
 veya hosts dosyasını değiştirmez, tarayıcı profiline yazmaz ve tarayıcıyı
-yalnızca geçerli koşu için açık onay alarak kapatır; bu onay kalıcı bir
+yalnızca geçerli koşu için açık onay alarak kapatır (her istemde ayrı ayrı ya
+da o koşu için bir kez Otomatik kip onayıyla); bu onay kalıcı bir
 sonlandırma yetkisi vermez.
 Günlükler
 `Logs/Brave-Internal-Nightly-Updater/` altında `index.txt` defteriyle tutulur;
