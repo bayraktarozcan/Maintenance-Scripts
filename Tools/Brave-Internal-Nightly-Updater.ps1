@@ -1970,6 +1970,84 @@ function Get-NightlyProcessTreeOrder {
     return $ordered
 }
 
+function Test-NightlyCrashpadProcess {
+    param($Process)
+
+    # Crashpad is a helper executable, not the browser; its process name is
+    # the stable signal in both CIM records and fallback process objects.
+    if ($null -eq $Process) { return $false }
+    foreach ($propertyName in @('Name', 'ExecutablePath')) {
+        if (-not $Process.PSObject.Properties[$propertyName]) { continue }
+        $value = [string]$Process.$propertyName
+        if ([string]::IsNullOrWhiteSpace($value)) { continue }
+        $leaf = $value.Trim()
+        $separator = [Math]::Max($leaf.LastIndexOf('\'), $leaf.LastIndexOf('/'))
+        if ($separator -ge 0) { $leaf = $leaf.Substring($separator + 1) }
+        if ([string]::Equals($leaf, 'brave_crashpad_handler.exe', [StringComparison]::OrdinalIgnoreCase) -or
+            [string]::Equals($leaf, 'brave_crashpad_handler', [StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Test-NightlyBrowserRootProcess {
+    param(
+        $Process,
+        [string]$ExePath
+    )
+
+    # Chromium helper processes carry --type=<kind> on their command line; the
+    # browser root does not. When the command line is unavailable (the Get-Process
+    # fallback has no CommandLine property), the process stays a root target so
+    # the fallback keeps the old termination guarantee instead of dropping it.
+    if ($null -eq $Process) { return $false }
+    if (Test-NightlyCrashpadProcess -Process $Process) { return $false }
+
+    $processPath = $null
+    foreach ($propertyName in @('ExecutablePath', 'Path')) {
+        if (-not $Process.PSObject.Properties[$propertyName]) { continue }
+        $value = [string]$Process.$propertyName
+        if (-not [string]::IsNullOrWhiteSpace($value)) { $processPath = $value; break }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($processPath) -and -not [string]::IsNullOrWhiteSpace($ExePath)) {
+        if (-not (Test-SameWindowsPath -Left $processPath -Right $ExePath)) { return $false }
+    }
+
+    $commandLine = ''
+    if ($Process.PSObject.Properties['CommandLine']) { $commandLine = [string]$Process.CommandLine }
+    if (-not [string]::IsNullOrWhiteSpace($commandLine)) {
+        if ([regex]::IsMatch($commandLine, '(?i)(?:^|\s)--type(?:=|\s|$)')) { return $false }
+    }
+    return $true
+}
+
+function Get-NightlyBrowserRootIds {
+    param(
+        [object[]]$Processes,
+        [int[]]$ProcessIds,
+        [string]$ExePath
+    )
+
+    $byId = @{}
+    foreach ($process in @($Processes)) {
+        $knownId = Get-NightlyProcessId -Process $process
+        if ($knownId -gt 0 -and -not $byId.ContainsKey($knownId)) { $byId[$knownId] = $process }
+    }
+
+    $roots = @()
+    foreach ($processId in @($ProcessIds)) {
+        if ($processId -le 0 -or $roots -contains $processId) { continue }
+        if ($byId.ContainsKey($processId)) {
+            if (Test-NightlyBrowserRootProcess -Process $byId[$processId] -ExePath $ExePath) { $roots += $processId }
+        } else {
+            # No metadata was found for this id; keep it on the safe side.
+            $roots += $processId
+        }
+    }
+    return $roots
+}
+
 function Stop-BraveNightlyProcesses {
     param(
         [string]$ExePath,
@@ -1991,15 +2069,17 @@ function Stop-BraveNightlyProcesses {
         return [pscustomobject]@{ Stopped = $false; AlreadyStopped = $false; Forced = $false }
     }
 
+    $rootIds = @(Get-NightlyBrowserRootIds -Processes $targets -ProcessIds $processIds -ExePath $ExePath)
+
     # Prefer an orderly close: CloseMainWindow sends the same close request as
     # the window's X button and lets the browser save its state. This is not a
-    # forced kill. Processes without a window (for example the crash handler)
-    # are handled by the force stage after the grace period.
+    # forced kill. Only the browser root owns a window; helpers exit with it or
+    # are handled by the force stage when only they remain.
     $closeRequests = 0
-    foreach ($processId in $processIds) {
+    foreach ($processId in $rootIds) {
         try {
             $process = Get-Process -Id $processId -ErrorAction Stop
-            if ($process.CloseMainWindow()) { $closeRequests++ }
+            if ($null -ne $process -and $process.CloseMainWindow()) { $closeRequests++ }
         } catch {
             # The force stage below handles processes that cannot be asked.
         }
@@ -2028,15 +2108,27 @@ function Stop-BraveNightlyProcesses {
         }
     }
 
-    Write-Log (T 'Brave Nightly did not close through a normal window close; terminating the remaining Nightly processes after the approved request.' 'Brave Nightly normal pencere kapatmasıyla kapanmadı; onaylanan istek sonrasında kalan Nightly süreçleri sonlandırılıyor.') 'WARN'
+    # When the browser root is still alive, terminate only the root: renderer
+    # and utility children follow it down instead of being swept in the same
+    # forced batch. When the root is already gone and only helpers remain (for
+    # example a crashpad handler after a normal close), terminate those helpers
+    # in one batch so no lingering process blocks the backup or install.
+    $rootRemaining = @(Get-NightlyBrowserRootIds -Processes $targets -ProcessIds $remaining -ExePath $ExePath)
+    if ($rootRemaining.Count -gt 0) {
+        Write-Log (T 'Brave Nightly did not close through a normal window close; terminating the main browser process after the approved request.' 'Brave Nightly normal pencere kapatmasıyla kapanmadı; onaylanan istek sonrasında ana tarayıcı süreci sonlandırılıyor.') 'WARN'
+        $forceIds = @($rootRemaining)
+    } else {
+        Write-Log (T 'Brave Nightly closed but helper processes remained; terminating the remaining Nightly helper processes after the approved request.' 'Brave Nightly kapandı ancak yardımcı süreçler kaldı; onaylanan istek sonrasında kalan Nightly yardımcı süreçleri sonlandırılıyor.') 'WARN'
+        $forceIds = @($remaining)
+    }
 
-    # One call for the whole remaining set, root process first: the browser
-    # root owns the window, so it goes down before the helpers do. A process
-    # that exits between the liveness check above and this call is expected
-    # browser shutdown, not a failure, so the error stream is discarded and
-    # the verification loop below is the evidence.
-    $orderedIds = @(Get-NightlyProcessTreeOrder -Processes $targets -ProcessIds $remaining)
-    Write-Log ((T 'Terminating the remaining Nightly process(es) in one batch: ' 'Kalan Nightly süreçleri tek seferde sonlandırılıyor: ') + $remaining.Count) 'INFO'
+    # One call for the selected set, root first when present: the browser root
+    # owns the window, so it goes down before any helper. A process that exits
+    # between the liveness check above and this call is expected browser
+    # shutdown, not a failure, so the error stream is discarded and the
+    # verification loop below is the evidence.
+    $orderedIds = @(Get-NightlyProcessTreeOrder -Processes $targets -ProcessIds $forceIds)
+    Write-Log ((T 'Terminating the selected Nightly process(es) in one batch: ' 'Seçilen Nightly süreçleri tek seferde sonlandırılıyor: ') + $orderedIds.Count) 'INFO'
     Stop-Process -Id $orderedIds -Force -ErrorAction SilentlyContinue
 
     $forceDeadline = (Get-Date).AddSeconds($ForceTimeoutSeconds)

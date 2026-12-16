@@ -85,7 +85,7 @@ Microsoft Store. Install it, then re-run; the log captures the exact
 ### `Brave-Internal-Nightly-Updater.ps1` Stops Before Installing
 
 - Exit `1`: the log or cache folder could not be created, or `LOCALAPPDATA` is unavailable. Check folder permissions; unlike the other launchers this tool fails instead of writing to `%TEMP%`.
-- Exit `2`: you declined the install or close consent, or Brave Nightly could not be closed after you approved it. Nothing was installed; if the browser was closed with your approval, it is reopened automatically. The verified installer stays in `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache`. If the close prompt keeps returning, close Nightly manually and re-run.
+- Exit `2`: you declined the install or close consent, or Brave Nightly could not be closed after you approved it. Nothing was installed; if the browser was closed with your approval, it is reopened automatically. The verified installer stays in `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache`. The log names whether a surviving main browser process or leftover helper processes were terminated; if a Nightly process is still running after the bounded verification wait, or the close prompt keeps returning, close Nightly manually and re-run.
 - Exit `3`: `versions.brave.com` was unreachable or its reply was not a clean four-part version. Check the connection and retry.
 - Exit `4`: GitHub does not expose the matching `v<version>` Nightly release with exactly one full `BraveBrowserStandaloneNightlySetup.exe`. This is a publisher-side gap; do not bypass it.
 - Exit `5`: the SHA-256 or Authenticode check failed, or Brave's thumbprint sources were unreachable. Nothing was installed; do not reuse a cached copy that fails verification.
@@ -198,7 +198,7 @@ yakalanır.
 ### `Brave-Internal-Nightly-Updater.ps1` Kurulumdan Önce Duruyor
 
 - Çıkış `1`: günlük veya önbellek klasörü oluşturulamadı ya da `LOCALAPPDATA` yok. Klasör izinlerini denetleyin; diğer başlatıcıların aksine bu araç `%TEMP%` altına yazmak yerine başarısız olur.
-- Çıkış `2`: kurulum veya kapatma onayını reddettiniz ya da onayınıza rağmen Brave Nightly kapatılamadı. Hiçbir şey kurulmadı; onayınızla kapatıldıysa tarayıcı kendiliğinden yeniden açılır. Doğrulanmış kurulum paketi `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` altında kalır. Kapatma istemi yeniden geliyorsa Nightly'yi elle kapatıp yeniden çalıştırın.
+- Çıkış `2`: kurulum veya kapatma onayını reddettiniz ya da onayınıza rağmen Brave Nightly kapatılamadı. Hiçbir şey kurulmadı; onayınızla kapatıldıysa tarayıcı kendiliğinden yeniden açılır. Doğrulanmış kurulum paketi `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` altında kalır. Günlük, kalan ana tarayıcı sürecinin mi yoksa kalan yardımcı süreçlerin mi sonlandırıldığını adlandırır; sınırlı doğrulama beklemesinden sonra hâlâ çalışan bir Nightly süreci varsa ya da kapatma istemi yeniden geliyorsa Nightly'yi elle kapatıp yeniden çalıştırın.
 - Çıkış `3`: `versions.brave.com` erişilemedi veya yanıt temiz dört parçalı sürüm değildi. Bağlantıyı denetleyip yeniden deneyin.
 - Çıkış `4`: GitHub, eşleşen `v<sürüm>` Nightly sürümünü tam olarak bir adet `BraveBrowserStandaloneNightlySetup.exe` ile sunmuyor. Bu yayımcı tarafındaki eksikliktir; atlatmayın.
 - Çıkış `5`: SHA-256 veya Authenticode denetimi başarısız oldu ya da Brave parmak izi kaynaklarına erişilemedi. Hiçbir şey kurulmadı; doğrulamadan geçmeyen önbellek kopyasını kullanmayın.

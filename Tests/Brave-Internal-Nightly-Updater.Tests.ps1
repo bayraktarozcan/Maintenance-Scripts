@@ -31,6 +31,7 @@ BeforeAll {
         'Split-NightlyCommandLine', 'Get-NightlyUserDataDirArgument', 'Get-BraveNightlyProfilePath',
         'Get-NightlyBackupFileHash', 'Copy-BraveNightlyProfileBackup', 'Get-BraveNightlyProcesses', 'Install-NightlyPackage',
         'Test-BraveNightlyRunning', 'Get-NightlyProcessId', 'Get-NightlyProcessTreeOrder',
+        'Test-NightlyCrashpadProcess', 'Test-NightlyBrowserRootProcess', 'Get-NightlyBrowserRootIds',
         'Stop-BraveNightlyProcesses',
         'Start-BraveNightly', 'Test-NightlyInteractiveSession', 'Resolve-NightlyChoice',
         'Read-NightlyKey', 'Clear-NightlyKeyBuffer', 'Read-NightlyChoice', 'Read-NightlyYesNo', 'Read-NightlyConsent',
@@ -172,14 +173,20 @@ Describe 'Brave-Internal-Nightly-Updater static hygiene' {
         $script:Text | Should -Match 'CloseMainWindow'
     }
 
-    It 'Terminates the remaining Nightly tree in one batch, root first' {
+    It 'Terminates the main Nightly process in one batch, root first' {
         # The 10 December 2026 log showed nine "process could not be terminated"
         # warnings: each PID was checked, then killed individually, and every one
         # had already exited. The whole set is now terminated in a single call.
+        # A normal close may leave only a crashpad helper alive; the browser root
+        # is selected from the process metadata and the single batch never sweeps
+        # the renderer and utility children of a root that was just terminated.
         $script:Text | Should -Match '(?m)^\s*Stop-Process -Id \$orderedIds -Force -ErrorAction SilentlyContinue\s*$'
         $script:Text | Should -Not -Match 'A Nightly process could not be terminated'
         $script:Text | Should -Match 'function Get-NightlyProcessTreeOrder'
         $script:Text | Should -Match 'ParentProcessId'
+        $script:Text | Should -Match 'function Get-NightlyBrowserRootIds'
+        $script:Text | Should -Match 'function Test-NightlyCrashpadProcess'
+        $script:Text | Should -Match 'terminating the main browser process'
     }
 
     It 'Keeps the close helper call out of the consent result check line' {
@@ -895,9 +902,21 @@ Describe 'Brave-Internal-Nightly-Updater process termination' {
             Should -Be '5000,5003,5002,5001'
     }
 
-    It 'Terminates every remaining process id in one call' {
-        $root = [pscustomobject]@{ ProcessId = 5000; ParentProcessId = 400; ExecutablePath = $script:Target.ExecutablePath }
-        $helper = [pscustomobject]@{ ProcessId = 5001; ParentProcessId = 5000; ExecutablePath = $script:Target.ExecutablePath }
+    It 'Terminates only the main browser process in one call and lets helpers exit' {
+        $root = [pscustomobject]@{
+            ProcessId      = 5000
+            ParentProcessId = 400
+            ExecutablePath = $script:Target.ExecutablePath
+            Name           = 'brave.exe'
+            CommandLine    = '"C:\BraveNightly\Application\brave.exe"'
+        }
+        $helper = [pscustomobject]@{
+            ProcessId      = 5001
+            ParentProcessId = 5000
+            ExecutablePath = $script:Target.ExecutablePath
+            Name           = 'brave.exe'
+            CommandLine    = '"C:\BraveNightly\Application\brave.exe" --type=renderer'
+        }
         $script:Process = [pscustomobject]@{ Id = 5000 }
         $script:Process | Add-Member -MemberType ScriptMethod -Name CloseMainWindow -Value { return $false }
         $script:ListingCalls = 0
@@ -915,7 +934,123 @@ Describe 'Brave-Internal-Nightly-Updater process termination' {
         $result.Stopped | Should -BeTrue
         $result.Forced | Should -BeTrue
         Should -Invoke Stop-Process -Times 1 -Exactly
-        ($script:BatchIds -join ',') | Should -Be '5000,5001'
+        ($script:BatchIds -join ',') | Should -Be '5000'
+    }
+
+    It 'Chooses browser roots from command lines and ignores crashpad helpers' {
+        $root = [pscustomobject]@{
+            ProcessId = 6000; ParentProcessId = 400
+            ExecutablePath = $script:Target.ExecutablePath
+            Name = 'brave.exe'; CommandLine = '"C:\BraveNightly\Application\brave.exe"'
+        }
+        $renderer = [pscustomobject]@{
+            ProcessId = 6001; ParentProcessId = 6000
+            ExecutablePath = $script:Target.ExecutablePath
+            Name = 'brave.exe'; CommandLine = '"C:\BraveNightly\Application\brave.exe" --type=renderer'
+        }
+        $utility = [pscustomobject]@{
+            ProcessId = 6002; ParentProcessId = 6000
+            ExecutablePath = $script:Target.ExecutablePath
+            Name = 'brave.exe'; CommandLine = '"C:\BraveNightly\Application\brave.exe" --type=utility --utility-sub-type=network.mojom.NetworkService'
+        }
+        $crashpad = [pscustomobject]@{
+            ProcessId = 6003; ParentProcessId = 6000
+            ExecutablePath = 'C:\BraveNightly\Application\brave_crashpad_handler.exe'
+            Name = 'brave_crashpad_handler.exe'; CommandLine = '"C:\BraveNightly\Application\brave_crashpad_handler.exe" --monitor-self'
+        }
+
+        ((Get-NightlyBrowserRootIds -Processes @($renderer, $crashpad, $utility, $root) -ProcessIds @(6001, 6003, 6002, 6000) -ExePath $script:Target.ExecutablePath) -join ',') |
+            Should -Be '6000'
+        (Test-NightlyCrashpadProcess -Process $crashpad) | Should -BeTrue
+        (Test-NightlyCrashpadProcess -Process $root) | Should -BeFalse
+    }
+
+    It 'Terminates only a crash handler helper that stays open after the browser closes' {
+        $root = [pscustomobject]@{
+            ProcessId = 7000; ParentProcessId = 400
+            ExecutablePath = $script:Target.ExecutablePath
+            Name = 'brave.exe'; CommandLine = '"C:\BraveNightly\Application\brave.exe"'
+        }
+        $crashpad = [pscustomobject]@{
+            ProcessId = 7001; ParentProcessId = 7000
+            ExecutablePath = 'C:\BraveNightly\Application\brave_crashpad_handler.exe'
+            Name = 'brave_crashpad_handler.exe'; CommandLine = '"C:\BraveNightly\Application\brave_crashpad_handler.exe" --monitor-self'
+        }
+        $script:RootClosed = $false
+        $script:CrashStopped = $false
+        $script:RootProcess = [pscustomobject]@{ Id = 7000 }
+        $script:RootProcess | Add-Member -MemberType ScriptMethod -Name CloseMainWindow -Value {
+            $script:RootClosed = $true
+            return $true
+        }
+        $script:ListingCalls = 0
+        Mock Get-BraveNightlyProcesses {
+            $script:ListingCalls++
+            if ($script:ListingCalls -eq 1) { return @($crashpad, $root) }
+            return @()
+        }
+        Mock Get-Process {
+            param([int[]]$Id)
+            $processId = 0
+            if (@($Id).Count -gt 0) { $processId = [int]@($Id)[0] }
+            if ($processId -eq 7000) {
+                if ($script:RootClosed) { return $null }
+                return $script:RootProcess
+            }
+            if ($processId -eq 7001) {
+                if ($script:CrashStopped) { return $null }
+                return [pscustomobject]@{ Id = 7001 }
+            }
+            return $null
+        }
+        $script:BatchIds = @()
+        Mock Stop-Process {
+            param([int[]]$Id, [switch]$Force)
+            $script:BatchIds = @($Id)
+            if ($script:BatchIds -contains 7001) { $script:CrashStopped = $true }
+        }
+
+        $result = Stop-BraveNightlyProcesses -ExePath $script:Target.ExecutablePath -GracefulTimeoutSeconds 5 -ForceTimeoutSeconds 0
+
+        $result.Stopped | Should -BeTrue
+        $result.Forced | Should -BeTrue
+        Should -Invoke Stop-Process -Times 1 -Exactly
+        ($script:BatchIds -join ',') | Should -Be '7001'
+    }
+
+    It 'Terminates surviving helper processes in one batch when the main process is already gone' {
+        $root = [pscustomobject]@{
+            ProcessId = 8000; ParentProcessId = 400
+            ExecutablePath = $script:Target.ExecutablePath
+            Name = 'brave.exe'; CommandLine = '"C:\BraveNightly\Application\brave.exe"'
+        }
+        $helper = [pscustomobject]@{
+            ProcessId = 8001; ParentProcessId = 8000
+            ExecutablePath = $script:Target.ExecutablePath
+            Name = 'brave.exe'; CommandLine = '"C:\BraveNightly\Application\brave.exe" --type=renderer'
+        }
+        $script:ListingCalls = 0
+        Mock Get-BraveNightlyProcesses {
+            $script:ListingCalls++
+            if ($script:ListingCalls -eq 1) { return @($root, $helper) }
+            return @()
+        }
+        Mock Get-Process {
+            param([int[]]$Id)
+            $processId = 0
+            if (@($Id).Count -gt 0) { $processId = [int]@($Id)[0] }
+            if ($processId -eq 8001) { return [pscustomobject]@{ Id = 8001 } }
+            return $null
+        }
+        $script:BatchIds = @()
+        Mock Stop-Process { param([int[]]$Id, [switch]$Force) $script:BatchIds = @($Id) }
+
+        $result = Stop-BraveNightlyProcesses -ExePath $script:Target.ExecutablePath -GracefulTimeoutSeconds 0 -ForceTimeoutSeconds 0
+
+        $result.Stopped | Should -BeTrue
+        $result.Forced | Should -BeTrue
+        Should -Invoke Stop-Process -Times 1 -Exactly
+        ($script:BatchIds -join ',') | Should -Be '8001'
     }
 
     It 'Reports a surviving process instead of claiming success' {
