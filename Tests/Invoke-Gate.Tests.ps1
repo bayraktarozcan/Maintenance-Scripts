@@ -112,4 +112,14 @@ Describe 'Invoke-Gate' {
         $gateText | Should -Match "git ls-files -- '\*\.md'"
         $gateText | Should -Not -Match "'\./\*\*/\*\.md'"
     }
+
+    It 'Runs the Pester step with the highest installed module version' {
+        $gateText = [System.IO.File]::ReadAllText($script:GatePath)
+        $selectionIndex = $gateText.IndexOf('Get-Module -ListAvailable -Name Pester | Sort-Object Version -Descending | Select-Object -First 1')
+        $importIndex = $gateText.IndexOf('Import-Module $module.Path -Force')
+        $runIndex = $gateText.IndexOf('Invoke-Pester -Path')
+        $selectionIndex | Should -BeGreaterThan -1 -Because 'auto-loading follows PSModulePath order, not the highest version'
+        $importIndex | Should -BeGreaterThan $selectionIndex
+        $runIndex | Should -BeGreaterThan $importIndex
+    }
 }

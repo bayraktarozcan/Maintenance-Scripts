@@ -74,7 +74,12 @@ Invoke-GateStep 'Commits' {
 }
 
 Invoke-GateStep 'Pester' {
-    if (-not (Get-Module -ListAvailable -Name Pester)) { throw "Pester is not installed" }
+    # Always run with the newest installed Pester: the host may carry several
+    # versions across module paths, and auto-loading would take whichever path
+    # comes first in PSModulePath instead of the highest version.
+    $module = Get-Module -ListAvailable -Name Pester | Sort-Object Version -Descending | Select-Object -First 1
+    if (-not $module) { throw "Pester is not installed" }
+    Import-Module $module.Path -Force
     $result = Invoke-Pester -Path (Join-Path $script:Root 'Tests') -Output Detailed -PassThru
     if ($result.FailedCount -gt 0) { throw ($result.FailedCount.ToString() + " failing tests") }
 }
