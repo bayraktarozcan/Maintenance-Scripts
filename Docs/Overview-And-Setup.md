@@ -86,8 +86,14 @@ powershell -NoProfile -File Tools/Brave-Internal-Nightly-Updater.ps1 -Check
 Logs go to `Logs/Brave-Internal-Nightly-Updater/`; a verified installer is kept
 in `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` and the cache is cleared
 after a completed run. With your approval the full profile is backed up to
-`...\BraveInternalNightlyUpdater\Full-Backup` (only the newest backup is kept),
-and six critical profile files are always copied to
+`...\BraveInternalNightlyUpdater\Full-Backup` file by file, and each copied
+file is verified by SHA-256; only a complete verified backup rotates the
+previous one. A file that stays locked is skipped and listed with its reason
+in `_Updater-SkippedFiles.txt` inside the backup; the partial backup is kept,
+older backups are not rotated, and the log warns with the backup location and
+the first skipped entries. If no profile file can be copied and verified, the
+destination is removed and the tool asks whether to continue without a backup.
+Six critical profile files are always copied to
 `...\BraveInternalNightlyUpdater\Temp-Backup` and compared by SHA-256 after
 installation; verified copies are removed, differences are reported and kept.
 Before the profile backup the tool waits (bounded) for all Nightly processes to
@@ -95,10 +101,12 @@ exit, and a process that is still running cancels the run. After the install,
 the Brave installer may already have started the browser: a running Nightly is
 then reported, the comparison is skipped because open files cannot be proven
 unchanged, and the temporary copy is kept. That is not a failed update; the
-version check is the proof, and the exit code stays `0`.
-After a completed run that created a full backup, the tool asks whether to
-delete that newest backup permanently; Enter or Y/E accepts, Backspace or
-N/H keeps it.
+version check is the proof, and the exit code stays `0`. After the Omaha line
+the tool logs a post-install check marker before it waits for the browser
+state, so a log that stops earlier has a visible cause.
+After a completed run that created a complete full backup, the tool asks
+whether to delete that newest backup permanently; Enter or Y/E accepts,
+Backspace or N/H keeps it.
 
 ### Language
 
@@ -180,15 +188,17 @@ Scripts\Brave-Internal-Nightly-Updater.bat -Check
 powershell -NoProfile -File Tools/Brave-Internal-Nightly-Updater.ps1 -Check
 ```
 
-Günlükler `Logs/Brave-Internal-Nightly-Updater/` altına yazılır; doğrulanmış kurulum paketi `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` altında tutulur ve tamamlanan koşudan sonra önbellek temizlenir. Onayınızla tam profil `...\BraveInternalNightlyUpdater\Full-Backup` altına yedeklenir (yalnızca en yeni yedek tutulur) ve altı kritik profil dosyası her koşulda `...\BraveInternalNightlyUpdater\Temp-Backup` altına kopyalanıp kurulumdan sonra SHA-256 ile karşılaştırılır; doğrulanan kopyalar silinir, farklar bildirilir ve tutulur. Profil yedeği öncesinde araç (sınırlı bekleme ile) tüm
+Günlükler `Logs/Brave-Internal-Nightly-Updater/` altına yazılır; doğrulanmış kurulum paketi `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` altında tutulur ve tamamlanan koşudan sonra önbellek temizlenir. Onayınızla tam profil `...\BraveInternalNightlyUpdater\Full-Backup` altına dosya dosya yedeklenir ve kopyalanan her dosya SHA-256 ile doğrulanır; önceki yedeği yalnızca eksiksiz doğrulanmış yedek döndürür. Kilitli kalan dosya atlanır ve nedeniyle yedek içindeki `_Updater-SkippedFiles.txt` dosyasında listelenir; kısmi yedek korunur, eski yedekler döndürülmez ve günlük yedek konumunu ve ilk atlanan dosyaları uyarı olarak yazar. Hiçbir profil dosyası kopyalanıp doğrulanamazsa hedef kaldırılır ve araç yedeksiz devam edilip edilmeyeceğini sorar. Altı kritik profil dosyası her koşulda `...\BraveInternalNightlyUpdater\Temp-Backup` altına kopyalanıp kurulumdan sonra SHA-256 ile karşılaştırılır; doğrulanan kopyalar silinir, farklar bildirilir ve tutulur. Profil yedeği öncesinde araç (sınırlı bekleme ile) tüm
 Nightly süreçlerinin çıkmasını bekler; hâlâ çalışan bir süreç koşuyu
 iptal eder. Kurulumdan sonra Brave yükleyicisi tarayıcıyı çoktan başlatmış
 olabilir: bu durumda çalışan Nightly bildirilir, açık dosyaların değişmediği
 kanıtlanamadığı için karşılaştırma atlanır ve geçici kopya tutulur. Bu
 başarısız bir güncelleme değildir; kanıt sürüm denetimidir ve çıkış kodu `0`
-kalır. Bu koşu bir
-tam yedek oluşturduysa araç bu yeni yedeği kalıcı olarak silinebileceğini
-sorar; Enter veya E/Y kabul, Backspace veya H/N tutar.
+kalır. Omaha satırından sonra araç tarayıcı durumunu beklemeden önce kurulum
+sonrası denetim işaretini günlüğe yazar; böylece daha önce biten bir günlüğün
+görünür bir nedeni olur. Bu koşu eksiksiz bir tam yedek oluşturduysa araç bu
+yeni yedeği kalıcı olarak silinebileceğini sorar; Enter veya E/Y kabul,
+Backspace veya H/N tutar.
 
 ### Dil
 

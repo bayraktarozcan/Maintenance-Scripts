@@ -226,13 +226,20 @@ no automatic update; a run starts only when the user runs the launcher.
    before the profile backup and the critical-file verification; a process
    that is still running cancels the run. When a profile exists,
    the user is asked whether to back it up; yes copies the full profile
-   (read-only source) to
+   (read-only source) file by file to
    `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Full-Backup\UserData_yyyyMMdd_HHmmss`,
-   a failed backup asks whether to continue without one, and after a verified
-   copy the previous `UserData_*` backup in that folder is removed, so the
-   folder keeps only the newest full backup; when the run later completes
-   with a verified copy, the tool then asks whether to delete that newest
-   full backup permanently. Independently of that consent,
+   retrying a transient I/O failure a bounded number of times and verifying
+   every copied file by SHA-256. A file that still cannot be copied or
+   verified is skipped, listed with its reason in
+   `_Updater-SkippedFiles.txt` inside the backup, and named in the log; the
+   partial backup is kept, older `UserData_*` backups are not rotated, and
+   the run continues without offering to delete it. Only a complete verified
+   backup rotates the previous `UserData_*` backup in that folder, so the
+   folder keeps only the newest full backup; when no file at all could be
+   copied and verified the destination is removed and the user is asked
+   whether to continue without a backup. When the run later completes with a
+   complete verified backup, the tool asks whether to delete that newest full
+   backup permanently. Independently of that consent,
    six critical profile files (`Bookmarks`, `Bookmarks.bak`, `Favicons`,
    `Favicons-journal`, `Preferences`, `Secure Preferences`) are copied from
    `User Data\Default` to
@@ -247,7 +254,9 @@ no automatic update; a run starts only when the user runs the launcher.
     the target Brave version, the same install path, x64, the Nightly product
     identity and the same profile presence; otherwise the run exits `7`. A
     nonzero installer exit code is logged as a warning when the target version
-    is nonetheless installed, because the version check is the proof. The
+    is nonetheless installed, because the version check is the proof. After the
+    Omaha line the tool logs a post-install check marker before it waits for the
+    browser state. The
     Brave installer starts the browser itself once it finishes, so a running
     Nightly is expected here and is never a failed update: the tool waits
     briefly for a Nightly process that is still exiting, and when one is
@@ -264,7 +273,8 @@ no automatic update; a run starts only when the user runs the launcher.
     `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` are removed. A
     cancelled or failed run keeps the cache so a retry does not re-download.
 12. **Full-backup deletion offer**: after the cache cleanup, when this run
-    actually created a full backup, the tool offers to delete it permanently.
+    actually created a complete verified full backup, the tool offers to
+    delete it permanently (a partial backup is never offered for deletion).
     Enter, Y or E accepts and Backspace, N or H keeps it; a console with no
     interactive session keeps the backup and never turns a finished update into
     a failure. Deletion is limited to the timestamped `UserData_*` folder this
@@ -542,11 +552,17 @@ başlar.
    çalışan bir süreç koşuyu iptal eder.
    Profil varsa tam yedek
    almak isteyip istemediği sorulur; evet denirse profil (kaynak salt okunur)
-   `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Full-Backup\UserData_yyyyMMdd_HHmmss`
-   altına kopyalanır, yedek alınamazsa yedeksiz devam edilip edilmeyeceği
-   sorulur ve doğrulanmış kopyadan sonra o klasördeki önceki `UserData_*`
-   yedeği kaldırılır; böylece klasörde yalnızca en yeni tam yedek kalır.
-   Koşuldan sonra çalışma tamamlandığında araç bu yeni tam yedeki
+   dosya dosya `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Full-Backup\UserData_yyyyMMdd_HHmmss`
+   altına kopyalanır; geçici bir G/Ç hatası sınırlı sayıda yeniden denenir ve
+   kopyalanan her dosya SHA-256 ile doğrulanır. Yine de kopyalanamayan veya
+   doğrulanamayan dosya atlanır, nedeniyle yedek içindeki
+   `_Updater-SkippedFiles.txt` dosyasında listelenir ve günlükte adlandırılır;
+   kısmi yedek korunur, eski `UserData_*` yedekleri döndürülmez ve koşu bu
+   yedeği silmeyi teklif etmeden sürer. Önceki `UserData_*` yedeğini yalnızca
+   eksiksiz doğrulanmış yedek döndürür; böylece klasörde yalnızca en yeni tam
+   yedek kalır. Hiçbir dosya kopyalanıp doğrulanamazsa hedef kaldırılır ve
+   yedeksiz devam edilip edilmeyeceği sorulur. Koşuldan sonra çalışma eksiksiz
+   doğrulanmış bir tam yedekle tamamlandığında araç bu yeni tam yedeğin
    kalıcı olarak silinebileceğini sorar. Bu onaydan bağımsız olarak altı kritik profil dosyası (`Bookmarks`,
    `Bookmarks.bak`, `Favicons`, `Favicons-journal`, `Preferences`,
    `Secure Preferences`), `User Data\Default` altından
@@ -561,7 +577,9 @@ başlar.
     Brave sürümünü, aynı kurulum yolunu, x64 mimarisini, Nightly ürün
     kimliğini ve aynı profil varlığını bildirmelidir; aksi durum `7` ile
     çıkar. Hedef sürüm yine de kuruluysa sıfırdan farklı yükleyici çıkış kodu
-    uyarı olarak günlüğe yazılır, çünkü kanıt sürüm denetimidir. Brave
+    uyarı olarak günlüğe yazılır, çünkü kanıt sürüm denetimidir. Omaha
+    satırından sonra araç tarayıcı durumunu beklemeden önce kurulum sonrası
+    denetim işaretini günlüğe yazar. Brave
     yükleyicisi işini bitirince tarayıcıyı kendisi başlatır; bu yüzden
     çalışan bir Nightly burada beklenen durumdur ve asla başarısız bir
     güncelleme sayılmaz: araç çıkmak üzere olan bir Nightly süreci için kısa
@@ -578,8 +596,8 @@ başlar.
     klasörünün içeriği kaldırılır. İptal edilen veya başarısız bir koşu,
     yeniden denemenin paketi yeniden indirmemesi için önbelleği tutar.
 12. **Tam yedeği silme teklifi**: önbellek temizliğinden sonra, bu koşu
-    gerçekten bir tam yedek oluşturduysa araç onu kalıcı olarak silmeyi teklif
-    eder. Enter, E veya Y kabul eder; Backspace, H veya N yedeği tutar.
+    gerçekten eksiksiz doğrulanmış bir tam yedek oluşturduysa araç onu kalıcı
+    olarak silmeyi teklif eder (kısmi yedek için silme teklif edilmez). Enter, E veya Y kabul eder; Backspace, H veya N yedeği tutar.
     Etkileşimli oturumu olmayan bir konsol yedeği tutar ve tamamlanmış bir
     güncellemeyi asla başarısızlığa çevirmez. Silme, yalnızca bu koşunun
     oluşturduğu ve doğrudan `Full-Backup` kökü içinde duran zaman damgalı

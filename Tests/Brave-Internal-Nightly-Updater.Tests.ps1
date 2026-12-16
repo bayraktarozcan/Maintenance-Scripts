@@ -29,7 +29,7 @@ BeforeAll {
         'Get-FileSha256', 'Test-NightlyInstallerFile', 'Get-NightlyFileVersionInfo',
         'Read-BraveNightlyExecutable', 'Get-BraveNightlyBackupPath', 'Measure-NightlyTree',
         'Split-NightlyCommandLine', 'Get-NightlyUserDataDirArgument', 'Get-BraveNightlyProfilePath',
-        'Copy-BraveNightlyProfileBackup', 'Get-BraveNightlyProcesses', 'Install-NightlyPackage',
+        'Get-NightlyBackupFileHash', 'Copy-BraveNightlyProfileBackup', 'Get-BraveNightlyProcesses', 'Install-NightlyPackage',
         'Test-BraveNightlyRunning', 'Get-NightlyProcessId', 'Get-NightlyProcessTreeOrder',
         'Stop-BraveNightlyProcesses',
         'Start-BraveNightly', 'Test-NightlyInteractiveSession', 'Resolve-NightlyChoice',
@@ -1063,6 +1063,23 @@ Describe 'Brave-Internal-Nightly-Updater safety contracts' {
         $script:Text | Should -Match 'UserData_\\d\{8\}_\\d\{6\}'
     }
 
+    It 'Keeps a partial backup, reports its skipped list and never rotates on it' {
+        $createdIndex = $script:Text.IndexOf('if ($backup.Created) {')
+        $partialIndex = $script:Text.IndexOf('if ($backup.Partial) {', $createdIndex)
+        $rotateIndex = $script:Text.IndexOf('Remove-OldNightlyBackups -BackupRoot', $createdIndex)
+        $partialIndex | Should -BeGreaterThan $createdIndex
+        $rotateIndex | Should -BeGreaterThan $partialIndex
+        $script:Text | Should -Match 'Partial backup location: '
+        $script:Text | Should -Match 'Skipped files are listed in: '
+        $script:Text | Should -Match '_Updater-SkippedFiles\.txt'
+        $script:Text | Should -Match 'function Get-NightlyBackupFileHash'
+        # The destination file is verified against the source by SHA-256 and the
+        # destination is not trusted on file count alone.
+        $script:Text | Should -Match 'SHA-256 verification failed'
+        $script:Text | Should -Match 'RetryDelayMilliseconds'
+        $script:Text | Should -Match 'MethodInvocationException'
+    }
+
     It 'Backs up the profile only after the close consent and termination' {
         $consentIndex = $script:Text.IndexOf('if (-not (Read-NightlyCloseConsent))')
         $stopIndex = $script:Text.IndexOf('Stop-BraveNightlyProcesses -ExePath $installed.ExePath')
@@ -1116,6 +1133,15 @@ Describe 'Brave-Internal-Nightly-Updater safety contracts' {
         $window = $script:Text.Substring($installIndex, $cacheIndex - $installIndex)
         $window | Should -Not -Match 'ExitCancelled'
         $window | Should -Not -Match 'Assert-NightlyProcessesExited'
+    }
+
+    It 'Logs a post-install check marker before waiting for the browser state' {
+        $installIndex = $script:Text.IndexOf('Update completed: ')
+        $markerIndex = $script:Text.IndexOf('Checking post-install browser state and critical profile files.', $installIndex)
+        $verifyIndex = $script:Text.IndexOf('Complete-NightlyPostInstallVerification -ExePath $installed.ExePath', $installIndex)
+        $markerIndex | Should -BeGreaterThan $installIndex
+        $verifyIndex | Should -BeGreaterThan $markerIndex
+        $script:Text | Should -Match 'Kurulum sonrası tarayıcı durumu ve kritik profil dosyaları denetleniyor\.'
     }
 }
 
@@ -1578,11 +1604,78 @@ Describe 'Brave-Internal-Nightly-Updater installation detection' {
 
             $result = Copy-BraveNightlyProfileBackup -ProfilePath $profile -Destination $backup
             $result.Created | Should -BeTrue
+            $result.Partial | Should -BeFalse
+            $result.SkippedCount | Should -Be 0
             [IO.File]::ReadAllText((Join-Path $backup 'Default\Preferences')) | Should -Be 'prefs'
             [IO.File]::ReadAllText((Join-Path $profile 'Default\Preferences')) | Should -Be 'prefs'
 
             (Copy-BraveNightlyProfileBackup -ProfilePath $profile -Destination $backup).Created | Should -BeFalse
         } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'Keeps a partial backup when one profile file is locked and lists the skipped file' {
+        $root = New-ProbeDirectory
+        $profile = Join-Path $root 'User Data'
+        $sessions = Join-Path (Join-Path $profile 'Default') 'Sessions'
+        $null = New-Item -ItemType Directory -Path $sessions -Force
+        [IO.File]::WriteAllText((Join-Path $profile 'Local State'), 'state')
+        [IO.File]::WriteAllText((Join-Path (Join-Path $profile 'Default') 'Preferences'), 'prefs')
+        $locked = Join-Path $sessions 'Tabs_13441814929489242'
+        [IO.File]::WriteAllText($locked, 'tabs')
+        $lock = $null
+        try {
+            $lock = [IO.File]::Open($locked, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+            $backup = Join-Path $root 'UserData_20261215_100000'
+
+            $result = Copy-BraveNightlyProfileBackup -ProfilePath $profile -Destination $backup -MaxAttempts 2 -RetryDelayMilliseconds 0
+
+            $result.Created | Should -BeTrue
+            $result.Partial | Should -BeTrue
+            $result.SkippedCount | Should -Be 1
+            $result.Skipped[0].RelativePath | Should -Match 'Tabs_13441814929489242$'
+            $result.FileCount | Should -Be 2
+            Test-Path -LiteralPath (Join-Path (Join-Path $backup 'Default') 'Sessions') | Should -BeTrue
+            Test-Path -LiteralPath (Join-Path (Join-Path (Join-Path $backup 'Default') 'Sessions') 'Tabs_13441814929489242') | Should -BeFalse
+            [IO.File]::ReadAllText((Join-Path (Join-Path $backup 'Default') 'Preferences')) | Should -Be 'prefs'
+            [IO.File]::ReadAllText((Join-Path $backup 'Local State')) | Should -Be 'state'
+            $result.Message | Should -Match 'Backup partial'
+            $result.Message | Should -Match '1 file\(s\) were skipped'
+            $result.SkippedReport | Should -Not -BeNullOrEmpty
+            Test-Path -LiteralPath $result.SkippedReport | Should -BeTrue
+            $report = [IO.File]::ReadAllText($result.SkippedReport)
+            $report | Should -Match 'Tabs_13441814929489242'
+            [string]$result.Skipped[0].Reason | Should -Not -BeNullOrEmpty
+            # The skipped reason is the inner I/O failure, not the PowerShell
+            # method-invocation wrapper, so the retry check and report read it.
+            [string]$result.Skipped[0].Reason | Should -Not -Match 'Exception calling'
+        } finally {
+            if ($lock) { $lock.Dispose() }
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'Fails the backup without keeping an empty folder when no profile file can be copied' {
+        $root = New-ProbeDirectory
+        $profile = Join-Path $root 'User Data'
+        $null = New-Item -ItemType Directory -Path $profile -Force
+        $locked = Join-Path $profile 'Local State'
+        [IO.File]::WriteAllText($locked, 'state')
+        $lock = $null
+        try {
+            $lock = [IO.File]::Open($locked, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+            $backup = Join-Path $root 'UserData_20261215_100001'
+
+            $result = Copy-BraveNightlyProfileBackup -ProfilePath $profile -Destination $backup -MaxAttempts 1 -RetryDelayMilliseconds 0
+
+            $result.Created | Should -BeFalse
+            $result.Partial | Should -BeFalse
+            $result.SkippedCount | Should -Be 1
+            $result.Message | Should -Match 'No profile file could be copied and verified'
+            Test-Path -LiteralPath $backup | Should -BeFalse
+        } finally {
+            if ($lock) { $lock.Dispose() }
             Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
         }
     }

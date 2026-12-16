@@ -94,6 +94,33 @@ Microsoft Store. Install it, then re-run; the log captures the exact
 - Exit `8`: no single x64 Brave Nightly installation was found. The tool updates an existing installation only; it does not install Nightly on a clean machine.
 - Exit `9`: the Internal version is older than the installed version. Automatic rollback is blocked by design.
 
+### Full Profile Backup Is Partial / Lists Skipped Files
+
+The full backup copies the profile file by file and verifies every copied
+file by SHA-256. A file that stays locked or cannot be verified is skipped
+instead of aborting the backup: the copied and verified files stay in
+`%LOCALAPPDATA%\BraveInternalNightlyUpdater\Full-Backup\UserData_yyyyMMdd_HHmmss`,
+the skipped entries and their reasons are written to
+`_Updater-SkippedFiles.txt` in that folder, and the log warns with the
+location and the first skipped files. The partial backup is kept, older
+backups are not rotated, and no deletion is offered for it. Close Brave
+Nightly completely (including background processes that still hold files)
+and run the update again if you need a complete backup. When no file can be
+copied and verified, the destination is removed and you are asked whether to
+continue without a backup.
+
+### Brave Update Log Stops Abruptly Without the Trailer
+
+A complete Brave Nightly updater log ends with the total time, the log path
+and the batch trailer (`Exit code:` and `Log:`). A log that stops earlier —
+for example right after the `Omaha records were not modified.` line and
+without the trailer — means the console or process tree was terminated from
+outside before the script finished; it is not evidence of a script failure.
+The script logs a `Checking post-install browser state and critical profile
+files.` marker right after the Omaha line and before it waits for the
+browser state, so the exact last completed step is visible. Re-run the
+updater and review the new log.
+
 <a id="tr"></a>
 
 ## Türkçe
@@ -179,3 +206,30 @@ yakalanır.
 - Çıkış `7`: kurulum çalıştı ancak hedef sürüm, yol, mimari, ürün kimliği veya profil varlığı doğrulanamadı. Yeniden denemeden önce günlüğü inceleyin.
 - Çıkış `8`: tek bir x64 Brave Nightly kurulumu bulunamadı. Araç yalnızca var olan kurulumu günceller; temiz bir makineye Nightly kurmaz.
 - Çıkış `9`: Internal sürüm kurulu sürümden eski. Otomatik geri alma tasarım gereği engellidir.
+
+### Tam Profil Yedeği Kısmi / Atlanan Dosyaları Listeliyor
+
+Tam yedek profili dosya dosya kopyalar ve kopyalanan her dosyayı SHA-256 ile
+doğrular. Kilitli kalan veya doğrulanamayan dosya yedeği kesmek yerine
+atlanır: kopyalanıp doğrulanan dosyalar
+`%LOCALAPPDATA%\BraveInternalNightlyUpdater\Full-Backup\UserData_yyyyMMdd_HHmmss`
+altında kalır, atlanan girdiler ve nedenleri o klasördeki
+`_Updater-SkippedFiles.txt` dosyasına yazılır ve günlük konumla birlikte ilk
+atlanan dosyaları uyarı olarak bildirir. Kısmi yedek korunur, eski yedekler
+döndürülmez ve bu yedek için silme teklif edilmez. Eksiksiz bir yedek
+gerekiyorsa Brave Nightly'yi başka dosyaları tutan artık süreçler dahil
+tamamen kapatıp güncellemeyi yeniden çalıştırın. Hiçbir dosya kopyalanıp
+doğrulanamazsa hedef kaldırılır ve yedeksiz devam edilip edilmeyeceği
+sorulur.
+
+### Brave Güncelleme Günlüğü Son Bölüm Olmadan Aniden Bitiyor
+
+Eksiksiz bir Brave Nightly güncelleyici günlüğü toplam süre, günlük yolu ve
+toplu iş sonu (`Exit code:` ve `Log:`) satırlarıyla biter. Daha önce biten
+bir günlük — örneğin `Omaha kayıtları değiştirilmedi.` satırından hemen sonra
+ve son bölüm olmadan — betik bitmeden konsolun veya süreç ağacının dışarıdan
+sonlandırıldığını gösterir; betik hatasının kanıtı değildir. Betik Omaha
+satırından hemen sonra ve tarayıcı durumunu beklemeden önce
+`Kurulum sonrası tarayıcı durumu ve kritik profil dosyaları denetleniyor.`
+işaretini günlüğe yazar; böylece son tamamlanan adım görünür olur.
+Güncelleyiciyi yeniden çalıştırıp yeni günlüğü inceleyin.

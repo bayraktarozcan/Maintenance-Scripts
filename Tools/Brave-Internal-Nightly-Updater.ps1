@@ -1304,44 +1304,197 @@ function Measure-NightlyTree {
     }
 }
 
+function Get-NightlyBackupFileHash {
+    param([string]$Path)
+
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $stream = $null
+    try {
+        $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        $hash = $sha.ComputeHash($stream)
+        return (([System.BitConverter]::ToString($hash) -replace '-', '').ToLowerInvariant())
+    } finally {
+        if ($stream) { $stream.Dispose() }
+        $sha.Dispose()
+    }
+}
+
 function Copy-BraveNightlyProfileBackup {
     param(
         [string]$ProfilePath,
-        [string]$Destination
+        [string]$Destination,
+        [int]$MaxAttempts = 3,
+        [int]$RetryDelayMilliseconds = 250
     )
 
     if (-not (Test-Path -LiteralPath $ProfilePath -PathType Container)) {
-        return [pscustomobject]@{ Created = $false; Message = (T 'Profile folder not found.' 'Profil klasörü bulunamadı.'); Destination = $Destination }
+        return [pscustomobject]@{ Created = $false; Partial = $false; Message = (T 'Profile folder not found.' 'Profil klasörü bulunamadı.'); Destination = $Destination; FileCount = 0; TotalBytes = [long]0; Skipped = @(); SkippedCount = 0; SkippedReport = $null }
     }
     if (Test-Path -LiteralPath $Destination) {
-        return [pscustomobject]@{ Created = $false; Message = (T 'The backup destination already exists; nothing was overwritten.' 'Yedek hedefi zaten var; üzerine yazılmadı.'); Destination = $Destination }
+        return [pscustomobject]@{ Created = $false; Partial = $false; Message = (T 'The backup destination already exists; nothing was overwritten.' 'Yedek hedefi zaten var; üzerine yazılmadı.'); Destination = $Destination; FileCount = 0; TotalBytes = [long]0; Skipped = @(); SkippedCount = 0; SkippedReport = $null }
     }
 
     try {
-        $sourceMeasure = Measure-NightlyTree -Path $ProfilePath
-        $null = New-Item -ItemType Directory -Path $Destination -Force
-
-        foreach ($child in @(Get-ChildItem -LiteralPath $ProfilePath -Force -ErrorAction Stop)) {
-            Copy-Item -LiteralPath $child.FullName -Destination $Destination -Recurse -Force -ErrorAction Stop
+        # Walking the source tree explicitly lets each file succeed or fail on
+        # its own. A single locked file (for example a leftover Sessions\Tabs_*
+        # handle after the browser closed) used to abort the whole copy and
+        # delete every byte already copied.
+        $root = [System.IO.Path]::GetFullPath($ProfilePath).TrimEnd('\', '/')
+        $sourceFiles = New-Object System.Collections.Generic.List[object]
+        $sourceDirs = New-Object System.Collections.Generic.List[string]
+        $pending = New-Object System.Collections.Generic.Stack[string]
+        $pending.Push($root)
+        while ($pending.Count -gt 0) {
+            $dir = $pending.Pop()
+            foreach ($sub in @([System.IO.Directory]::GetDirectories($dir))) {
+                $relativeDir = $sub.Substring($root.Length).TrimStart('\', '/')
+                if ($relativeDir) { $sourceDirs.Add($relativeDir) }
+                $pending.Push($sub)
+            }
+            foreach ($file in @([System.IO.Directory]::GetFiles($dir))) {
+                $relativeFile = $file.Substring($root.Length).TrimStart('\', '/')
+                $sourceFiles.Add([pscustomobject]@{ SourcePath = $file; RelativePath = $relativeFile })
+            }
         }
 
-        $targetMeasure = Measure-NightlyTree -Path $Destination
-        if ($sourceMeasure.FileCount -ne $targetMeasure.FileCount -or $sourceMeasure.TotalBytes -ne $targetMeasure.TotalBytes) {
-            throw (T ("Backup verification failed. Source: {0} files / {1} bytes; destination: {2} files / {3} bytes." -f `
-                $sourceMeasure.FileCount, $sourceMeasure.TotalBytes, $targetMeasure.FileCount, $targetMeasure.TotalBytes) ("Yedek doğrulanamadı. Kaynak: {0} dosya / {1} bayt; hedef: {2} dosya / {3} bayt." -f `
-                $sourceMeasure.FileCount, $sourceMeasure.TotalBytes, $targetMeasure.FileCount, $targetMeasure.TotalBytes))
+        $null = New-Item -ItemType Directory -Path $Destination -Force -ErrorAction Stop
+        foreach ($relativeDir in $sourceDirs) {
+            $null = New-Item -ItemType Directory -Path (Join-Path $Destination $relativeDir) -Force -ErrorAction Stop
         }
 
+        $attempts = [Math]::Max(1, $MaxAttempts)
+        $skipped = New-Object System.Collections.Generic.List[object]
+        $verifiedCount = 0
+        $verifiedBytes = [long]0
+
+        foreach ($entry in $sourceFiles) {
+            $destPath = Join-Path $Destination $entry.RelativePath
+            $copied = $false
+            $copyError = $null
+            for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+                try {
+                    $destDir = [System.IO.Path]::GetDirectoryName($destPath)
+                    if ($destDir) { $null = [System.IO.Directory]::CreateDirectory($destDir) }
+                    [System.IO.File]::Copy($entry.SourcePath, $destPath, $true)
+                    $copied = $true
+                    break
+                } catch {
+                    $failure = $_.Exception
+                    while ($failure -and ($failure -is [System.Management.Automation.MethodInvocationException]) -and $failure.InnerException) {
+                        $failure = $failure.InnerException
+                    }
+                    $copyError = $failure
+                    try {
+                        if (Test-Path -LiteralPath $destPath -PathType Leaf) {
+                            Remove-Item -LiteralPath $destPath -Force -ErrorAction SilentlyContinue
+                        }
+                    } catch {
+                        # A partial destination file is cleaned up again on the next attempt.
+                    }
+                    $retryable = ($failure -is [System.IO.IOException]) -and
+                        -not ($failure -is [System.IO.FileNotFoundException]) -and
+                        -not ($failure -is [System.IO.DirectoryNotFoundException])
+                    if (-not $retryable -or $attempt -ge $attempts) { break }
+                    if ($RetryDelayMilliseconds -gt 0) {
+                        Start-Sleep -Milliseconds ($RetryDelayMilliseconds * $attempt)
+                    }
+                }
+            }
+
+            if (-not $copied) {
+                $reason = if ($copyError -and $copyError.Message) { [string]$copyError.Message } else { 'copy failed' }
+                $skipped.Add([pscustomobject]@{ RelativePath = $entry.RelativePath; Reason = $reason })
+                continue
+            }
+
+            try {
+                $sourceHash = Get-NightlyBackupFileHash -Path $entry.SourcePath
+                $destHash = Get-NightlyBackupFileHash -Path $destPath
+                if (-not [string]::Equals($sourceHash, $destHash, [StringComparison]::OrdinalIgnoreCase)) {
+                    throw (New-Object System.IO.IOException (T 'SHA-256 verification failed.' 'SHA-256 doğrulaması başarısız oldu.'))
+                }
+                $verifiedCount++
+                $verifiedBytes += (New-Object System.IO.FileInfo $entry.SourcePath).Length
+            } catch {
+                $failure = $_.Exception
+                while ($failure -and ($failure -is [System.Management.Automation.MethodInvocationException]) -and $failure.InnerException) {
+                    $failure = $failure.InnerException
+                }
+                $reason = if ($failure -and $failure.Message) { [string]$failure.Message } else { [string]$failure }
+                try {
+                    if (Test-Path -LiteralPath $destPath -PathType Leaf) {
+                        Remove-Item -LiteralPath $destPath -Force -ErrorAction SilentlyContinue
+                    }
+                } catch {
+                    # The unverified destination file is not counted as copied.
+                }
+                $skipped.Add([pscustomobject]@{ RelativePath = $entry.RelativePath; Reason = $reason })
+            }
+        }
+
+        if ($sourceFiles.Count -gt 0 -and $verifiedCount -eq 0) {
+            if (Test-Path -LiteralPath $Destination) {
+                Remove-Item -LiteralPath $Destination -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            $first = $skipped[0]
+            $message = T ("No profile file could be copied and verified; {0} file(s) were skipped. First error: {1} ({2})" -f $skipped.Count, $first.RelativePath, $first.Reason) ("Hiçbir profil dosyası kopyalanıp doğrulanamadı; {0} dosya atlandı. İlk hata: {1} ({2})" -f $skipped.Count, $first.RelativePath, $first.Reason)
+            return [pscustomobject]@{
+                Created       = $false
+                Partial       = $false
+                Message       = $message
+                Destination   = $Destination
+                FileCount     = 0
+                TotalBytes    = [long]0
+                Skipped       = $skipped.ToArray()
+                SkippedCount  = $skipped.Count
+                SkippedReport = $null
+            }
+        }
+
+        $skippedReport = $null
+        if ($skipped.Count -gt 0) {
+            $skippedReport = Join-Path $Destination '_Updater-SkippedFiles.txt'
+            try {
+                $reportLines = New-Object System.Collections.Generic.List[string]
+                $reportLines.Add((T 'Skipped profile files (path | reason):' 'Atlanan profil dosyaları (yol | neden):'))
+                foreach ($skip in $skipped) {
+                    $reportLines.Add($skip.RelativePath + ' | ' + ((($skip.Reason) -replace "`r?`n", ' ')))
+                }
+                [System.IO.File]::WriteAllLines($skippedReport, $reportLines.ToArray(), (New-Object System.Text.UTF8Encoding -ArgumentList $false))
+            } catch {
+                $skippedReport = $null
+            }
+            $message = T ("Backup partial: {0} of {1} files verified ({2} bytes); {3} file(s) were skipped." -f $verifiedCount, $sourceFiles.Count, $verifiedBytes, $skipped.Count) ("Yedek kısmi: {1} dosyadan {0} dosya doğrulandı ({2} bayt); {3} dosya atlandı." -f $verifiedCount, $sourceFiles.Count, $verifiedBytes, $skipped.Count)
+            return [pscustomobject]@{
+                Created       = $true
+                Partial       = $true
+                Message       = $message
+                Destination   = $Destination
+                FileCount     = $verifiedCount
+                TotalBytes    = $verifiedBytes
+                Skipped       = $skipped.ToArray()
+                SkippedCount  = $skipped.Count
+                SkippedReport = $skippedReport
+            }
+        }
+
+        $message = T ("Backup verified: {0} files / {1} bytes." -f $verifiedCount, $verifiedBytes) ("Yedek doğrulandı: {0} dosya / {1} bayt." -f $verifiedCount, $verifiedBytes)
         return [pscustomobject]@{
-            Created     = $true
-            Message     = (T ("Backup verified: {0} files / {1} bytes." -f $targetMeasure.FileCount, $targetMeasure.TotalBytes) ("Yedek doğrulandı: {0} dosya / {1} bayt." -f $targetMeasure.FileCount, $targetMeasure.TotalBytes))
-            Destination = $Destination
+            Created       = $true
+            Partial       = $false
+            Message       = $message
+            Destination   = $Destination
+            FileCount     = $verifiedCount
+            TotalBytes    = $verifiedBytes
+            Skipped       = @()
+            SkippedCount  = 0
+            SkippedReport = $null
         }
     } catch {
         if (Test-Path -LiteralPath $Destination) {
             Remove-Item -LiteralPath $Destination -Recurse -Force -ErrorAction SilentlyContinue
         }
-        return [pscustomobject]@{ Created = $false; Message = $_.Exception.Message; Destination = $Destination }
+        return [pscustomobject]@{ Created = $false; Partial = $false; Message = $_.Exception.Message; Destination = $Destination; FileCount = 0; TotalBytes = [long]0; Skipped = @(); SkippedCount = 0; SkippedReport = $null }
     }
 }
 
@@ -2389,10 +2542,25 @@ function Invoke-BraveInternalNightlyUpdate {
                     Write-Log (T 'This can take a few minutes depending on the profile size.' 'Bu işlem profil boyutuna göre birkaç dakika sürebilir.') 'INFO'
                     $backup = Copy-BraveNightlyProfileBackup -ProfilePath $installed.ProfilePath -Destination $backupPath
                     if ($backup.Created) {
-                        Write-Log $backup.Message 'OK'
-                        Write-Log ((T 'Backup location: ' 'Yedek konumu: ') + $backup.Destination) 'OK'
-                        $fullBackupDestination = $backup.Destination
-                        Remove-OldNightlyBackups -BackupRoot (Split-Path -Parent $backup.Destination) -CurrentDestination $backup.Destination
+                        if ($backup.Partial) {
+                            Write-Log $backup.Message 'WARN'
+                            Write-Log ((T 'Partial backup location: ' 'Kısmi yedek konumu: ') + $backup.Destination) 'WARN'
+                            if ($backup.SkippedReport) {
+                                Write-Log ((T 'Skipped files are listed in: ' 'Atlanan dosyalar şurada listelendi: ') + $backup.SkippedReport) 'WARN'
+                            }
+                            $skippedItems = @($backup.Skipped)
+                            foreach ($skippedItem in @($skippedItems | Select-Object -First 3)) {
+                                Write-Log ((T 'Skipped file: ' 'Atlanan dosya: ') + $skippedItem.RelativePath + ': ' + $skippedItem.Reason) 'WARN'
+                            }
+                            if ($skippedItems.Count -gt 3) {
+                                Write-Log (T ("{0} more skipped file(s); the complete list is in the report file." -f ($skippedItems.Count - 3)) ("{0} dosya daha atlandı; tam liste rapor dosyasında." -f ($skippedItems.Count - 3))) 'WARN'
+                            }
+                        } else {
+                            Write-Log $backup.Message 'OK'
+                            Write-Log ((T 'Backup location: ' 'Yedek konumu: ') + $backup.Destination) 'OK'
+                            $fullBackupDestination = $backup.Destination
+                            Remove-OldNightlyBackups -BackupRoot (Split-Path -Parent $backup.Destination) -CurrentDestination $backup.Destination
+                        }
                     } else {
                         Write-Log ((T 'The profile backup could not be created: ' 'Profil yedeği alınamadı: ') + $backup.Message) 'ERROR'
                         if (-not (Read-NightlyContinueWithoutBackup)) {
@@ -2416,6 +2584,7 @@ function Invoke-BraveInternalNightlyUpdate {
             $result = Install-NightlyPackage -InstallerPath $installerPath -Installed $installed -TargetVersion $available
             Write-Log ((T 'Update completed: ' 'Güncelleme tamamlandı: ') + $result.Installed.Version) 'OK'
             Write-Log (T 'Omaha records were not modified.' 'Omaha kayıtları değiştirilmedi.') 'INFO'
+            Write-Log (T 'Checking post-install browser state and critical profile files.' 'Kurulum sonrası tarayıcı durumu ve kritik profil dosyaları denetleniyor.') 'STEP'
             # A browser that the installer started leaves the profile files open,
             # so the check reports what it can prove instead of cancelling a
             # successful update; see Complete-NightlyPostInstallVerification.
