@@ -68,7 +68,8 @@ browser process in one batch and lets helpers exit with it; if the browser
 root is already gone and only helper processes remain (for example crashpad),
 it terminates those helpers in one batch. It reopens Nightly at the end when
 it was running at the start. Declining the close leaves the browser and its
-processes untouched, and other Brave channels are never targeted. In every prompt, Enter or Y/E means yes and
+processes untouched, and other Brave channels are never targeted. In every
+prompt, Enter or Y/E means yes and
 Backspace or N/H means no. Before downloading a real update, the tool asks once
 whether to enable Auto mode for this run; approving answers every later updater
 question in the run with its default (Yes, including closing Nightly, the
