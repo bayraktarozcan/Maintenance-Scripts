@@ -219,7 +219,9 @@ no automatic update; a run starts only when the user runs the launcher.
    a normal close), those remaining helpers are terminated in one batch
    instead. The ids come from `Win32_Process`; the browser root is identified
    by its executable path and the absence of Chromium's `--type=` helper
-   argument, and crashpad is treated as a helper, never as a root. The batch
+   argument, and crashpad (the `--type=crashpad-handler` process or the
+   `brave_crashpad_handler.exe` executable) is treated as a helper, never
+   as a root. The batch
    is ordered with `Win32_Process.ParentProcessId`, because Windows PowerShell
    5.1 only exposes `Process.Kill()`; a process that already exited during
    shutdown is not reported as a failure, and any Nightly process that
@@ -551,7 +553,9 @@ başlar.
    işleyicisi) bunun yerine kalan yardımcılar tek seferde sonlandırılır.
    Kimlikler `Win32_Process` üzerinden gelir; tarayıcı kökü çalıştırılabilir
    yolu ve Chromium'un `--type=` yardımcı bağımsız değişkeninin yokluğuyla
-   tanınır, crashpad ise asla kök değil yardımcı sayılır. Toplu çağrı
+   tanınır, crashpad (yani `--type=crashpad-handler` süreci ya da
+   `brave_crashpad_handler.exe` adına sahip süreç) asla kök değil yardımcı
+   sayılır. Toplu çağrı
    `Win32_Process.ParentProcessId` ile sıralanır, çünkü Windows PowerShell 5.1
    yalnızca `Process.Kill()` sunar; kapanma sırasında zaten çıkmış bir süreç
    hata olarak bildirilmez ve sınırlı doğrulama beklemesinden sonra hâlâ

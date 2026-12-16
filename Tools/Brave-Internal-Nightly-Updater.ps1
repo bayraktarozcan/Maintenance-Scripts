@@ -1973,9 +1973,16 @@ function Get-NightlyProcessTreeOrder {
 function Test-NightlyCrashpadProcess {
     param($Process)
 
-    # Crashpad is a helper executable, not the browser; its process name is
-    # the stable signal in both CIM records and fallback process objects.
+    # Crashpad is a helper, not the browser. Real Brave builds run crashpad
+    # as a brave.exe child process whose command line carries
+    # --type=crashpad-handler; the standalone brave_crashpad_handler.exe
+    # name is the alternative shape.
     if ($null -eq $Process) { return $false }
+
+    $commandLine = ''
+    if ($Process.PSObject.Properties['CommandLine']) { $commandLine = [string]$Process.CommandLine }
+    if ([regex]::IsMatch($commandLine, '(?i)--type=crashpad-handler')) { return $true }
+
     foreach ($propertyName in @('Name', 'ExecutablePath')) {
         if (-not $Process.PSObject.Properties[$propertyName]) { continue }
         $value = [string]$Process.$propertyName

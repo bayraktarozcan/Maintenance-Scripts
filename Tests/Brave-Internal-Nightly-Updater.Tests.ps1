@@ -955,14 +955,30 @@ Describe 'Brave-Internal-Nightly-Updater process termination' {
         }
         $crashpad = [pscustomobject]@{
             ProcessId = 6003; ParentProcessId = 6000
-            ExecutablePath = 'C:\BraveNightly\Application\brave_crashpad_handler.exe'
-            Name = 'brave_crashpad_handler.exe'; CommandLine = '"C:\BraveNightly\Application\brave_crashpad_handler.exe" --monitor-self'
+            ExecutablePath = $script:Target.ExecutablePath
+            Name = 'brave.exe'; CommandLine = '"C:\BraveNightly\Application\brave.exe" --type=crashpad-handler "--database=C:\Users\Test\AppData\Local\BraveNightly\Crashpad"'
         }
 
         ((Get-NightlyBrowserRootIds -Processes @($renderer, $crashpad, $utility, $root) -ProcessIds @(6001, 6003, 6002, 6000) -ExePath $script:Target.ExecutablePath) -join ',') |
             Should -Be '6000'
         (Test-NightlyCrashpadProcess -Process $crashpad) | Should -BeTrue
         (Test-NightlyCrashpadProcess -Process $root) | Should -BeFalse
+    }
+
+    It 'Detects crashpad by executable name as well as by command line' {
+        $byName = [pscustomobject]@{
+            ExecutablePath = 'C:\BraveNightly\Application\brave_crashpad_handler.exe'
+            Name = 'brave_crashpad_handler.exe'
+        }
+        $byCommand = [pscustomobject]@{
+            ExecutablePath = $script:Target.ExecutablePath
+            Name = 'brave.exe'
+            CommandLine = '"C:\BraveNightly\Application\brave.exe" --type=crashpad-handler'
+        }
+        $browserRoot = [pscustomobject]@{ ExecutablePath = $script:Target.ExecutablePath; Name = 'brave.exe' }
+        (Test-NightlyCrashpadProcess -Process $byName) | Should -BeTrue
+        (Test-NightlyCrashpadProcess -Process $byCommand) | Should -BeTrue
+        (Test-NightlyCrashpadProcess -Process $browserRoot) | Should -BeFalse
     }
 
     It 'Terminates only a crash handler helper that stays open after the browser closes' {
@@ -973,8 +989,8 @@ Describe 'Brave-Internal-Nightly-Updater process termination' {
         }
         $crashpad = [pscustomobject]@{
             ProcessId = 7001; ParentProcessId = 7000
-            ExecutablePath = 'C:\BraveNightly\Application\brave_crashpad_handler.exe'
-            Name = 'brave_crashpad_handler.exe'; CommandLine = '"C:\BraveNightly\Application\brave_crashpad_handler.exe" --monitor-self'
+            ExecutablePath = $script:Target.ExecutablePath
+            Name = 'brave.exe'; CommandLine = '"C:\BraveNightly\Application\brave.exe" --type=crashpad-handler "--database=C:\Users\Test\AppData\Local\BraveNightly\Crashpad"'
         }
         $script:RootClosed = $false
         $script:CrashStopped = $false
