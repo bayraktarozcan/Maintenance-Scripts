@@ -28,7 +28,7 @@ BeforeAll {
     $sourceTokens = $null
     $sourceErrors = $null
     $sourceAst = [System.Management.Automation.Language.Parser]::ParseInput($script:Text, [ref]$sourceTokens, [ref]$sourceErrors)
-    foreach ($functionName in @('Write-Log', 'Format-ConsoleLine', 'Get-ConsoleWidth')) {
+    foreach ($functionName in @('Write-Log', 'Write-UpdateComponentsConsoleLine', 'Format-ConsoleLine', 'Get-ConsoleWidth')) {
         $sourceFunction = @($sourceAst.FindAll({ param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName
         }, $true))[0]
@@ -594,6 +594,65 @@ Describe 'Update-Components logging and structure' {
         $single = @(Format-ConsoleLine -Prefix $prefix -Message 'next' -Width 80)
         $single.Count | Should -Be 1
         $single[0] | Should -BeExactly ($prefix + 'next')
+    }
+
+    It 'Wraps a console line as soon as the hanging indent has 8 cells' {
+        # The floor was 20 cells, so a typical 30-column console left long
+        # records unwrapped and the host broke them at column 0. It now wraps
+        # from 8 cells of available text and only falls back below that.
+        $script:Text | Should -Match 'if \(\$available -lt 8\) \{ return \$Prefix \+ \$Message \}'
+        $prefix = '[12:00:00] '
+        $message = '    Python inventory: -V:3.15 (default) version 3.15.3; pip 26.3.1'
+        $out = @(Format-ConsoleLine -Prefix $prefix -Message $message -Width 30)
+        $out.Count | Should -BeGreaterThan 1
+        for ($i = 1; $i -lt $out.Count; $i++) {
+            $out[$i] | Should -Match '^ {15}\S'
+            $out[$i].Length -le 29 | Should -BeTrue
+        }
+        ((($out -join ' ') -replace '\s+', ' ').Trim()) | Should -BeExactly (((($prefix + $message) -replace '\s+', ' ').Trim()))
+        $narrow = @(Format-ConsoleLine -Prefix $prefix -Message $message -Width 21)
+        $narrow.Count | Should -Be 1
+        $narrow[0] | Should -BeExactly ($prefix + $message)
+    }
+
+    It 'Wraps console-only log warnings through the same formatter' {
+        $savedWidth = Get-Item -Path 'Function:\Get-ConsoleWidth' -ErrorAction SilentlyContinue
+        $savedHost = Get-Item -Path 'Function:\Write-Host' -ErrorAction SilentlyContinue
+        $script:ConsoleLines = New-Object System.Collections.Generic.List[object]
+        try {
+            function Get-ConsoleWidth { 40 }
+            function Write-Host {
+                param([Parameter(Position = 0)][string]$Object, [string]$ForegroundColor)
+                $script:ConsoleLines.Add([pscustomobject]@{ Text = $Object; Color = $ForegroundColor })
+            }
+            $prefix = '[12:00:00] [WARN] '
+            $message = 'Log write failed: cannot open the launcher log file because access was denied'
+            Write-UpdateComponentsConsoleLine -Prefix $prefix -Message $message -ForegroundColor Yellow
+            $script:ConsoleLines.Count | Should -BeGreaterThan 1
+            $script:ConsoleLines[0].Text | Should -Match ('^' + [regex]::Escape($prefix) + 'Log write failed:')
+            for ($i = 1; $i -lt $script:ConsoleLines.Count; $i++) {
+                $script:ConsoleLines[$i].Text | Should -Match '^ {18}\S'
+                $script:ConsoleLines[$i].Text.Length -le 39 | Should -BeTrue
+            }
+            @($script:ConsoleLines | Where-Object { $_.Color -ne 'Yellow' }).Count | Should -Be 0
+            $joined = (@($script:ConsoleLines | ForEach-Object { $_.Text }) -join ' ')
+            (($joined -replace '\s+', ' ').Trim()) | Should -BeExactly ((($prefix + $message) -replace '\s+', ' ').Trim())
+        } finally {
+            if ($null -ne $savedWidth) { Set-Item -Path 'Function:\Get-ConsoleWidth' -Value $savedWidth.ScriptBlock -Force }
+            else { Remove-Item 'Function:\Get-ConsoleWidth' -ErrorAction SilentlyContinue }
+            if ($null -ne $savedHost) { Set-Item -Path 'Function:\Write-Host' -Value $savedHost.ScriptBlock -Force }
+            else { Remove-Item 'Function:\Write-Host' -ErrorAction SilentlyContinue }
+        }
+    }
+
+    It 'Routes log-open and log-write warnings through the wrapping helper' {
+        $script:Text | Should -Match "Write-UpdateComponentsConsoleLine -Prefix 'WARN: '"
+        $script:Text | Should -Match 'Write-UpdateComponentsConsoleLine -Prefix \("\[\$timestamp\] \[WARN\] "\)'
+        $script:Text | Should -Not -Match "Write-Host \(T \('WARN: cannot open log file"
+        $script:Text | Should -Not -Match "Write-Host \(T \('\[\{0\}\] \[WARN\] Log write failed"
+        $helper = @($script:Lines | Where-Object { $_ -match 'function Write-UpdateComponentsConsoleLine' }).Count
+        $helper | Should -Be 1
+        $script:Text | Should -Match 'Format-ConsoleLine -Prefix \$Prefix -Message \$Message -Width \(Get-ConsoleWidth\)'
     }
 
     It 'Wraps the console line but keeps one record in the log' {

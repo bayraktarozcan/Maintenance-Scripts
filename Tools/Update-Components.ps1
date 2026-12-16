@@ -37,25 +37,6 @@ $ErrorActionPreference = 'Stop'
 # default; Scripts/Config.ini selects Turkish with a Language=TR entry.
 . (Join-Path $PSScriptRoot '..\Scripts\Get-ProjectText.ps1')
 
-# The launcher owns the log file (it stamps the BOM and writes the header).
-# Every rendered line is appended here as plain UTF-8, one write per line, so
-# an external reader can tail the file while the run is still in progress.
-$script:LogFile = $null
-$script:LogWriteWarned = $false
-$script:LogEncoding = New-Object System.Text.UTF8Encoding($false)
-if ($LogPath) {
-    try {
-        $script:LogFile = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LogPath)
-        $logDirectory = [System.IO.Path]::GetDirectoryName($script:LogFile)
-        if ($logDirectory -and -not (Test-Path -LiteralPath $logDirectory)) {
-            $null = New-Item -ItemType Directory -Path $logDirectory -Force
-        }
-    } catch {
-        $script:LogFile = $null
-        Write-Host (T ('WARN: cannot open log file {0} - {1}' -f $LogPath, $_.Exception.Message) ('UYARI: günlük dosyası açılamadı {0} - {1}' -f $LogPath, $_.Exception.Message)) -ForegroundColor Yellow
-    }
-}
-
 function Get-LatestFromIndexVersions {
     param([string]$Text)
     # pip index versions output (pip 26.x): "Available versions: 26.3, 26.2.2, ..."
@@ -171,8 +152,10 @@ function Format-ConsoleLine {
     $lead = [regex]::Match($Message, '^ +').Value
     $indent = $Prefix.Length + $lead.Length
     $available = $limit - $indent
-    # Below this a hanging indent leaves too little text per line to help.
-    if ($available -lt 20) { return $Prefix + $Message }
+    # Below this a hanging indent leaves too little text per line to help; the
+    # unwrapped line is left to the host only when a word cannot fit beside
+    # the indent at all.
+    if ($available -lt 8) { return $Prefix + $Message }
 
     $pad = ' ' * $indent
     $remaining = $Message.Substring($lead.Length).Trim()
@@ -191,6 +174,39 @@ function Format-ConsoleLine {
     $lines.Add($Prefix + $lead + $chunks[0])
     for ($i = 1; $i -lt $chunks.Count; $i++) { $lines.Add($pad + $chunks[$i]) }
     return $lines.ToArray()
+}
+
+function Write-UpdateComponentsConsoleLine {
+    # Console-only counterpart of Write-Log for lines that have no log record
+    # (the log itself could not be opened or written). Same hanging indent,
+    # so a long path or exception continues under its prefix instead of
+    # resuming at column 0 like a new, unindented record.
+    param([string]$Prefix, [string]$Message, [string]$ForegroundColor)
+
+    $lines = @(Format-ConsoleLine -Prefix $Prefix -Message $Message -Width (Get-ConsoleWidth))
+    foreach ($line in $lines) {
+        if ($ForegroundColor) { Write-Host $line -ForegroundColor $ForegroundColor }
+        else { Write-Host $line }
+    }
+}
+
+# The launcher owns the log file (it stamps the BOM and writes the header).
+# Every rendered line is appended here as plain UTF-8, one write per line, so
+# an external reader can tail the file while the run is still in progress.
+$script:LogFile = $null
+$script:LogWriteWarned = $false
+$script:LogEncoding = New-Object System.Text.UTF8Encoding($false)
+if ($LogPath) {
+    try {
+        $script:LogFile = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LogPath)
+        $logDirectory = [System.IO.Path]::GetDirectoryName($script:LogFile)
+        if ($logDirectory -and -not (Test-Path -LiteralPath $logDirectory)) {
+            $null = New-Item -ItemType Directory -Path $logDirectory -Force
+        }
+    } catch {
+        $script:LogFile = $null
+        Write-UpdateComponentsConsoleLine -Prefix 'WARN: ' -Message (T ('cannot open log file {0} - {1}' -f $LogPath, $_.Exception.Message) ('günlük dosyası açılamadı {0} - {1}' -f $LogPath, $_.Exception.Message)) -ForegroundColor Yellow
+    }
 }
 
 function Write-Log {
@@ -236,7 +252,7 @@ function Write-Log {
         } catch {
             if (-not $script:LogWriteWarned) {
                 $script:LogWriteWarned = $true
-                Write-Host (T ('[{0}] [WARN] Log write failed: {1}' -f $timestamp, $_.Exception.Message) ('[{0}] [UYARI] Günlük yazımı başarısız: {1}' -f $timestamp, $_.Exception.Message)) -ForegroundColor Yellow
+                Write-UpdateComponentsConsoleLine -Prefix ("[$timestamp] [WARN] ") -Message (T ('Log write failed: {0}' -f $_.Exception.Message) ('Günlük yazımı başarısız: {0}' -f $_.Exception.Message)) -ForegroundColor Yellow
             }
         }
     }
