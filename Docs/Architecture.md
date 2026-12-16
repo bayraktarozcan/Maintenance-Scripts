@@ -184,8 +184,11 @@ no automatic update; a run starts only when the user runs the launcher.
    default (Enter = Yes: installation, closing Nightly, profile backup,
    continuing without a backup, and permanent full-backup deletion) and logs
    each automatic acceptance; declining leaves every later prompt separate.
-   Auto mode never bypasses a version, hash, signature or process check, and a
-   noninteractive session cancels with `2` because consent cannot be obtained.
+   Auto mode cannot answer a Windows administrator (UAC) prompt: if the
+   installer shows one during installation, the user must approve it
+   personally. Auto mode never bypasses a version, hash, signature or
+   process check, and a noninteractive session cancels with `2` because
+   consent cannot be obtained.
 5. **Integrity**: the asset's API `digest`, when present, must be
    `sha256:<64 hex>`. When a `.sha256` sidecar is published, it must name the
    same installer and carry the same hash; at least one hash source is
@@ -498,9 +501,11 @@ başlar.
    sonraki tüm onay istemlerini varsayılanıyla (Enter = Evet: kurulum,
    Nightly'yi kapatma, profil yedeği, yedeksiz devam etme ve tam yedeği
    kalıcı olarak silme) yanıtlar ve her otomatik kabulü günlüğe yazar;
-   reddetme sonraki her istemi ayrı tutar. Otomatik kip sürüm, karma, imza
-   veya süreç denetimini asla atlamaz; etkileşimsiz oturum, onay alınamadığı
-   için `2` ile iptal eder.
+   reddetme sonraki her istemi ayrı tutar. Otomatik kip bir Windows yönetici
+   (UAC) istemini yanıtlayamaz; kurulum programı kurulum sırasında bir tane
+   gösterirse kullanıcının onayı kendisinin vermesi gerekir. Otomatik kip
+   sürüm, karma, imza veya süreç denetimini asla atlamaz; etkileşimsiz
+   oturum, onay alınamadığı için `2` ile iptal eder.
 5. **Bütünlük**: varlığın API `digest` değeri varsa `sha256:<64 hex>` olmalıdır.
    Bir `.sha256` yan dosyası yayımlandıysa aynı kurulum paketini adlandırmalı
    ve aynı karmayı taşımalıdır; en az bir karma kaynağı zorunludur. İndirme

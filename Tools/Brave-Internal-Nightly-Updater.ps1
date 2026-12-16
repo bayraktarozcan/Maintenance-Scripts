@@ -2041,8 +2041,8 @@ function Read-NightlyAutoModeConsent {
     $script:NightlyAutoMode = $false
     Write-Host ''
     Write-Log (T `
-        'Auto mode answers every later question from this tool in this run with its default (Enter = Yes), including closing Brave Nightly, creating or skipping the profile backup, and deleting the full backup after the update.' `
-        'Otomatik kip bu aracın bu çalışmadaki sonraki tüm sorularını varsayılan yanıtıyla (Enter = Evet) yanıtlar; Brave Nightly uygulamasını kapatma, profil yedeğini oluşturma veya atlama ve güncelleme sonrasında tam yedeği silme dahil.') 'STEP'
+        'Auto mode answers every later question from this tool in this run with its default (Enter = Yes), including closing Brave Nightly, creating or skipping the profile backup, and deleting the full backup after the update. Auto mode cannot answer a Windows administrator (UAC) prompt: if the installer shows one during installation, you must approve it yourself.' `
+        'Otomatik kip bu aracın bu çalışmadaki sonraki tüm sorularını varsayılan yanıtıyla (Enter = Evet) yanıtlar; Brave Nightly uygulamasını kapatma, profil yedeğini oluşturma veya atlama ve güncelleme sonrasında tam yedeği silme dahil. Otomatik kip bir Windows yönetici (UAC) istemini yanıtlayamaz: kurulum programı kurulum sırasında bir tane gösterirse onayı kendiniz vermelisiniz.') 'STEP'
     $enabled = Read-NightlyYesNo -Prompt (T `
         'Enable Auto mode for this run? [Y/N] (Enter=Yes, Backspace=No)' `
         'Bu çalışma için Otomatik kip etkinleştirilsin mi? [E/H] (Enter=Evet, Backspace=Hayır)')

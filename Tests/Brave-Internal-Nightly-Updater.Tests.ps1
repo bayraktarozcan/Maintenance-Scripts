@@ -610,6 +610,14 @@ Describe 'Brave-Internal-Nightly-Updater Auto mode' {
         $script:Text | Should -Match 'Auto mode answers every later question from this tool in this run with its default'
         $script:Text | Should -Match 'Enable Auto mode for this run\?'
     }
+
+    It 'States that Auto mode cannot answer a Windows UAC prompt' {
+        # The installer may raise its own Windows administrator prompt during
+        # installation; Auto mode answers only this tool's own questions, so
+        # the consent text states that boundary up front in both languages.
+        $script:Text | Should -Match 'cannot answer a Windows administrator \(UAC\) prompt: if the installer shows one during installation, you must approve it yourself'
+        $script:Text | Should -Match 'bir Windows yönetici \(UAC\) istemini yanıtlayamaz: kurulum programı kurulum sırasında bir tane gösterirse onayı kendiniz vermelisiniz'
+    }
 }
 
 Describe 'Brave-Internal-Nightly-Updater console wrapping' {
