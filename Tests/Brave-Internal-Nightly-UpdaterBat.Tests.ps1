@@ -19,7 +19,13 @@ Describe 'Brave-Internal-Nightly-Updater.bat static hygiene' {
     }
 
     It 'Runs PowerShell with -NoProfile for the engine probes, language, timestamp, and BOM stamp' {
-        ([regex]::Matches($script:Text, '-NoProfile')).Count | Should -Be 6
+        # Every PowerShell invocation is profile-free; an exact count would rot
+        # each time a probe is added.
+        $calls = @($script:Lines | Where-Object { $_ -match '"%PSEXE%" ' })
+        $calls.Count | Should -BeGreaterThan 0
+        foreach ($line in $calls) {
+            $line | Should -Match '-NoProfile' -Because $line
+        }
         $script:Text | Should -Match 'Get-ProjectLanguage'
     }
 }

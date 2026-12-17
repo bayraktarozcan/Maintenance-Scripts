@@ -77,6 +77,11 @@ function Read-ProjectLanguageChoice {
         } catch {
             $answer = Read-Host
         }
+        # Drop keys typed ahead or held down: the next prompt in the same
+        # console must not read them as its own answer.
+        try {
+            while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) }
+        } catch { }
         if ([string]::IsNullOrWhiteSpace($answer)) { return 'EN' }
         $normalized = $answer.Trim().ToUpperInvariant()
         if ($normalized -in @('E', 'EN', 'ENGLISH')) { return 'EN' }

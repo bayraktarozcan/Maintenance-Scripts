@@ -34,11 +34,21 @@ Describe 'Product launcher language contract' {
         $text | Should -Match 'Get-ProjectLanguage'
         $text | Should -Match 'Config\.ini'
         ([regex]::Matches($text, 'Get-ProjectLanguage')).Count | Should -Be 1
-        # A missing config is confirmed at startup before the language is read.
-        $initIndex = $text.IndexOf('Initialize-ProjectLanguageConfig')
-        $resolveIndex = $text.IndexOf('Get-ProjectLanguage')
-        $initIndex | Should -BeGreaterThan -1
-        $initIndex | Should -BeLessThan $resolveIndex
+    }
+
+    It 'confirms a missing config on its own visible line before the redirected probe' -ForEach $script:LauncherFiles {
+        # The probe's stdout goes to a file, so a question written there would
+        # be invisible and its answer would be lost. The initializer runs
+        # unredirected, and only when the file is absent.
+        $lines = $script:Lines[$_.Name]
+        $initLines = @($lines | Where-Object { $_ -match 'Initialize-ProjectLanguageConfig' })
+        $initLines.Count | Should -Be 1
+        $initLines[0] | Should -Match '^if not exist "%PROJDIR%Config\.ini" '
+        $initLines[0] | Should -Not -Match 'LANGFILE'
+
+        $initIndex = [Array]::IndexOf($lines, $initLines[0])
+        $resolveIndex = [Array]::FindIndex($lines, [Predicate[string]] { param($line) $line -match 'Get-ProjectLanguage' })
+        $resolveIndex | Should -BeGreaterThan $initIndex
     }
 
     It 'passes the project path through the environment, never into the command text' -ForEach $script:LauncherFiles {
