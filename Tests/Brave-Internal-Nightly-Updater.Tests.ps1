@@ -574,7 +574,6 @@ Describe 'Brave-Internal-Nightly-Updater Auto mode' {
 
         $script:ConsentAnswer = $null
         $script:CloseAnswer = $null
-        $script:BackupAnswer = $null
         $script:ContinueAnswer = $null
         $script:RemoveAnswer = $null
         $backupPath = Join-Path $TestDrive 'UserData_20261215_100000'
@@ -582,17 +581,42 @@ Describe 'Brave-Internal-Nightly-Updater Auto mode' {
         $null = & {
             $script:ConsentAnswer = Read-NightlyConsent
             $script:CloseAnswer = Read-NightlyCloseConsent
-            $script:BackupAnswer = Read-NightlyBackupConsent -BackupPath $backupPath
             $script:ContinueAnswer = Read-NightlyContinueWithoutBackup
             $script:RemoveAnswer = Read-NightlyBackupRemovalConsent -BackupPath $backupPath
         } 6>&1
 
         $script:ConsentAnswer | Should -BeTrue
         $script:CloseAnswer | Should -BeTrue
-        $script:BackupAnswer | Should -BeTrue
         $script:ContinueAnswer | Should -BeTrue
         $script:RemoveAnswer | Should -BeTrue
         $script:ReadKeyCalls | Should -Be 0
+    }
+
+    It 'Skips the full profile backup in Auto mode without reading a key' {
+        $script:NightlyAutoMode = $true
+        Mock Read-NightlyKey { $script:ReadKeyCalls++; throw 'Auto mode must not read a key.' }
+        Mock Write-Log { param([string]$Message, [string]$Level = 'INFO') Write-Host $Message }
+
+        $backupPath = Join-Path $TestDrive 'UserData_20261215_100000'
+        $script:BackupAnswer = $null
+        $output = & { $script:BackupAnswer = Read-NightlyBackupConsent -BackupPath $backupPath } 6>&1
+        $text = (@($output | ForEach-Object { $_.ToString() }) -join "`n")
+
+        $script:BackupAnswer | Should -BeFalse
+        $script:ReadKeyCalls | Should -Be 0
+        $text | Should -Match 'Auto mode skips the full profile backup'
+    }
+
+    It 'Warns generically that a full backup can cause a false positive in behavior-monitoring security software' {
+        # The advisory names no vendor or product: it states only the
+        # behavior (a bulk profile read), the reaction (a false positive from
+        # software that monitors program behavior), and the read-only limit.
+        $block = [regex]::Match($script:Text, '(?s)function Read-NightlyBackupConsent.*?\r?\n\}').Value
+        $block | Should -Not -BeNullOrEmpty
+        $block | Should -Match 'Security software that monitors program behavior may treat this bulk read as suspicious and show a false-positive warning'
+        $block | Should -Match 'Program davranışını izleyen güvenlik yazılımları bu toplu okumayı şüpheli bulup yanlış pozitif bir uyarı gösterebilir'
+        $block | Should -Match 'The backup only reads the files; it does not change them or send them anywhere'
+        $block | Should -Match 'Yedekleme yalnızca dosyaları okur; onları değiştirmez ve hiçbir yere göndermez'
     }
 
     It 'Cancels when Auto mode consent cannot be asked interactively' {

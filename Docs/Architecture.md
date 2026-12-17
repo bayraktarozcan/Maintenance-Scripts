@@ -181,9 +181,10 @@ no automatic update; a run starts only when the user runs the launcher.
    **Auto mode choice**: after the release lookup, only outside `-Check`, and
    before the download, the tool asks once whether to enable Auto mode for this
    run. Approving it answers every later consent prompt in the run with its
-   default (Enter = Yes: installation, closing Nightly, profile backup,
-   continuing without a backup, and permanent full-backup deletion) and logs
-   each automatic acceptance; declining leaves every later prompt separate.
+   default (Enter = Yes: installation, closing Nightly, and continuing without
+   a backup) and logs each automatic acceptance; the full profile backup is the
+   one exception and is always skipped in Auto mode, so only the critical
+   profile files are saved. Declining leaves every later prompt separate.
    Auto mode cannot answer a Windows administrator (UAC) prompt: if the
    installer shows one during installation, the user must approve it
    personally. Auto mode never bypasses a version, hash, signature or
@@ -233,7 +234,8 @@ no automatic update; a run starts only when the user runs the launcher.
    are closed, the tool waits (bounded) for all Nightly processes to exit
    before the profile backup and the critical-file verification; a process
    that is still running cancels the run. When a profile exists,
-   the user is asked whether to back it up; yes copies the full profile
+   the user is asked whether to back it up (Auto mode skips this offer); yes
+   copies the full profile
    (read-only source) file by file to
    `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Full-Backup\UserData_yyyyMMdd_HHmmss`,
    retrying a transient I/O failure a bounded number of times and verifying
@@ -244,7 +246,12 @@ no automatic update; a run starts only when the user runs the launcher.
    verified is skipped, listed with its reason in
    `_Updater-SkippedFiles.txt` inside the backup, and named in the log; the
    partial backup is kept, older `UserData_*` backups are not rotated, and
-   the run continues without offering to delete it. Only a complete verified
+   the run continues without offering to delete it. Before the offer, the
+   introduction notes that a full backup reads every profile file in a short
+   time, that security software monitoring program behavior may treat that
+   bulk read as suspicious and show a false positive, and that the backup
+   only reads the files without changing or sending them anywhere.
+   Only a complete verified
    backup rotates the previous `UserData_*` backup in that folder, so the
    folder keeps only the newest full backup; when no file at all could be
    copied and verified the destination is removed and the user is asked
@@ -520,9 +527,10 @@ başlar.
    dışında ve indirmeden önce araç bu koşu için Otomatik kipin
    etkinleştirilip etkinleştirilmeyeceğini bir kez sorar. Onay, koşudaki
    sonraki tüm onay istemlerini varsayılanıyla (Enter = Evet: kurulum,
-   Nightly'yi kapatma, profil yedeği, yedeksiz devam etme ve tam yedeği
-   kalıcı olarak silme) yanıtlar ve her otomatik kabulü günlüğe yazar;
-   reddetme sonraki her istemi ayrı tutar. Otomatik kip bir Windows yönetici
+   Nightly'yi kapatma ve yedeksiz devam etme) yanıtlar ve her otomatik kabulü
+   günlüğe yazar; tek istisna tam profil yedeğidir ve Otomatik kipte her zaman
+   atlanır, böylece yalnızca kritik profil dosyaları kaydedilir.
+   Reddetme sonraki her istemi ayrı tutar. Otomatik kip bir Windows yönetici
    (UAC) istemini yanıtlayamaz; kurulum programı kurulum sırasında bir tane
    gösterirse kullanıcının onayı kendisinin vermesi gerekir. Otomatik kip
    sürüm, karma, imza veya süreç denetimini asla atlamaz; etkileşimsiz
@@ -570,14 +578,20 @@ başlar.
    tüm Nightly süreçlerinin çıkmasını bekler (sınırlı bekleme); hâlâ
    çalışan bir süreç koşuyu iptal eder.
    Profil varsa tam yedek
-   almak isteyip istemediği sorulur; evet denirse profil (kaynak salt okunur)
+   almak isteyip istemediği sorulur (Otomatik kip bu teklifi atlar); evet
+   denirse profil (kaynak salt okunur)
    dosya dosya `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Full-Backup\UserData_yyyyMMdd_HHmmss`
    altına kopyalanır; geçici bir G/Ç hatası sınırlı sayıda yeniden denenir ve
    kopyalanan her dosya SHA-256 ile doğrulanır. Yine de kopyalanamayan veya
    doğrulanamayan dosya atlanır, nedeniyle yedek içindeki
    `_Updater-SkippedFiles.txt` dosyasında listelenir ve günlükte adlandırılır;
    kısmi yedek korunur, eski `UserData_*` yedekleri döndürülmez ve koşu bu
-   yedeği silmeyi teklif etmeden sürer. Önceki `UserData_*` yedeğini yalnızca
+   yedeği silmeyi teklif etmeden sürer. Tekliften önce giriş metni, tam
+   yedeğin tüm profil dosyalarını kısa sürede okuduğunu, program davranışını
+   izleyen güvenlik yazılımının bu toplu okumayı şüpheli bulup yanlış pozitif
+   gösterebileceğini ve yedeklemenin dosyaları yalnızca okuduğunu,
+   değiştirmediğini ve hiçbir yere göndermediğini belirtir.
+   Önceki `UserData_*` yedeğini yalnızca
    eksiksiz doğrulanmış yedek döndürür; böylece klasörde yalnızca en yeni tam
    yedek kalır. Hiçbir dosya kopyalanıp doğrulanamazsa hedef kaldırılır ve
    yedeksiz devam edilip edilmeyeceği sorulur. Koşuldan sonra çalışma eksiksiz

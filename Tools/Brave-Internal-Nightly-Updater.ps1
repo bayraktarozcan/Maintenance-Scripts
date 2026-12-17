@@ -2307,8 +2307,8 @@ function Read-NightlyAutoModeConsent {
     $script:NightlyAutoMode = $false
     Write-Host ''
     Write-Log (T `
-        'Auto mode answers every later question from this tool in this run with its default (Enter = Yes), including closing Brave Nightly, creating or skipping the profile backup, and deleting the full backup after the update. Auto mode cannot answer a Windows administrator (UAC) prompt: if the installer shows one during installation, you must approve it yourself.' `
-        'Otomatik kip bu aracın bu çalışmadaki sonraki tüm sorularını varsayılan yanıtıyla (Enter = Evet) yanıtlar; Brave Nightly uygulamasını kapatma, profil yedeğini oluşturma veya atlama ve güncelleme sonrasında tam yedeği silme dahil. Otomatik kip bir Windows yönetici (UAC) istemini yanıtlayamaz: kurulum programı kurulum sırasında bir tane gösterirse onayı kendiniz vermelisiniz.') 'STEP'
+        'Auto mode answers every later question from this tool in this run with its default (Enter = Yes), including installing the update and closing Brave Nightly. In Auto mode the full profile backup is skipped and only the critical profile files are saved. Auto mode cannot answer a Windows administrator (UAC) prompt: if the installer shows one during installation, you must approve it yourself.' `
+        'Otomatik kip bu aracın bu çalışmadaki sonraki tüm sorularını varsayılan yanıtıyla (Enter = Evet) yanıtlar; güncellemeyi kurma ve Brave Nightly uygulamasını kapatma dahil. Otomatik kipte tam profil yedeği atlanır ve yalnızca kritik profil dosyaları kaydedilir. Otomatik kip bir Windows yönetici (UAC) istemini yanıtlayamaz: kurulum programı kurulum sırasında bir tane gösterirse onayı kendiniz vermelisiniz.') 'STEP'
     $enabled = Read-NightlyYesNo -Prompt (T `
         'Enable Auto mode for this run? [Y/N] (Enter=Yes, Backspace=No)' `
         'Bu çalışma için Otomatik kip etkinleştirilsin mi? [E/H] (Enter=Evet, Backspace=Hayır)')
@@ -2326,6 +2326,15 @@ function Read-NightlyBackupConsent {
 
     Write-Host ''
     Write-Log (T 'A dated copy of your user profile can be saved before installation.' 'Kurulumdan önce kullanıcı profilinizin tarihli bir kopyası kaydedilebilir.') 'STEP'
+    if ($script:NightlyAutoMode) {
+        Write-Log (T 'Auto mode skips the full profile backup; the critical profile files are still saved.' 'Otomatik kip tam profil yedeğini atlar; kritik profil dosyaları yine de kaydedilir.') 'INFO'
+        return $false
+    }
+    # A full backup reads every profile file in a short time. Behavior-
+    # monitoring security software can mistake that bulk read for suspicious
+    # activity and raise a false alarm; the backup only reads, never changes
+    # or sends the files.
+    Write-Log (T 'Note: a full backup reads every profile file in a short time. Security software that monitors program behavior may treat this bulk read as suspicious and show a false-positive warning. The backup only reads the files; it does not change them or send them anywhere.' 'Not: tam yedek, profil dosyalarının tamamını kısa sürede okur. Program davranışını izleyen güvenlik yazılımları bu toplu okumayı şüpheli bulup yanlış pozitif bir uyarı gösterebilir. Yedekleme yalnızca dosyaları okur; onları değiştirmez ve hiçbir yere göndermez.') 'INFO'
     return (Read-NightlyYesNo -Prompt (T `
         ('Create this backup at {0} before installation? [Y/N] (Enter=Yes, Backspace=No)' -f $BackupPath) `
         ('Kurulumdan önce bu yedeği {0} konumuna almak ister misiniz? [E/H] (Enter=Evet, Backspace=Hayır)' -f $BackupPath)))
