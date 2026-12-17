@@ -1,6 +1,7 @@
 #!/bin/sh
 # Pre-push hook: reject pushed commits whose messages or authors carry mojibake
-# or invalid UTF-8. Ranges are per ref as reported by git on stdin.
+# or invalid UTF-8, and reject pushed release tags without a valid GPG
+# signature. Ranges are per ref as reported by git on stdin.
 
 set -eu
 
@@ -19,6 +20,19 @@ while read local_ref local_sha remote_ref remote_sha; do
   if [ "$local_sha" = "$z40" ]; then
     continue
   fi
+  case "$remote_ref" in
+    refs/tags/*)
+      tag_name=${remote_ref#refs/tags/}
+      tag_type=$(git cat-file -t "$local_sha" 2>/dev/null || echo missing)
+      if [ "$tag_type" != "tag" ]; then
+        echo "pre-push: $remote_ref is not an annotated tag; sign releases with git tag -s." >&2
+        failed=1
+      elif ! git tag -v "$tag_name" >/dev/null 2>&1; then
+        echo "pre-push: $remote_ref has no valid GPG signature; sign it with git tag -s." >&2
+        failed=1
+      fi
+      ;;
+  esac
   if [ "$remote_sha" = "$z40" ]; then
     range=--all
   else

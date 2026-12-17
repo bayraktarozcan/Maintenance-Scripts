@@ -29,6 +29,17 @@ Describe 'Pre-push gate invariants' {
         $text | Should -Match 'if ! "\$PS" -NoProfile -File "\$root/Tools/Invoke-Gate\.ps1"'
         $text | Should -Match 'failed=1'
     }
+
+    It 'Rejects an unsigned or lightweight tag push' {
+        $text = [IO.File]::ReadAllText($script:Hook)
+        $text | Should -Match 'refs/tags/\*'
+        $text | Should -Match 'git tag -v'
+        $text | Should -Match 'not an annotated tag'
+        $text | Should -Match 'no valid GPG signature'
+        $tagAt = $text.IndexOf('refs/tags/*')
+        $tagAt | Should -BeGreaterThan -1
+        $text.IndexOf('failed=1', $tagAt) | Should -BeGreaterThan $tagAt
+    }
 }
 
 Describe 'Pre-commit secret scan invariants' {
