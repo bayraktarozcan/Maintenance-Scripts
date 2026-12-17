@@ -1466,6 +1466,29 @@ Describe 'Brave-Internal-Nightly-Updater backup rotation and critical files' {
         Test-Path -LiteralPath (Join-Path $TestDrive 'BraveInternalNightlyUpdater\Temp-Backup\Bookmarks') | Should -BeFalse
     }
 
+    It 'Reports a locked critical file as unreadable instead of throwing' {
+        $profile = Join-Path $TestDrive 'profile-locked'
+        $defaultDir = Join-Path $profile 'Default'
+        $null = New-Item -ItemType Directory -Path $defaultDir -Force
+        Set-Content -LiteralPath (Join-Path $defaultDir 'Bookmarks') -Value 'locked-data'
+        Mock Get-NightlyLocalAppData { return $TestDrive }
+
+        $manifest = Copy-NightlyCriticalFiles -ProfilePath $profile
+        $lock = [IO.File]::Open((Join-Path $defaultDir 'Bookmarks'), [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        try {
+            $result = Test-NightlyCriticalFilesUnchanged -Manifest $manifest
+            $entry = @($result.Entries | Where-Object Name -eq 'Bookmarks')[0]
+            $entry.Status | Should -Be 'unreadable'
+            $result.Verified | Should -BeFalse
+            $entry.Reason | Should -Not -BeNullOrEmpty
+            # The method-invocation wrapper of PowerShell must not be the
+            # reported reason; the inner I/O message is what helps.
+            $entry.Reason | Should -Not -Match 'argument\(s\)|bağımsız değişken'
+        } finally {
+            $lock.Dispose()
+        }
+    }
+
     It 'Reports a changed or newly appeared critical file instead of staying silent' {
         $profile = Join-Path $TestDrive 'profile'
         $defaultDir = Join-Path $profile 'Default'
@@ -2116,9 +2139,10 @@ Describe 'Brave-Internal-Nightly-Updater post-install process state' {
 
         Should -Invoke Wait-NightlyProcessesExit -Times 1 -Exactly
         Should -Invoke Test-NightlyCriticalFilesUnchanged -Times 1 -Exactly
-        Should -Invoke Remove-NightlyCriticalBackup -Times 1 -Exactly
-        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -match 'Bookmarks: unchanged' }
-        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Level -eq 'INFO' -and $Message -match 'still matched' }
+        # The browser can still rewrite the files, so the copy stays while it runs.
+        Should -Invoke Remove-NightlyCriticalBackup -Times 0 -Exactly
+        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -match 'Bookmarks: unchanged' -and $Message -match '15:00:00\.000' }
+        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Level -eq 'INFO' -and $Message -match 'still matched' -and $Message -match 'kept while the browser runs' }
     }
 
     It 'Removes the temporary copy after a quiet install and a verified comparison' {
@@ -2155,6 +2179,7 @@ Describe 'Brave-Internal-Nightly-Updater post-install process state' {
 
         Should -Invoke Remove-NightlyCriticalBackup -Times 0 -Exactly
         Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -match 'Bookmarks: CHANGED' -and $Message -match '10 -> 20 bytes' }
+        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -match 'Bookmarks: CHANGED' -and $Message -match '15:00:00\.000 -> \d{4}-\d{2}-\d{2} 15:05:00\.000' }
         Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -match 'Preferences: MISSING' }
         Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -match 'could not be proven unchanged' }
     }

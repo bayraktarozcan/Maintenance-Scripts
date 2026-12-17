@@ -1772,9 +1772,15 @@ function Test-NightlyCriticalFilesUnchanged {
             # then the hash is evidence of what is on disk right now.
             $currentHash = Get-NightlyBackupFileHash -Path $entry.SourcePath
         } catch {
+            # Windows PowerShell 5.1 wraps .NET method failures; the inner I/O
+            # reason is what the log should show, as in the backup copy.
+            $failure = $_.Exception
+            while ($failure -and ($failure -is [System.Management.Automation.MethodInvocationException]) -and $failure.InnerException) {
+                $failure = $failure.InnerException
+            }
             $detail.Status = 'unreadable'
-            $detail.Reason = $_.Exception.Message
-            $problems += ((T "Critical file '" "Kritik dosya '") + $entry.Name + (T "' could not be verified: " "' doğrulanamadı: ") + $_.Exception.Message)
+            $detail.Reason = if ($failure -and $failure.Message) { [string]$failure.Message } else { [string]$failure }
+            $problems += ((T "Critical file '" "Kritik dosya '") + $entry.Name + (T "' could not be verified: " "' doğrulanamadı: ") + $detail.Reason)
             $details += $detail
             continue
         }
@@ -1834,8 +1840,8 @@ function Complete-NightlyPostInstallVerification {
     Write-Log (T ('Critical profile file summary ({0} of {1} proven unchanged):' -f $provenCount, $totalCount) ('Kritik profil dosyası özeti ({1} dosyadan {0} tanesi değişmedi olarak kanıtlandı):' -f $provenCount, $totalCount)) 'STEP'
 
     foreach ($entry in $entries) {
-        $beforeTime = if ($entry.ModifiedBefore) { ([datetime]$entry.ModifiedBefore).ToString('yyyy-MM-dd HH:mm:ss') } else { '-' }
-        $afterTime = if ($entry.ModifiedAfter) { ([datetime]$entry.ModifiedAfter).ToString('yyyy-MM-dd HH:mm:ss') } else { '-' }
+        $beforeTime = if ($entry.ModifiedBefore) { ([datetime]$entry.ModifiedBefore).ToString('yyyy-MM-dd HH:mm:ss.fff') } else { '-' }
+        $afterTime = if ($entry.ModifiedAfter) { ([datetime]$entry.ModifiedAfter).ToString('yyyy-MM-dd HH:mm:ss.fff') } else { '-' }
         $beforeSize = if ($null -ne $entry.SizeBefore) { [long]$entry.SizeBefore } else { 0 }
         $afterSize = if ($null -ne $entry.SizeAfter) { [long]$entry.SizeAfter } else { 0 }
 
@@ -1877,7 +1883,11 @@ function Complete-NightlyPostInstallVerification {
 
     if ($criticalCheck.Verified) {
         if ($browserRunning) {
-            Write-Log (T 'Brave Nightly is running (the installer starts it); every recorded critical file still matched its SHA-256, size and timestamp.' 'Brave Nightly çalışıyor (yükleyici başlattı); kaydedilen her kritik dosya SHA-256, boyut ve zaman damgasıyla hâlâ eşleşiyor.') 'INFO'
+            # The browser can still rewrite a critical file after this
+            # point-in-time proof, so the copy stays as a safety net while it
+            # runs; the next run clears it.
+            Write-Log (T 'Brave Nightly is running (the installer starts it); every recorded critical file still matched its SHA-256, size and timestamp. The temporary copy was kept while the browser runs.' 'Brave Nightly çalışıyor (yükleyici başlattı); kaydedilen her kritik dosya SHA-256, boyut ve zaman damgasıyla hâlâ eşleşiyor. Tarayıcı çalıştığı için geçici kopya tutuldu.') 'INFO'
+            return
         }
         Remove-NightlyCriticalBackup -Root (Get-NightlyCriticalBackupRoot)
         return

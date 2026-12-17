@@ -285,11 +285,13 @@ no automatic update; a run starts only when the user runs the launcher.
     existence even when the browser is running (the files are read with a
     shared mode and the summary names each file as unchanged, changed,
     missing, appeared or unreadable). When every file is proven unchanged (or
-    still absent), the `Temp-Backup` folder is removed; otherwise each
-    difference is reported as a warning, with the note that a running browser
-    may also have written it, and the temporary copy is kept at `Temp-Backup`
-    for manual comparison — nothing in the profile is restored or deleted. A
-    completed update exits `0` in both cases.
+    still absent) and no browser is running, the `Temp-Backup` folder is
+    removed; while the browser runs it is kept even after a matching
+    comparison, because the browser can still rewrite a file afterwards.
+    Otherwise each difference is reported as a warning, with the note that a
+    running browser may also have written it, and the temporary copy is kept at
+    `Temp-Backup` for manual comparison — nothing in the profile is restored or
+    deleted. A completed update exits `0` in both cases.
 11. **Cache cleanup**: after a completed run the verified installer is no
     longer needed, so the contents of
     `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` are removed. A
@@ -627,9 +629,11 @@ başlar.
     kaydedilen SHA-256, boyut, zaman damgası ve varlık bilgisiyle
     karşılaştırır (dosyalar paylaşımlı kipte okunur ve özet her dosyayı
     değişmedi, değişti, yok, belirdi veya okunamadı olarak adlandırır). Her
-    dosyanın değişmediği (veya hâlâ olmadığı) kanıtlanırsa `Temp-Backup`
-    klasörü kaldırılır; aksi durumda her fark uyarı olarak, çalışan tarayıcının
-    da yazmış olabileceği notuyla bildirilir ve geçici kopya elle
+    dosyanın değişmediği (veya hâlâ olmadığı) ve tarayıcının çalışmadığı
+    kanıtlanırsa `Temp-Backup` klasörü kaldırılır; tarayıcı çalışırken, eşleşen
+    bir karşılaştırmadan sonra bile korunur, çünkü tarayıcı sonrasında bir
+    dosyayı yeniden yazabilir. Aksi durumda her fark uyarı olarak, çalışan
+    tarayıcının da yazmış olabileceği notuyla bildirilir ve geçici kopya elle
     karşılaştırma için `Temp-Backup` altında tutulur — profilde hiçbir şey geri
     yüklenmez veya silinmez. Tamamlanan güncelleme her iki durumda da `0` ile
     çıkar.
