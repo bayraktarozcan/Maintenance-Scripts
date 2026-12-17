@@ -14,7 +14,7 @@ rem Language: English by default; Scripts\Config.ini with Language=TR switches i
 set "PROJLANG=EN"
 set "PROJDIR=%~dp0"
 set "LANGFILE=%TEMP%\lang_%RANDOM%.txt"
-"%PSEXE%" -NoProfile -Command ". (Join-Path $env:PROJDIR 'Get-ProjectText.ps1'); Get-ProjectLanguage" > "%LANGFILE%" 2>nul
+"%PSEXE%" -NoProfile -Command ". (Join-Path $env:PROJDIR 'Get-ProjectText.ps1'); $null = Initialize-ProjectLanguageConfig; Get-ProjectLanguage" > "%LANGFILE%" 2>nul
 set /p PROJLANG=<"%LANGFILE%"
 del "%LANGFILE%" >nul 2>&1
 if /i not "%PROJLANG%"=="TR" set "PROJLANG=EN"

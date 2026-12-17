@@ -64,8 +64,11 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 # Product messages default to English; Scripts/Config.ini with Language=TR
-# switches them to Turkish through the shared resolver.
+# switches them to Turkish through the shared resolver. A missing config is
+# confirmed at startup: an interactive console is asked once and the file is
+# created with the answer.
 . (Join-Path $PSScriptRoot '..\Scripts\Get-ProjectText.ps1')
+$null = Initialize-ProjectLanguageConfig
 
 # Windows PowerShell 5.1 can pick legacy TLS versions by default.
 # Enable TLS 1.2 at process level only; do not touch system settings.

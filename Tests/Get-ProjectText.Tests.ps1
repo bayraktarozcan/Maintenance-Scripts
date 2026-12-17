@@ -83,6 +83,53 @@ Describe 'Get-ProjectLanguage' {
     }
 }
 
+Describe 'Initialize-ProjectLanguageConfig' {
+    It 'Reads an existing config and never prompts' {
+        $p = Join-Path $TestDrive 'existing.ini'
+        [IO.File]::WriteAllText($p, "Language=TR`r`n")
+        Mock Read-ProjectLanguageChoice { throw 'An existing config must not prompt.' }
+        Mock Test-ProjectLanguageInteractive { throw 'An existing config must not test the console.' }
+
+        Initialize-ProjectLanguageConfig -ConfigPath $p | Should -Be 'TR'
+    }
+
+    It 'Creates no file and keeps English when the console cannot answer' {
+        $p = Join-Path $TestDrive 'noninteractive.ini'
+        Mock Test-ProjectLanguageInteractive { return $false }
+        Mock Read-ProjectLanguageChoice { throw 'A noninteractive console must not prompt.' }
+
+        Initialize-ProjectLanguageConfig -ConfigPath $p | Should -Be 'EN'
+        Test-Path -LiteralPath $p | Should -BeFalse
+    }
+
+    It 'Asks once, writes the chosen language and reads it back' {
+        $p = Join-Path (Join-Path $TestDrive 'nested') 'Config.ini'
+        $script:Prompts = 0
+        Mock Test-ProjectLanguageInteractive { return $true }
+        Mock Read-ProjectLanguageChoice { $script:Prompts++; return 'TR' }
+
+        Initialize-ProjectLanguageConfig -ConfigPath $p | Should -Be 'TR'
+        $script:Prompts | Should -Be 1
+        Test-Path -LiteralPath $p | Should -BeTrue
+        [IO.File]::ReadAllText($p) | Should -Match 'Language=TR'
+
+        # The created file is read on the next call; the question is not repeated.
+        Initialize-ProjectLanguageConfig -ConfigPath $p | Should -Be 'TR'
+        $script:Prompts | Should -Be 1
+    }
+
+    It 'Keeps English when the file cannot be written' {
+        $blocked = Join-Path $TestDrive 'blocked'
+        $null = New-Item -ItemType File -Path $blocked
+        $p = Join-Path $blocked 'Config.ini'
+        Mock Test-ProjectLanguageInteractive { return $true }
+        Mock Read-ProjectLanguageChoice { return 'TR' }
+
+        # The parent "directory" is a file, so the write must fail closed.
+        Initialize-ProjectLanguageConfig -ConfigPath $p | Should -Be 'EN'
+    }
+}
+
 Describe 'Get-ProjectText' {
     It 'Returns English by default and Turkish on request' {
         Get-ProjectText -English 'Hello' -Turkish 'Merhaba' -Language 'EN' | Should -Be 'Hello'
@@ -123,6 +170,21 @@ Describe 'Project language contract' {
     It 'Keeps the local config out of version control' {
         $ignore = [IO.File]::ReadAllText((Join-Path $script:RepoRoot '.gitignore'))
         $ignore | Should -Match '(?m)^/Scripts/Config\.ini\r?$'
+    }
+
+    It 'Is confirmed at startup by every user-facing script' {
+        $scripts = @(
+            'Scripts\Bug-Report.ps1',
+            'Tools\Update-Components.ps1',
+            'Tools\Brave-Internal-Nightly-Updater.ps1'
+        )
+        foreach ($relative in $scripts) {
+            $text = [IO.File]::ReadAllText((Join-Path $script:RepoRoot $relative))
+            $sourceIndex = $text.IndexOf('Get-ProjectText.ps1')
+            $initIndex = $text.IndexOf('Initialize-ProjectLanguageConfig')
+            $sourceIndex | Should -BeGreaterThan -1 -Because "$relative sources the helper"
+            $initIndex | Should -BeGreaterThan $sourceIndex -Because "$relative confirms the config at startup"
+        }
     }
 
     It 'Stores the helper as UTF-8 with BOM and CRLF endings' {

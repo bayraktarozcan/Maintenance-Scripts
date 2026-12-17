@@ -34,6 +34,11 @@ Describe 'Product launcher language contract' {
         $text | Should -Match 'Get-ProjectLanguage'
         $text | Should -Match 'Config\.ini'
         ([regex]::Matches($text, 'Get-ProjectLanguage')).Count | Should -Be 1
+        # A missing config is confirmed at startup before the language is read.
+        $initIndex = $text.IndexOf('Initialize-ProjectLanguageConfig')
+        $resolveIndex = $text.IndexOf('Get-ProjectLanguage')
+        $initIndex | Should -BeGreaterThan -1
+        $initIndex | Should -BeLessThan $resolveIndex
     }
 
     It 'passes the project path through the environment, never into the command text' -ForEach $script:LauncherFiles {

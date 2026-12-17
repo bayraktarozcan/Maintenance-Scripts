@@ -42,11 +42,13 @@ consoles, redirect to the log file and read it there.
 ### Output Stays English
 
 Check that `Scripts/Config.ini` exists next to the launchers, contains a
-`Language=TR` entry, and is readable. The key is case-insensitive and the last
-`Language` entry wins; a missing, unreadable, malformed, or unknown entry keeps
-English by design. `Get-ProjectLanguage` in `Scripts/Get-ProjectText.ps1` is
-the single reader, so the same config drives all launchers and all PowerShell
-engines.
+`Language=TR` entry, and is readable. When it is missing, an interactive start
+asks for the language once and creates it; a noninteractive session (CI, a
+scheduled task) writes no file and keeps English by design. The key is
+case-insensitive and the last `Language` entry wins; a missing, unreadable,
+malformed, or unknown entry keeps English. `Get-ProjectLanguage` in
+`Scripts/Get-ProjectText.ps1` is the single reader, so the same config drives
+all launchers and all PowerShell engines.
 
 ### `winget` Not Found
 
@@ -159,7 +161,7 @@ konsollarda çıktıyı günlük dosyasına yönlendirip oradan okuyun.
 
 ### Çıktı İngilizce Kalıyor
 
-`Scripts/Config.ini` dosyasının başlatıcıların yanında bulunduğunu, okunabildiğini ve bir `Language=TR` girdisi içerdiğini denetleyin. Anahtar büyük/küçük harfe duyarsızdır ve son `Language` girdisi geçerlidir; dosya yoksa, okunamıyorsa, bozuksa ya da bilinmeyen bir değer taşıyorsa tasarım gereği İngilizce kalır. `Scripts/Get-ProjectText.ps1` içindeki `Get-ProjectLanguage` tek okuyucudur; aynı yapılandırma tüm başlatıcıları ve tüm PowerShell motorlarını yönetir.
+`Scripts/Config.ini` dosyasının başlatıcıların yanında bulunduğunu, okunabildiğini ve bir `Language=TR` girdisi içerdiğini denetleyin. Dosya yoksa etkileşimli açılış dili bir kez sorar ve dosyayı oluşturur; etkileşimsiz oturum (CI, zamanlanmış görev) hiçbir dosya yazmaz ve tasarım gereği İngilizce kalır. Anahtar büyük/küçük harfe duyarsızdır ve son `Language` girdisi geçerlidir; dosya yoksa, okunamıyorsa, bozuksa ya da bilinmeyen bir değer taşıyorsa İngilizce kalır. `Scripts/Get-ProjectText.ps1` içindeki `Get-ProjectLanguage` tek okuyucudur; aynı yapılandırma tüm başlatıcıları ve tüm PowerShell motorlarını yönetir.
 
 ### `winget` Bulunamıyor
 

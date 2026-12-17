@@ -112,8 +112,11 @@ Backspace or N/H keeps it.
 
 ### Language
 
-Visible output is English by default. Create `Scripts/Config.ini` with a single
-line:
+Visible output is English by default. Every launcher and engine confirms
+`Scripts/Config.ini` at startup: when the file is missing and a console is
+attached, one bilingual question asks for the language and the file is created
+with the answer (a noninteractive run writes nothing and keeps English). To
+switch afterwards, edit the file to a single line:
 
 ```ini
 Language=TR
@@ -204,7 +207,11 @@ Backspace veya H/N tutar.
 
 ### Dil
 
-Görünen çıktı varsayılan olarak İngilizcedir. `Scripts/Config.ini` dosyasını tek satırla oluşturun:
+Görünen çıktı varsayılan olarak İngilizcedir. Her başlatıcı ve motor açılışta
+`Scripts/Config.ini` dosyasını teyit eder: dosya yoksa ve konsol bağlıysa iki
+dilli tek bir soru dili sorar ve dosya yanıtla oluşturulur (etkileşimsiz koşu
+hiçbir şey yazmaz ve İngilizce kalır). Sonradan değiştirmek için dosyayı tek
+satırla düzenleyin:
 
 ```ini
 Language=TR

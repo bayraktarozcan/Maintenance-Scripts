@@ -10,8 +10,11 @@ $OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'Stop'
 
 # Product text is resolved through the shared language helper. English is the
-# default; Scripts/Config.ini selects Turkish with a Language=TR entry.
+# default; Scripts/Config.ini selects Turkish with a Language=TR entry. A
+# missing config is confirmed at startup: an interactive console is asked once
+# and the file is created with the answer.
 . (Join-Path $PSScriptRoot 'Get-ProjectText.ps1')
+$null = Initialize-ProjectLanguageConfig
 
 if (-not (Test-Path -LiteralPath $BasePath -PathType Container)) {
     $null = New-Item -ItemType Directory -Force -Path $BasePath

@@ -52,7 +52,11 @@ Language is resolved once, after the engine selection and before the log
 folder is created: each launcher calls `Get-ProjectLanguage` from
 `Scripts/Get-ProjectText.ps1` and keeps an English/Turkish `MSG_*` pair for
 every visible line. The engines dot-source the same file and route their
-strings through `T`, so both surfaces share one language source. The value
+strings through `T`, so both surfaces share one language source. At startup
+the launchers and the engines call `Initialize-ProjectLanguageConfig` from
+the same file: a missing `Scripts/Config.ini` is confirmed with one bilingual
+question when a console is attached and created with the answer; a
+noninteractive session writes nothing and keeps English. The value
 comes from `Scripts/Config.ini` (`Language=TR`); a missing, unreadable,
 malformed, or unknown entry means English. `Tests/LauncherLanguage.Tests.ps1`
 holds every launcher to the resolver, the English default, the adjacent
@@ -400,7 +404,11 @@ Dil, motor seçiminden sonra ve günlük klasörü açılmadan önce bir kez
 `Get-ProjectLanguage` işlevini çağırır ve görünen her satır için
 İngilizce/Türkçe bir `MSG_*` çifti tutar. Motorlar aynı dosyayı dot-source eder
 ve dizgilerini `T` üzerinden geçirir; böylece iki yüzey tek bir dil kaynağını
-paylaşır. Değer `Scripts/Config.ini` dosyasından gelir (`Language=TR`); dosya
+paylaşır. Açılışta başlatıcılar ve motorlar aynı dosyadaki
+`Initialize-ProjectLanguageConfig` işlevini çağırır: `Scripts/Config.ini`
+yoksa ve konsol bağlıysa iki dilli tek bir soruyla teyit edilir ve dosya
+yanıtla oluşturulur; etkileşimsiz oturum hiçbir şey yazmaz ve İngilizce
+kalır. Değer `Scripts/Config.ini` dosyasından gelir (`Language=TR`); dosya
 yoksa, okunamıyorsa, bozuksa ya da bilinmeyen bir değer taşıyorsa İngilizce
 kalır. `Tests/LauncherLanguage.Tests.ps1`, her başlatıcıyı çözümleyiciye,
 İngilizce varsayılana, bitişik ileti çiftlerine ve Türkçe karakterlerin yalnızca
