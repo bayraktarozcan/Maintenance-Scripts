@@ -174,6 +174,10 @@ function Format-ConsoleSegments {
 
     $limit = if ($Width -gt 0) { $Width - 1 } else { 0 }
     $indent = $Prefix.Length
+    # Below this a hanging indent leaves too little text per line; the host
+    # wraps the line instead (the same floor as Format-ConsoleLine). Without
+    # it a very narrow window made the wrapping loop throw or spin.
+    if ($limit -gt 0 -and $limit -le ($indent + 8)) { $limit = 0 }
     $lines = New-Object System.Collections.Generic.List[object]
     $current = New-Object System.Collections.Generic.List[object]
     $current.Add([pscustomobject]@{ Text = $Prefix; Color = $PrefixColor })
@@ -257,8 +261,12 @@ function Write-Log {
     $timestamp = Get-Date -Format 'HH:mm:ss'
     $tagged = ($Level -eq 'WARN' -or $Level -eq 'ERROR')
     $prefix = if ($tagged) { "[$timestamp] [$Level] " } else { "[$timestamp] " }
-    $blank = [string]::IsNullOrWhiteSpace($Message)
-    $line = if ($blank) { '' } else { $prefix + $Message }
+    # A segmented record with no message still has text: the log keeps the
+    # joined segments instead of an empty line.
+    $segmentText = if ($Segments) { (@($Segments | ForEach-Object { [string]$_.Text }) -join '') } else { '' }
+    $effectiveMessage = if ([string]::IsNullOrWhiteSpace($Message)) { $segmentText } else { $Message }
+    $blank = [string]::IsNullOrWhiteSpace($effectiveMessage)
+    $line = if ($blank) { '' } else { $prefix + $effectiveMessage }
 
     $color = switch ($Level) {
         'STEP'  { 'Cyan' }

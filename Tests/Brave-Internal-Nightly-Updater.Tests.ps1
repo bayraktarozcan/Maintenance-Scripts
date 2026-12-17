@@ -747,6 +747,14 @@ Describe 'Brave-Internal-Nightly-Updater console wrapping' {
             $script:Pieces[2].Text | Should -Be 'bad'
             $script:Pieces[2].Color | Should -Be 'Red'
             $script:Pieces[3].NoNewline | Should -BeFalse
+
+            # A segmented record without a message keeps its text in the log.
+            $script:Pieces.Clear()
+            [System.IO.File]::WriteAllText($script:LogFile, '', $script:LogEncoding)
+            Write-Log '' 'INFO' -Segments @([pscustomobject]@{ Text = 'only segments'; Color = 'Gray' })
+            $logLines = [System.IO.File]::ReadAllLines($script:LogFile)
+            $logLines.Count | Should -Be 1
+            $logLines[0] | Should -Match '^\[\d{2}:\d{2}:\d{2}\] only segments$'
         } finally {
             $script:LogFile = $savedLog
             $script:LogEncoding = $savedEncoding
@@ -797,6 +805,20 @@ Describe 'Brave-Internal-Nightly-Updater console wrapping' {
         }
         for ($i = 1; $i -lt $lines.Count; $i++) {
             (($lines[$i] | ForEach-Object { $_.Text }) -join '') | Should -Match '^ {18}\s*\S'
+        }
+    }
+
+    It 'Falls back to one line instead of throwing or spinning on a very narrow console' {
+        # Measured before the guard: width 10 threw (negative Substring
+        # length) and width 19 never finished. The host wraps instead.
+        $segments = @(
+            [pscustomobject]@{ Text = '  Name: '; Color = 'Red' },
+            [pscustomobject]@{ Text = 'AAAA'; Color = 'Green' }
+        )
+        foreach ($width in @(10, 19)) {
+            $lines = @(Format-ConsoleSegments -Segments $segments -Prefix '[12:00:00] [WARN] ' -PrefixColor 'Yellow' -Width $width)
+            $lines.Count | Should -Be 1
+            (($lines[0] | ForEach-Object { $_.Text }) -join '') | Should -Be ('[12:00:00] [WARN] ' + '  Name: ' + 'AAAA')
         }
     }
 
