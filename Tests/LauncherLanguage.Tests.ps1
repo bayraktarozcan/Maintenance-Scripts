@@ -36,6 +36,16 @@ Describe 'Product launcher language contract' {
         ([regex]::Matches($text, 'Get-ProjectLanguage')).Count | Should -Be 1
     }
 
+    It 'passes the project path through the environment, never into the command text' -ForEach $script:LauncherFiles {
+        # Embedding %~dp0 in the -Command string broke on a path with an
+        # apostrophe and let a crafted folder name add commands to it; the
+        # path now reaches PowerShell as $env:PROJDIR.
+        $text = $script:Texts[$_.Name]
+        $text | Should -Not -Match "Join-Path '%~dp0'"
+        $text | Should -Match 'set "PROJDIR=%~dp0"'
+        $text | Should -Match 'Join-Path \$env:PROJDIR'
+    }
+
     It 'defaults to English when the resolution fails or reports another value' -ForEach $script:LauncherFiles {
         $script:Texts[$_.Name] | Should -Match ([regex]::Escape('if /i not "%PROJLANG%"=="TR" set "PROJLANG=EN"'))
     }

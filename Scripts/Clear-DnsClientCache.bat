@@ -14,8 +14,9 @@ if "%PSEXE%"=="powershell" if not errorlevel 1 pwsh -NoProfile -Command "exit 0"
 if "%PSEXE%"=="powershell" if not errorlevel 1 set "PSEXE=pwsh"
 rem Language: English by default; Scripts\Config.ini with Language=TR switches it.
 set "PROJLANG=EN"
+set "PROJDIR=%~dp0"
 set "LANGFILE=%TEMP%\lang_%RANDOM%.txt"
-"%PSEXE%" -NoProfile -Command ". (Join-Path '%~dp0' 'Get-ProjectText.ps1'); Get-ProjectLanguage" > "%LANGFILE%" 2>nul
+"%PSEXE%" -NoProfile -Command ". (Join-Path $env:PROJDIR 'Get-ProjectText.ps1'); Get-ProjectLanguage" > "%LANGFILE%" 2>nul
 set /p PROJLANG=<"%LANGFILE%"
 del "%LANGFILE%" >nul 2>&1
 if /i not "%PROJLANG%"=="TR" set "PROJLANG=EN"
