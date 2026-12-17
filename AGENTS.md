@@ -776,7 +776,7 @@ Exemptions: `.github/`, `.githooks/`, `.idea/` (platform/tool fixed paths); `Log
 
 ## Releases - Procedure, Hosts, Parity Checks
 
-- Release procedure: update `CHANGELOG.md`, run `Tools/Invoke-Gate.ps1`, commit, create annotated tag `vX.Y.Z.W`, push to both hosts, publish matching releases with the bilingual note, then prefix the previous release title with `[DEPRECATED]`; `CHANGELOG.md` keeps the history (`v0.1.2.0`).
+- Release procedure: update `CHANGELOG.md`, run `Tools/Invoke-Gate.ps1`, commit, create a signed annotated tag locally (`git tag -s vX.Y.Z.W`; the private key never leaves the owner's machine and CI holds no signing secret), verify it with `git tag -v vX.Y.Z.W` before pushing, push to both hosts, publish matching releases with the bilingual note, then prefix the previous release title with `[DEPRECATED]`; `CHANGELOG.md` keeps the history (`v0.1.2.0`).
 - `.gitlab-ci.yml` mirrors the GitHub quality gates and runs on GitLab CI. Pipelines trigger on pushes to `main`; the pipeline badge in `README.md` resolves to https://gitlab.com/bayraktarozcan/Maintenance-Scripts/-/pipelines.
 - Commit message style: English, imperative, with a `type:` prefix (`fix:`, `docs:`, `chore:`, `test:`); match the existing Conventional Commits history.
 
@@ -785,4 +785,4 @@ Exemptions: `.github/`, `.githooks/`, `.idea/` (platform/tool fixed paths); `Log
 - Do not add scripts that make network calls or persist elevated privileges. Five named exceptions exist: `WinGet-Upgrade.bat` and `Update-Components.bat` (via `Tools/Update-Components.ps1`) delegate to `winget`, `pip`, or `npm`, which query configured sources and download packages; `Brave-Internal-Nightly-Updater.bat` (via `Tools/Brave-Internal-Nightly-Updater.ps1`) is user-triggered only and reads `versions.brave.com`, the GitHub API and release download, and the two Brave thumbprint files over HTTPS, installing only after explicit consent and hash/signature verification; `Tools/Check-PythonFloor.ps1` and `Tools/Check-ReleaseHygiene.ps1` make read-only HTTPS GETs to the Python release calendar and the public GitHub/GitLab APIs. None uploads user data, writes registry keys, or holds a credential; the two checks use no token and fail closed on transport errors.
 - The active `main-guard` ruleset lists the repository owner (`User` actor `86029038`, `bypass_mode: always`) in `bypass_actors`, so that actor can push to `main` directly and the ruleset rules are skipped for it. The rules are `deletion`, `non_fast_forward`, `required_linear_history`, `required_status_checks` and `pull_request`; classic branch protection also reports `allow_force_pushes: true` and `enforce_admins: false`. CI and the second host's pipeline therefore run after the push rather than gating it; the local gate is the pre-push control.
 
-<!-- mirror-sync: sync-sha=3b5754365ff3b614342952bff3db6a0e1b16cf1d -->
+<!-- mirror-sync: sync-sha=249a9de9c0b12b33d94a45363033a1933b8a7227 -->
