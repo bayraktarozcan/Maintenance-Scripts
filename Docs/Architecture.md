@@ -255,15 +255,18 @@ no automatic update; a run starts only when the user runs the launcher.
    backup rotates the previous `UserData_*` backup in that folder, so the
    folder keeps only the newest full backup; when no file at all could be
    copied and verified the destination is removed and the user is asked
-   whether to continue without a backup. When the run later completes with a
+   whether to continue without a backup. A directory that is a reparse point
+   (a junction or symbolic link) is never followed: it is listed as skipped
+   with its reason, so foreign data is not copied into the backup and a link
+   loop cannot run the walk away. When the run later completes with a
    complete verified backup, the tool asks whether to delete that newest full
    backup permanently. Independently of that consent,
    six critical profile files (`Bookmarks`, `Bookmarks.bak`, `Favicons`,
    `Favicons-journal`, `Preferences`, `Secure Preferences`) are copied from
    `User Data\Default` to
    `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Temp-Backup` with their
-   SHA-256 recorded; a file that was absent before installation is recorded
-   as absent.
+   SHA-256 recorded before the copy and checked again on the copy; a file
+   that was absent before installation is recorded as absent.
 9. **Install**: the tool re-checks that Nightly is closed, then runs the full
    interactive installer via `Start-Process -Wait` with no silent parameters
    and no self-elevation; the installer may raise Windows consent itself. A
@@ -594,14 +597,17 @@ başlar.
    Önceki `UserData_*` yedeğini yalnızca
    eksiksiz doğrulanmış yedek döndürür; böylece klasörde yalnızca en yeni tam
    yedek kalır. Hiçbir dosya kopyalanıp doğrulanamazsa hedef kaldırılır ve
-   yedeksiz devam edilip edilmeyeceği sorulur. Koşuldan sonra çalışma eksiksiz
+   yedeksiz devam edilip edilmeyeceği sorulur. Yeniden ayrıştırma noktası olan
+   bir dizin (junction veya sembolik bağ) asla izlenmez: nedeniyle birlikte
+   atlandı olarak listelenir; böylece yabancı veri yedeğe kopyalanmaz ve bir
+   bağ döngüsü yürüyüşü sürükleyip götüremez. Koşuldan sonra çalışma eksiksiz
    doğrulanmış bir tam yedekle tamamlandığında araç bu yeni tam yedeğin
    kalıcı olarak silinebileceğini sorar. Bu onaydan bağımsız olarak altı kritik profil dosyası (`Bookmarks`,
    `Bookmarks.bak`, `Favicons`, `Favicons-journal`, `Preferences`,
    `Secure Preferences`), `User Data\Default` altından
    `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Temp-Backup` klasörüne
-   kopyalanır ve SHA-256 değerleri kaydedilir; kurulumdan önce olmayan bir
-   dosya yok olarak kaydedilir.
+   kopyalanır; SHA-256 değerleri kopyadan önce kaydedilir ve kopya üzerinde
+   yeniden denetlenir; kurulumdan önce olmayan bir dosya yok olarak kaydedilir.
 9. **Kurulum**: araç Nightly'nin kapalı olduğunu yeniden denetler, ardından tam
    etkileşimli kurulum programını `Start-Process -Wait` ile, sessiz parametre
    ve kendi kendine yükseltme olmadan çalıştırır; yükleyici gerekirse Windows

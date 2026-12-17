@@ -619,6 +619,15 @@ Describe 'Brave-Internal-Nightly-Updater Auto mode' {
         $block | Should -Match 'Yedekleme yalnızca dosyaları okur; onları değiştirmez ve hiçbir yere göndermez'
     }
 
+    It 'Does not report an Auto mode backup skip as a user decline' {
+        $declineIndex = $script:Text.IndexOf("Write-Log (T 'The user declined the profile backup.'")
+        $guardIndex = $script:Text.LastIndexOf('if (-not $script:NightlyAutoMode)', $declineIndex)
+
+        $declineIndex | Should -BeGreaterThan 0
+        $guardIndex | Should -BeGreaterThan 0
+        ($declineIndex - $guardIndex) | Should -BeLessThan 300
+    }
+
     It 'Cancels when Auto mode consent cannot be asked interactively' {
         Mock Test-NightlyInteractiveSession { return $false }
         (Get-NightlyExit { Read-NightlyAutoModeConsent }) | Should -Be 2
@@ -1121,6 +1130,22 @@ Describe 'Brave-Internal-Nightly-Updater process termination' {
         $script:Started.ArgumentList | Should -Be ('--user-data-dir="' + $profile + '"')
     }
 
+    It 'Trims a trailing separator so it cannot escape the closing quote' {
+        # Measured with CommandLineToArgvW: '--user-data-dir="C:\x\"' parses as
+        # '--user-data-dir=C:\x"' because the backslash escapes the quote.
+        Mock Test-BraveNightlyRunning { return $false }
+        $script:Started = $null
+        Mock Start-Process {
+            param([string]$FilePath, [string]$ArgumentList)
+            $script:Started = [pscustomobject]@{ FilePath = $FilePath; ArgumentList = $ArgumentList }
+        }
+
+        $profile = 'C:\Users\Test\AppData\Local\BraveSoftware\Brave-Browser-Nightly\User Data\'
+        (Start-BraveNightly -ExePath $script:Target.ExecutablePath -ProfilePath $profile) | Should -BeTrue
+        $script:Started.ArgumentList | Should -Be '--user-data-dir="C:\Users\Test\AppData\Local\BraveSoftware\Brave-Browser-Nightly\User Data"'
+        $script:Started.ArgumentList | Should -Not -Match '\\"$'
+    }
+
     It 'Does not start a second instance when Brave is already running' {
         Mock Test-BraveNightlyRunning { return $true }
         Mock Start-Process { throw 'Start-Process must not be called' }
@@ -1347,6 +1372,20 @@ Describe 'Brave-Internal-Nightly-Updater backup rotation and critical files' {
         Test-Path -LiteralPath $file | Should -BeTrue
     }
 
+    It 'Refuses to rotate when the current backup is unknown' {
+        # An empty current destination matches every timestamped folder; the
+        # guard keeps the whole set instead of deleting it.
+        $root = Join-Path $TestDrive 'Full-Backup-Guard'
+        $old = Join-Path $root 'UserData_20260101_000000'
+        $newer = Join-Path $root 'UserData_20260102_000000'
+        foreach ($dir in @($old, $newer)) { $null = New-Item -ItemType Directory -Path $dir -Force }
+
+        Remove-OldNightlyBackups -BackupRoot $root -CurrentDestination ''
+
+        Test-Path -LiteralPath $old | Should -BeTrue
+        Test-Path -LiteralPath $newer | Should -BeTrue
+    }
+
     It 'Deletes only the timestamped full backup this run created' {
         Mock Get-NightlyLocalAppData { return $TestDrive }
         $root = Join-Path (Join-Path $TestDrive 'BraveInternalNightlyUpdater') 'Full-Backup'
@@ -1406,6 +1445,25 @@ Describe 'Brave-Internal-Nightly-Updater backup rotation and critical files' {
         $check = Test-NightlyCriticalFilesUnchanged -Manifest $manifest
         $check.Verified | Should -BeTrue
         $check.Problems | Should -BeNullOrEmpty
+    }
+
+    It 'Rejects a critical-file copy whose content differs from the source' {
+        $profile = Join-Path $TestDrive 'profile-mismatch'
+        $defaultDir = Join-Path $profile 'Default'
+        $null = New-Item -ItemType Directory -Path $defaultDir -Force
+        Set-Content -LiteralPath (Join-Path $defaultDir 'Bookmarks') -Value 'source'
+        Mock Get-NightlyLocalAppData { return $TestDrive }
+        Mock Get-FileHash {
+            param($LiteralPath, $Algorithm)
+            if ($LiteralPath -like '*Temp-Backup*') { return [pscustomobject]@{ Hash = ('B' * 64) } }
+            return [pscustomobject]@{ Hash = ('A' * 64) }
+        }
+
+        $manifest = Copy-NightlyCriticalFiles -ProfilePath $profile
+        $bookmarks = $manifest | Where-Object Name -eq 'Bookmarks'
+        $bookmarks.Note | Should -Not -BeNullOrEmpty
+        # The unverified copy is removed instead of being left as a usable backup.
+        Test-Path -LiteralPath (Join-Path $TestDrive 'BraveInternalNightlyUpdater\Temp-Backup\Bookmarks') | Should -BeFalse
     }
 
     It 'Reports a changed or newly appeared critical file instead of staying silent' {
@@ -1853,6 +1911,34 @@ Describe 'Brave-Internal-Nightly-Updater installation detection' {
             [string]$result.Skipped[0].Reason | Should -Not -Match 'Exception calling'
         } finally {
             if ($lock) { $lock.Dispose() }
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'Does not follow a reparse point directory and reports it as skipped' {
+        $root = New-ProbeDirectory
+        $profile = Join-Path $root 'User Data'
+        $inside = Join-Path $profile 'Default'
+        $outside = Join-Path $root 'Outside'
+        $null = New-Item -ItemType Directory -Path $inside -Force
+        $null = New-Item -ItemType Directory -Path $outside -Force
+        [IO.File]::WriteAllText((Join-Path $inside 'Preferences'), 'prefs')
+        [IO.File]::WriteAllText((Join-Path $outside 'Secret.txt'), 'outside')
+        $link = Join-Path $profile 'Linked'
+        $linkType = if ($env:OS -eq 'Windows_NT') { 'Junction' } else { 'SymbolicLink' }
+        $null = New-Item -ItemType $linkType -Path $link -Target $outside -Force
+        try {
+            $backup = Join-Path $root 'UserData_20261217_170000'
+
+            $result = Copy-BraveNightlyProfileBackup -ProfilePath $profile -Destination $backup -ProgressEvery 0
+
+            $result.Created | Should -BeTrue
+            $result.Partial | Should -BeTrue
+            @($result.Skipped | Where-Object { $_.RelativePath -eq 'Linked\' }).Count | Should -Be 1
+            Test-Path -LiteralPath (Join-Path $backup 'Linked') | Should -BeFalse
+            Test-Path -LiteralPath (Join-Path $backup 'Linked\Secret.txt') | Should -BeFalse
+            Test-Path -LiteralPath (Join-Path $backup 'Default\Preferences') | Should -BeTrue
+        } finally {
             Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
         }
     }

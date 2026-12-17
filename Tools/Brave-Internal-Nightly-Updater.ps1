@@ -1343,12 +1343,25 @@ function Copy-BraveNightlyProfileBackup {
         $root = [System.IO.Path]::GetFullPath($ProfilePath).TrimEnd('\', '/')
         $sourceFiles = New-Object System.Collections.Generic.List[object]
         $sourceDirs = New-Object System.Collections.Generic.List[string]
+        $sourceLinks = New-Object System.Collections.Generic.List[object]
         $pending = New-Object System.Collections.Generic.Stack[string]
         $pending.Push($root)
         while ($pending.Count -gt 0) {
             $dir = $pending.Pop()
             foreach ($sub in @([System.IO.Directory]::GetDirectories($dir))) {
                 $relativeDir = $sub.Substring($root.Length).TrimStart('\', '/')
+                # A junction or symbolic link can lead outside the profile or
+                # back into it, so it is never followed: following it would
+                # copy foreign data into the backup or loop until the path
+                # length fails. It is reported as skipped instead.
+                $subAttributes = [System.IO.File]::GetAttributes($sub)
+                if (($subAttributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                    $sourceLinks.Add([pscustomobject]@{
+                        RelativePath = $relativeDir + '\'
+                        Reason       = (T 'reparse point (junction or symbolic link) was not followed' 'yeniden ayrıştırma noktası (junction veya sembolik bağ) izlenmedi')
+                    })
+                    continue
+                }
                 if ($relativeDir) { $sourceDirs.Add($relativeDir) }
                 $pending.Push($sub)
             }
@@ -1365,6 +1378,7 @@ function Copy-BraveNightlyProfileBackup {
 
         $attempts = [Math]::Max(1, $MaxAttempts)
         $skipped = New-Object System.Collections.Generic.List[object]
+        foreach ($link in $sourceLinks) { $skipped.Add($link) }
         $verifiedCount = 0
         $verifiedBytes = [long]0
         # A copy that runs for minutes without a line is indistinguishable from
@@ -1523,6 +1537,10 @@ function Remove-OldNightlyBackups {
     # backup are removed. Anything else inside that folder is left untouched.
     if ([string]::IsNullOrWhiteSpace($BackupRoot)) { return }
     if (-not (Test-Path -LiteralPath $BackupRoot -PathType Container)) { return }
+    # Rotation must never run without knowing which backup to keep: an empty
+    # current destination would match every timestamped folder and delete the
+    # whole set, so the call is refused instead.
+    if ([string]::IsNullOrWhiteSpace($CurrentDestination)) { return }
 
     $currentFullPath = $CurrentDestination
     try { $currentFullPath = [IO.Path]::GetFullPath($CurrentDestination).TrimEnd('\') } catch { }
@@ -1674,8 +1692,17 @@ function Copy-NightlyCriticalFiles {
             $entry.ExistedBefore = $true
             $entry.BackupPath = (Join-Path $root $name)
             try {
-                Copy-Item -LiteralPath $sourcePath -Destination $entry.BackupPath -Force -ErrorAction Stop
+                # Hash the source first, then prove the copy carries the same
+                # content: a hash taken after the copy could describe a source
+                # that changed in between, and the post-install comparison
+                # would then report a false difference.
                 $entry.Sha256 = (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256 -ErrorAction Stop).Hash
+                Copy-Item -LiteralPath $sourcePath -Destination $entry.BackupPath -Force -ErrorAction Stop
+                $copiedHash = (Get-FileHash -LiteralPath $entry.BackupPath -Algorithm SHA256 -ErrorAction Stop).Hash
+                if (-not [string]::Equals($copiedHash, $entry.Sha256, [StringComparison]::OrdinalIgnoreCase)) {
+                    Remove-Item -LiteralPath $entry.BackupPath -Force -ErrorAction SilentlyContinue
+                    throw (New-Object System.IO.IOException (T 'The critical-file copy does not match the source SHA-256.' 'Kritik dosya kopyası kaynak SHA-256 değeriyle eşleşmiyor.'))
+                }
             } catch {
                 $entry.Note = (T ("could not be copied or hashed: " + $_.Exception.Message) ("kopyalanamadı veya özeti alınamadı: " + $_.Exception.Message))
                 Write-Log ((T "Critical file '" 'Kritik dosya ''') + $name + (T "' could not be backed up: " "' yedeklenemedi: ") + $_.Exception.Message) 'WARN'
@@ -2180,8 +2207,13 @@ function Start-BraveNightly {
     try {
         if ($ProfilePath) {
             # Start-Process joins an array with spaces, so one quoted argument
-            # is the reliable form for a path that may contain spaces.
-            $arguments = '--user-data-dir="' + $ProfilePath + '"'
+            # is the reliable form for a path that may contain spaces. A
+            # trailing separator is trimmed first: a backslash right before
+            # the closing quote escapes it for the Windows argument parser
+            # (measured with CommandLineToArgvW), which would reopen the
+            # browser on a mangled profile path.
+            $quotedProfile = $ProfilePath.TrimEnd('\')
+            $arguments = '--user-data-dir="' + $quotedProfile + '"'
             $null = Start-Process -FilePath $ExePath -ArgumentList $arguments -ErrorAction Stop
         } else {
             $null = Start-Process -FilePath $ExePath -ErrorAction Stop
@@ -2691,7 +2723,11 @@ function Invoke-BraveInternalNightlyUpdate {
                         }
                     }
                 } else {
-                    Write-Log (T 'The user declined the profile backup.' 'Kullanıcı profil yedeği almadı.') 'INFO'
+                    # Auto mode already logged its skip inside the consent
+                    # function; only a real user answer is reported here.
+                    if (-not $script:NightlyAutoMode) {
+                        Write-Log (T 'The user declined the profile backup.' 'Kullanıcı profil yedeği almadı.') 'INFO'
+                    }
                 }
                 $criticalManifest = Copy-NightlyCriticalFiles -ProfilePath $installed.ProfilePath
             } else {
