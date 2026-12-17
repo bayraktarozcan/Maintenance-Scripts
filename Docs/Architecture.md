@@ -288,7 +288,9 @@ no automatic update; a run starts only when the user runs the launcher.
     critical profile files against their recorded SHA-256, size, timestamp and
     existence even when the browser is running (the files are read with a
     shared mode and the summary names each file as unchanged, changed,
-    missing, appeared or unreadable). When every file is proven unchanged (or
+    missing, appeared or unreadable; on the console every fact carries its own
+    color, a matching value in green and a differing one in red or yellow,
+    while the log keeps one plain record per file). When every file is proven unchanged (or
     still absent) and no browser is running, the `Temp-Backup` folder is
     removed; while the browser runs it is kept even after a matching
     comparison, because the browser can still rewrite a file afterwards.
@@ -636,8 +638,10 @@ başlar.
     süre bekler, ardından tarayıcı çalışsa bile altı kritik profil dosyasını
     kaydedilen SHA-256, boyut, zaman damgası ve varlık bilgisiyle
     karşılaştırır (dosyalar paylaşımlı kipte okunur ve özet her dosyayı
-    değişmedi, değişti, yok, belirdi veya okunamadı olarak adlandırır). Her
-    dosyanın değişmediği (veya hâlâ olmadığı) ve tarayıcının çalışmadığı
+    değişmedi, değişti, yok, belirdi veya okunamadı olarak adlandırır; konsolda
+    her kanıt kendi rengini taşır, eşleşen değer yeşil, farklı olan kırmızı
+    veya sarı, günlük ise dosya başına tek düz kayıt tutar). Her dosyanın
+    değişmediği (veya hâlâ olmadığı) ve tarayıcının çalışmadığı
     kanıtlanırsa `Temp-Backup` klasörü kaldırılır; tarayıcı çalışırken, eşleşen
     bir karşılaştırmadan sonra bile korunur, çünkü tarayıcı sonrasında bir
     dosyayı yeniden yazabilir. Aksi durumda her fark uyarı olarak, çalışan

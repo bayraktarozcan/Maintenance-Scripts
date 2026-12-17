@@ -160,6 +160,61 @@ function Format-ConsoleLine {
     return $lines.ToArray()
 }
 
+function Format-ConsoleSegments {
+    # Colored counterpart of Format-ConsoleLine: one record may mix colors, so
+    # the console renders a segment list while the log keeps the plain text.
+    # A segment stays whole when it fits on a line; a continuation resumes
+    # under the message, and a segment wider than the line is split.
+    param(
+        [object[]]$Segments,
+        [string]$Prefix,
+        [string]$PrefixColor,
+        [int]$Width
+    )
+
+    $limit = if ($Width -gt 0) { $Width - 1 } else { 0 }
+    $indent = $Prefix.Length
+    $lines = New-Object System.Collections.Generic.List[object]
+    $current = New-Object System.Collections.Generic.List[object]
+    $current.Add([pscustomobject]@{ Text = $Prefix; Color = $PrefixColor })
+    $column = $Prefix.Length
+
+    foreach ($segment in @($Segments)) {
+        $piece = [string]$segment.Text
+        if ($piece.Length -eq 0) { continue }
+        $color = if ($segment.Color) { [string]$segment.Color } else { $PrefixColor }
+
+        if ($limit -gt 0 -and $column -gt $indent -and (($column + $piece.Length) -gt $limit)) {
+            $lines.Add($current)
+            $current = New-Object System.Collections.Generic.List[object]
+            $current.Add([pscustomobject]@{ Text = (' ' * $indent); Color = $PrefixColor })
+            $column = $indent
+        }
+        while ($limit -gt 0 -and (($column + $piece.Length) -gt $limit)) {
+            $space = $limit - $column
+            if ($space -le 0) {
+                $lines.Add($current)
+                $current = New-Object System.Collections.Generic.List[object]
+                $current.Add([pscustomobject]@{ Text = (' ' * $indent); Color = $PrefixColor })
+                $column = $indent
+                $space = $limit - $column
+            }
+            $current.Add([pscustomobject]@{ Text = $piece.Substring(0, $space); Color = $color })
+            $piece = $piece.Substring($space)
+            $lines.Add($current)
+            $current = New-Object System.Collections.Generic.List[object]
+            $current.Add([pscustomobject]@{ Text = (' ' * $indent); Color = $PrefixColor })
+            $column = $indent
+        }
+        if ($piece.Length -gt 0) {
+            $current.Add([pscustomobject]@{ Text = $piece; Color = $color })
+            $column += $piece.Length
+        }
+    }
+    $lines.Add($current)
+    return $lines.ToArray()
+}
+
 function Write-NightlyConsoleLine {
     # Console-only counterpart of Write-Log for lines that have no log record
     # (the log itself could not be opened or written). Same hanging indent,
@@ -193,7 +248,10 @@ function Write-Log {
     param(
         [string]$Message,
         [ValidateSet('INFO', 'STEP', 'OK', 'WARN', 'ERROR', 'DEBUG')]
-        [string]$Level = 'INFO'
+        [string]$Level = 'INFO',
+        # Optional colored rendering for the console; the log always keeps the
+        # plain $Message as one record.
+        [object[]]$Segments
     )
 
     $timestamp = Get-Date -Format 'HH:mm:ss'
@@ -211,12 +269,23 @@ function Write-Log {
         default { 'Gray' }
     }
 
-    # The console shows a wrapped line with a hanging indent; the log keeps
-    # one record per line, because a fixed wrap width in a file would be
-    # another reader's problem, not a repair.
-    $consoleLines = if ($blank) { @('') } else { @(Format-ConsoleLine -Prefix $prefix -Message $Message -Width (Get-ConsoleWidth)) }
-    foreach ($consoleLine in $consoleLines) {
-        Write-Host $consoleLine -ForegroundColor $color
+    if ($Segments) {
+        foreach ($renderedLine in @(Format-ConsoleSegments -Segments $Segments -Prefix $prefix -PrefixColor $color -Width (Get-ConsoleWidth))) {
+            foreach ($piece in $renderedLine) {
+                $pieceText = [string]$piece.Text
+                if ($pieceText.Length -eq 0) { continue }
+                Write-Host $pieceText -ForegroundColor ([string]$piece.Color) -NoNewline
+            }
+            Write-Host ''
+        }
+    } else {
+        # The console shows a wrapped line with a hanging indent; the log keeps
+        # one record per line, because a fixed wrap width in a file would be
+        # another reader's problem, not a repair.
+        $consoleLines = if ($blank) { @('') } else { @(Format-ConsoleLine -Prefix $prefix -Message $Message -Width (Get-ConsoleWidth)) }
+        foreach ($consoleLine in $consoleLines) {
+            Write-Host $consoleLine -ForegroundColor $color
+        }
     }
 
     if ($script:LogFile) {
@@ -1848,40 +1917,80 @@ function Complete-NightlyPostInstallVerification {
         $beforeSize = if ($null -ne $entry.SizeBefore) { [long]$entry.SizeBefore } else { 0 }
         $afterSize = if ($null -ne $entry.SizeAfter) { [long]$entry.SizeAfter } else { 0 }
 
+        # Each fact is its own segment so the console can show what matches in
+        # green and what differs in red or yellow; the log keeps the joined
+        # plain text as one record.
         $level = 'INFO'
-        $text = switch ($entry.Status) {
+        $statusText = ''
+        $statusColor = 'Green'
+        $facts = @()
+        switch ($entry.Status) {
             'unchanged' {
-                (T ('unchanged | SHA-256 matches | {0:N0} bytes | modified {1}' -f $afterSize, $afterTime) ('değişmedi | SHA-256 eşleşiyor | {0:N0} bayt | değişiklik {1}' -f $afterSize, $afterTime))
+                $statusText = T 'unchanged' 'değişmedi'
+                $facts += [pscustomobject]@{ Text = (T 'SHA-256 matches' 'SHA-256 eşleşiyor'); Color = 'Green' }
+                $facts += [pscustomobject]@{ Text = (T ('{0:N0} bytes' -f $afterSize) ('{0:N0} bayt' -f $afterSize)); Color = 'Green' }
+                $facts += [pscustomobject]@{ Text = (T ('modified {0}' -f $afterTime) ('değişiklik {0}' -f $afterTime)); Color = 'Green' }
             }
             'absent' {
-                (T 'absent before and after installation' 'kurulumdan önce ve sonra yok')
+                $statusText = T 'absent' 'yok'
+                $statusColor = 'DarkGray'
             }
             'changed' {
                 $level = 'WARN'
-                (T ('CHANGED | SHA-256 differs | {0:N0} -> {1:N0} bytes | modified {2} -> {3}' -f $beforeSize, $afterSize, $beforeTime, $afterTime) ('DEĞİŞTİ | SHA-256 uyuşmuyor | {0:N0} -> {1:N0} bayt | değişiklik {2} -> {3}' -f $beforeSize, $afterSize, $beforeTime, $afterTime))
+                $statusText = T 'CHANGED' 'DEĞİŞTİ'
+                $statusColor = 'Red'
+                $facts += [pscustomobject]@{ Text = (T 'SHA-256 differs' 'SHA-256 uyuşmuyor'); Color = 'Red' }
+                if ($beforeSize -eq $afterSize) {
+                    $facts += [pscustomobject]@{ Text = (T ('{0:N0} bytes (unchanged)' -f $afterSize) ('{0:N0} bayt (değişmedi)' -f $afterSize)); Color = 'Green' }
+                } else {
+                    $facts += [pscustomobject]@{ Text = (T ('{0:N0} -> {1:N0} bytes' -f $beforeSize, $afterSize) ('{0:N0} -> {1:N0} bayt' -f $beforeSize, $afterSize)); Color = 'Yellow' }
+                }
+                if ($beforeTime -eq $afterTime) {
+                    $facts += [pscustomobject]@{ Text = (T ('modified {0} (unchanged)' -f $afterTime) ('değişiklik {0} (değişmedi)' -f $afterTime)); Color = 'Green' }
+                } else {
+                    $facts += [pscustomobject]@{ Text = (T ('modified {0} -> {1}' -f $beforeTime, $afterTime) ('değişiklik {0} -> {1}' -f $beforeTime, $afterTime)); Color = 'Yellow' }
+                }
             }
             'missing' {
                 $level = 'WARN'
-                (T ('MISSING | existed before installation ({0:N0} bytes, modified {1})' -f $beforeSize, $beforeTime) ('YOK | kurulumdan önce vardı ({0:N0} bayt, değişiklik {1})' -f $beforeSize, $beforeTime))
+                $statusText = T 'MISSING' 'YOK'
+                $statusColor = 'Red'
+                $facts += [pscustomobject]@{ Text = (T ('existed before ({0:N0} bytes, modified {1})' -f $beforeSize, $beforeTime) ('kurulumdan önce vardı ({0:N0} bayt, değişiklik {1})' -f $beforeSize, $beforeTime)); Color = 'Red' }
             }
             'appeared' {
                 $level = 'WARN'
-                (T ('APPEARED | did not exist before installation | {0:N0} bytes | modified {1}' -f $afterSize, $afterTime) ('BELİRDİ | kurulumdan önce yoktu | {0:N0} bayt | değişiklik {1}' -f $afterSize, $afterTime))
+                $statusText = T 'APPEARED' 'BELİRDİ'
+                $statusColor = 'Yellow'
+                $facts += [pscustomobject]@{ Text = (T ('did not exist before | {0:N0} bytes | modified {1}' -f $afterSize, $afterTime) ('kurulumdan önce yoktu | {0:N0} bayt | değişiklik {1}' -f $afterSize, $afterTime)); Color = 'Yellow' }
             }
             'unreadable' {
                 $level = 'WARN'
-                (T ('UNREADABLE | {0}' -f [string]$entry.Reason) ('OKUNAMADI | {0}' -f [string]$entry.Reason))
+                $statusText = T 'UNREADABLE' 'OKUNAMADI'
+                $statusColor = 'Red'
+                $facts += [pscustomobject]@{ Text = (T ('reason: {0}' -f [string]$entry.Reason) ('neden: {0}' -f [string]$entry.Reason)); Color = 'Red' }
             }
             'unverified' {
                 $level = 'WARN'
-                (T ('NOT VERIFIED | {0}' -f [string]$entry.Reason) ('DOĞRULANMADI | {0}' -f [string]$entry.Reason))
+                $statusText = T 'NOT VERIFIED' 'DOĞRULANMADI'
+                $statusColor = 'Yellow'
+                $facts += [pscustomobject]@{ Text = (T ('reason: {0}' -f [string]$entry.Reason) ('neden: {0}' -f [string]$entry.Reason)); Color = 'Yellow' }
             }
             default {
                 $level = 'WARN'
-                [string]$entry.Status
+                $statusText = [string]$entry.Status
+                $statusColor = 'Yellow'
             }
         }
-        Write-Log (('  {0}: {1}' -f $entry.Name, $text)) $level
+
+        $segments = @(
+            [pscustomobject]@{ Text = ('  {0}: ' -f $entry.Name); Color = $statusColor },
+            [pscustomobject]@{ Text = $statusText; Color = $statusColor }
+        )
+        foreach ($fact in $facts) {
+            $segments += [pscustomobject]@{ Text = ' | '; Color = 'DarkGray' }
+            $segments += $fact
+        }
+        Write-Log ((@($segments | ForEach-Object { $_.Text }) -join '')) $level -Segments $segments
     }
 
     if ($criticalCheck.Verified) {

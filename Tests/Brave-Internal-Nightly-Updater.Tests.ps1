@@ -17,7 +17,7 @@ BeforeAll {
     $script:ProjectTextConfigPath = Join-Path $PSScriptRoot 'no-such-language-config.ini'
 
     $script:FunctionNames = @(
-        'Write-Log', 'Get-ConsoleWidth', 'Format-ConsoleLine', 'Write-NightlyConsoleLine', 'Write-NightlyPrompt', 'Stop-Nightly', 'Get-NightlyLocalAppData',
+        'Write-Log', 'Get-ConsoleWidth', 'Format-ConsoleLine', 'Format-ConsoleSegments', 'Write-NightlyConsoleLine', 'Write-NightlyPrompt', 'Stop-Nightly', 'Get-NightlyLocalAppData',
         'ConvertTo-BraveVersion', 'ConvertTo-NightlyVersionParts', 'Compare-NightlyVersion',
         'Get-NightlyAction', 'Get-NightlyVersionFromText', 'Get-NightlyVersionPrefix',
         'Test-BraveNightlyProductName', 'Test-BravePublisher', 'Test-SameWindowsPath',
@@ -708,6 +708,56 @@ Describe 'Brave-Internal-Nightly-Updater console wrapping' {
         }
     }
 
+    It 'Renders colored segments while the log keeps one plain record' {
+        $fn = @($script:Ast.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Write-Log'
+        }, $true))[0]
+        $savedWriteLog = Get-Item -Path 'Function:\Write-Log' -ErrorAction SilentlyContinue
+        Invoke-Expression $fn.Extent.Text
+        $savedLog = $script:LogFile
+        $savedEncoding = $script:LogEncoding
+        $savedWidth = Get-Item -Path 'Function:\Get-ConsoleWidth' -ErrorAction SilentlyContinue
+        $savedHost = Get-Item -Path 'Function:\Write-Host' -ErrorAction SilentlyContinue
+        $script:Pieces = New-Object System.Collections.Generic.List[object]
+        try {
+            function Get-ConsoleWidth { 120 }
+            function Write-Host {
+                param([Parameter(Position = 0)][string]$Message, [switch]$NoNewline, [string]$ForegroundColor)
+                $script:Pieces.Add([pscustomobject]@{ Text = $Message; Color = $ForegroundColor; NoNewline = [bool]$NoNewline })
+            }
+            $script:LogFile = Join-Path $TestDrive 'brave-segments.log'
+            $script:LogEncoding = New-Object System.Text.UTF8Encoding -ArgumentList $false
+            [System.IO.File]::WriteAllText($script:LogFile, '', $script:LogEncoding)
+
+            $segments = @(
+                [pscustomobject]@{ Text = 'ok '; Color = 'Green' },
+                [pscustomobject]@{ Text = 'bad'; Color = 'Red' }
+            )
+            Write-Log 'ok bad' 'WARN' -Segments $segments
+
+            $logLines = [System.IO.File]::ReadAllLines($script:LogFile)
+            $logLines.Count | Should -Be 1
+            $logLines[0] | Should -Match '^\[\d{2}:\d{2}:\d{2}\] \[WARN\] ok bad$'
+
+            $script:Pieces.Count | Should -Be 4
+            $script:Pieces[0].Text | Should -Match '^\[\d{2}:\d{2}:\d{2}\] \[WARN\] $'
+            $script:Pieces[0].Color | Should -Be 'Yellow'
+            $script:Pieces[1].Text | Should -Be 'ok '
+            $script:Pieces[1].Color | Should -Be 'Green'
+            $script:Pieces[2].Text | Should -Be 'bad'
+            $script:Pieces[2].Color | Should -Be 'Red'
+            $script:Pieces[3].NoNewline | Should -BeFalse
+        } finally {
+            $script:LogFile = $savedLog
+            $script:LogEncoding = $savedEncoding
+            if ($null -ne $savedWidth) { Set-Item -Path 'Function:\Get-ConsoleWidth' -Value $savedWidth.ScriptBlock -Force }
+            else { Remove-Item 'Function:\Get-ConsoleWidth' -ErrorAction SilentlyContinue }
+            if ($null -ne $savedWriteLog) { Set-Item -Path 'Function:\Write-Log' -Value $savedWriteLog.ScriptBlock -Force }
+            if ($null -ne $savedHost) { Set-Item -Path 'Function:\Write-Host' -Value $savedHost.ScriptBlock -Force }
+            else { Remove-Item 'Function:\Write-Host' -ErrorAction SilentlyContinue }
+        }
+    }
+
     It 'Wraps at a narrow width instead of returning one column-0 line' {
         # Below the old 20-cell floor a WARN line in a narrow window came back
         # unwrapped and the host resumed it at column 0. The floor is now the
@@ -719,6 +769,34 @@ Describe 'Brave-Internal-Nightly-Updater console wrapping' {
         for ($i = 1; $i -lt $out.Count; $i++) {
             $out[$i] | Should -Match '^ {18}\S'
             $out[$i].Length -le 29 | Should -BeTrue
+        }
+    }
+
+    It 'Wraps a colored segment stream and keeps each segment color' {
+        # One record may mix colors (for example the critical-file summary);
+        # the console renderer wraps it like the plain formatter while each
+        # segment keeps its own color.
+        $yellow = ' BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB'
+        $segments = @(
+            [pscustomobject]@{ Text = '  Name: '; Color = 'Red' },
+            [pscustomobject]@{ Text = 'AAAA'; Color = 'Green' },
+            [pscustomobject]@{ Text = $yellow; Color = 'Yellow' },
+            [pscustomobject]@{ Text = ' CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC'; Color = 'Red' }
+        )
+        $lines = @(Format-ConsoleSegments -Segments $segments -Prefix '[12:00:00] [WARN] ' -PrefixColor 'Yellow' -Width 40)
+
+        $lines.Count | Should -BeGreaterThan 1
+        $flat = @($lines | ForEach-Object { $_.ToArray() })
+        ($flat | Where-Object { $_.Color -eq 'Green' }).Text | Should -Be 'AAAA'
+        # The continuation pads share the prefix color, so count the segment's
+        # own characters instead of comparing the joined text.
+        (((@($flat | Where-Object { $_.Color -eq 'Yellow' }) | ForEach-Object { $_.Text }) -join '') -replace '[^B]', '').Length | Should -Be $yellow.Trim().Length
+        foreach ($line in $lines) {
+            $length = ($line | ForEach-Object { $_.Text.Length } | Measure-Object -Sum).Sum
+            $length | Should -BeLessOrEqual 39
+        }
+        for ($i = 1; $i -lt $lines.Count; $i++) {
+            (($lines[$i] | ForEach-Object { $_.Text }) -join '') | Should -Match '^ {18}\s*\S'
         }
     }
 
@@ -2122,7 +2200,7 @@ Describe 'Brave-Internal-Nightly-Updater post-install process state' {
     }
 
     It 'Compares the files even when the installer-started browser is still running' {
-        Mock Write-Log { param([string]$Message, [string]$Level = 'INFO') }
+        Mock Write-Log { param([string]$Message, [string]$Level = 'INFO', [object[]]$Segments) }
         Mock Wait-NightlyProcessesExit { return $false }
         Mock Get-NightlyCriticalBackupRoot { return 'C:\Temp-Backup' }
         Mock Test-NightlyCriticalFilesUnchanged {
@@ -2148,7 +2226,7 @@ Describe 'Brave-Internal-Nightly-Updater post-install process state' {
     }
 
     It 'Removes the temporary copy after a quiet install and a verified comparison' {
-        Mock Write-Log { param([string]$Message, [string]$Level = 'INFO') }
+        Mock Write-Log { param([string]$Message, [string]$Level = 'INFO', [object[]]$Segments) }
         Mock Wait-NightlyProcessesExit { return $true }
         Mock Get-NightlyCriticalBackupRoot { return 'C:\Temp-Backup' }
         Mock Test-NightlyCriticalFilesUnchanged { return [pscustomobject]@{ Verified = $true; Problems = @() } }
@@ -2162,7 +2240,7 @@ Describe 'Brave-Internal-Nightly-Updater post-install process state' {
     }
 
     It 'Keeps the temporary copy and names every difference when the comparison fails' {
-        Mock Write-Log { param([string]$Message, [string]$Level = 'INFO') }
+        Mock Write-Log { param([string]$Message, [string]$Level = 'INFO', [object[]]$Segments) }
         Mock Wait-NightlyProcessesExit { return $true }
         Mock Get-NightlyCriticalBackupRoot { return 'C:\Temp-Backup' }
         Mock Test-NightlyCriticalFilesUnchanged {
@@ -2186,8 +2264,39 @@ Describe 'Brave-Internal-Nightly-Updater post-install process state' {
         Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -match 'could not be proven unchanged' }
     }
 
+    It 'Colors each summary fact by whether it matches' {
+        # A changed file whose size did not move: the SHA and time segments
+        # must stand out while the size segment shows the match in green.
+        $script:SummaryCalls = New-Object System.Collections.Generic.List[object]
+        Mock Write-Log {
+            param([string]$Message, [string]$Level = 'INFO', [object[]]$Segments)
+            $script:SummaryCalls.Add([pscustomobject]@{ Message = $Message; Level = $Level; Segments = @($Segments) })
+        }
+        Mock Wait-NightlyProcessesExit { return $false }
+        Mock Get-NightlyCriticalBackupRoot { return 'C:\Temp-Backup' }
+        Mock Test-NightlyCriticalFilesUnchanged {
+            return [pscustomobject]@{
+                Verified = $false
+                Problems = @('Favicons changed')
+                Entries  = @([pscustomobject]@{
+                        Name = 'Favicons'; Status = 'changed'; SizeBefore = 100; SizeAfter = 100
+                        ModifiedBefore = [datetime]'2026-12-18 01:42:01'; ModifiedAfter = [datetime]'2026-12-18 01:46:38'; Reason = $null
+                    })
+            }
+        }
+
+        Complete-NightlyPostInstallVerification -ExePath $script:BraveExe -Manifest $script:CriticalManifest
+
+        $call = @($script:SummaryCalls | Where-Object { $_.Message -match 'Favicons: CHANGED' })[0]
+        $call | Should -Not -BeNullOrEmpty
+        $segments = @($call.Segments)
+        ($segments | Where-Object { $_.Text -match 'SHA-256 differs' }).Color | Should -Be 'Red'
+        ($segments | Where-Object { $_.Text -match 'bytes \(unchanged\)' }).Color | Should -Be 'Green'
+        ($segments | Where-Object { $_.Text -match 'modified .* -> ' }).Color | Should -Be 'Yellow'
+    }
+
     It 'Skips the wait and the comparison when nothing was copied' {
-        Mock Write-Log { param([string]$Message, [string]$Level = 'INFO') }
+        Mock Write-Log { param([string]$Message, [string]$Level = 'INFO', [object[]]$Segments) }
         Mock Wait-NightlyProcessesExit { throw 'No manifest means no copy was taken, so there is nothing to wait for.' }
         Mock Test-NightlyCriticalFilesUnchanged { throw 'No manifest means no copy was taken, so there is nothing to compare.' }
 
