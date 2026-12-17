@@ -237,7 +237,10 @@ no automatic update; a run starts only when the user runs the launcher.
    (read-only source) file by file to
    `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Full-Backup\UserData_yyyyMMdd_HHmmss`,
    retrying a transient I/O failure a bounded number of times and verifying
-   every copied file by SHA-256. A file that still cannot be copied or
+   every copied file by SHA-256; every 500 files a progress line reports how
+   many files were processed and how many MB verified, so a long copy shows
+   where it is and the log keeps a marker when the run stops partway. A file
+   that still cannot be copied or
    verified is skipped, listed with its reason in
    `_Updater-SkippedFiles.txt` inside the backup, and named in the log; the
    partial backup is kept, older `UserData_*` backups are not rotated, and

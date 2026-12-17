@@ -1766,6 +1766,32 @@ Describe 'Brave-Internal-Nightly-Updater installation detection' {
         }
     }
 
+    It 'Reports backup progress at the configured interval and stays quiet when disabled' {
+        $root = New-ProbeDirectory
+        $profile = Join-Path $root 'User Data'
+        $null = New-Item -ItemType Directory -Path $profile -Force
+        1..4 | ForEach-Object { [IO.File]::WriteAllText((Join-Path $profile ("file{0}.bin" -f $_)), ('x' * 1024)) }
+        try {
+            $script:ProgressMessages = New-Object System.Collections.Generic.List[string]
+            function Write-Log { param([string]$Message, [string]$Level = 'INFO') $script:ProgressMessages.Add([string]$Message) }
+
+            $backup = Join-Path $root 'UserData_20261217_160000'
+            $result = Copy-BraveNightlyProfileBackup -ProfilePath $profile -Destination $backup -ProgressEvery 2 -MaxAttempts 1 -RetryDelayMilliseconds 0
+            $result.Created | Should -BeTrue
+            $progress = @($script:ProgressMessages | Where-Object { $_ -match '^Backing up:' })
+            $progress.Count | Should -Be 1
+            $progress[0] | Should -Match '^Backing up: 2 of 4 files processed \(0[.,]0 MB verified\)\.$'
+
+            $script:ProgressMessages.Clear()
+            $quietBackup = Join-Path $root 'UserData_20261217_160001'
+            $quiet = Copy-BraveNightlyProfileBackup -ProfilePath $profile -Destination $quietBackup -ProgressEvery 0 -MaxAttempts 1 -RetryDelayMilliseconds 0
+            $quiet.Created | Should -BeTrue
+            @($script:ProgressMessages | Where-Object { $_ -match '^Backing up:' }).Count | Should -Be 0
+        } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     It 'Keeps a partial backup when one profile file is locked and lists the skipped file' {
         $root = New-ProbeDirectory
         $profile = Join-Path $root 'User Data'

@@ -1324,7 +1324,8 @@ function Copy-BraveNightlyProfileBackup {
         [string]$ProfilePath,
         [string]$Destination,
         [int]$MaxAttempts = 3,
-        [int]$RetryDelayMilliseconds = 250
+        [int]$RetryDelayMilliseconds = 250,
+        [int]$ProgressEvery = 500
     )
 
     if (-not (Test-Path -LiteralPath $ProfilePath -PathType Container)) {
@@ -1366,8 +1367,21 @@ function Copy-BraveNightlyProfileBackup {
         $skipped = New-Object System.Collections.Generic.List[object]
         $verifiedCount = 0
         $verifiedBytes = [long]0
+        # A copy that runs for minutes without a line is indistinguishable from
+        # a hang and leaves no evidence of how far it got, so report progress at
+        # a fixed interval; 0 disables the reports.
+        $progressEvery = [Math]::Max(0, $ProgressEvery)
+        $nextProgressAt = if ($progressEvery -gt 0) { $progressEvery } else { [int]::MaxValue }
 
         foreach ($entry in $sourceFiles) {
+            # Progress is reported from the counters so both the copied and the
+            # skipped path reach it without a second copy of the check.
+            $processed = $verifiedCount + $skipped.Count
+            if ($processed -ge $nextProgressAt) {
+                Write-Log (T ("Backing up: {0} of {1} files processed ({2:N1} MB verified)." -f $processed, $sourceFiles.Count, ($verifiedBytes / 1MB)) ("Yedekleniyor: {1} dosyadan {0} dosya işlendi ({2:N1} MB doğrulandı)." -f $processed, $sourceFiles.Count, ($verifiedBytes / 1MB))) 'INFO'
+                $nextProgressAt = $processed + $progressEvery
+            }
+
             $destPath = Join-Path $Destination $entry.RelativePath
             $copied = $false
             $copyError = $null
