@@ -2397,10 +2397,12 @@ function Read-NightlyChoice {
         $decision = Resolve-NightlyChoice -Key $key
         if ($decision -ne $null) {
             Clear-NightlyKeyBuffer
+            # The prompt is left open on the line, so the answer starts with
+            # ': ' instead of running into the question text.
             if ($decision) {
-                Write-Host (T 'Yes' 'Evet') -ForegroundColor Green
+                Write-Host (': ' + (T 'Yes' 'Evet')) -ForegroundColor Green
             } else {
-                Write-Host (T 'No' 'Hayır') -ForegroundColor Yellow
+                Write-Host (': ' + (T 'No' 'Hayır')) -ForegroundColor Yellow
             }
             return $decision
         }
@@ -2418,7 +2420,7 @@ function Read-NightlyYesNo {
 
     if ($script:NightlyAutoMode) {
         Write-NightlyPrompt -Prompt $Prompt
-        Write-Host (T 'Yes (Auto mode)' 'Evet (Otomatik kip)') -ForegroundColor Green
+        Write-Host (': ' + (T 'Yes (Auto mode)' 'Evet (Otomatik kip)')) -ForegroundColor Green
         Write-Log ((T 'Auto mode accepted the default answer for: ' 'Otomatik kip varsayılan yanıtı kabul etti: ') + $Prompt) 'INFO'
         return $true
     }

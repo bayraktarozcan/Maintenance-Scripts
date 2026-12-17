@@ -481,6 +481,8 @@ Describe 'Brave-Internal-Nightly-Updater key consent' {
 
         $script:Decision | Should -BeFalse
         $text | Should -Match 'Press Y or Enter for yes, N or Backspace for no'
+        # The answer stays on the prompt line, separated by ': '.
+        $text | Should -Match '(?m)^: No$'
     }
 
     It 'Prints the prompt once, shows the hint once, and drains typed-ahead keys' {
@@ -797,7 +799,7 @@ Describe 'Brave-Internal-Nightly-Updater console wrapping' {
                 $texts[$i] | Should -Match '^ {18}\S'
             }
             $answerIndex = $promptIndex
-            while ($answerIndex -lt $texts.Count -and $texts[$answerIndex] -ne 'Yes (Auto mode)') { $answerIndex++ }
+            while ($answerIndex -lt $texts.Count -and $texts[$answerIndex] -ne ': Yes (Auto mode)') { $answerIndex++ }
             $answerIndex | Should -BeLessThan $texts.Count
             for ($i = $answerIndex + 1; $i -lt $texts.Count; $i++) {
                 if ($texts[$i] -match '^\[\d{2}:\d{2}:\d{2}\] ') { continue }
