@@ -1685,6 +1685,8 @@ function Copy-NightlyCriticalFiles {
             SourcePath    = $sourcePath
             ExistedBefore = $false
             Sha256        = $null
+            Size          = [long]0
+            LastWriteTime = $null
             BackupPath    = $null
             Note          = $null
         }
@@ -1692,10 +1694,13 @@ function Copy-NightlyCriticalFiles {
             $entry.ExistedBefore = $true
             $entry.BackupPath = (Join-Path $root $name)
             try {
-                # Hash the source first, then prove the copy carries the same
-                # content: a hash taken after the copy could describe a source
-                # that changed in between, and the post-install comparison
-                # would then report a false difference.
+                # Record the metadata and hash the source first, then prove the
+                # copy carries the same content: a hash taken after the copy
+                # could describe a source that changed in between, and the
+                # post-install comparison would then report a false difference.
+                $sourceInfo = Get-Item -LiteralPath $sourcePath -ErrorAction Stop
+                $entry.Size = [long]$sourceInfo.Length
+                $entry.LastWriteTime = $sourceInfo.LastWriteTime
                 $entry.Sha256 = (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256 -ErrorAction Stop).Hash
                 Copy-Item -LiteralPath $sourcePath -Destination $entry.BackupPath -Force -ErrorAction Stop
                 $copiedHash = (Get-FileHash -LiteralPath $entry.BackupPath -Algorithm SHA256 -ErrorAction Stop).Hash
@@ -1721,35 +1726,71 @@ function Test-NightlyCriticalFilesUnchanged {
     param($Manifest)
 
     $problems = @()
+    $details = @()
     foreach ($entry in @($Manifest)) {
+        $detail = [pscustomobject]@{
+            Name           = $entry.Name
+            Status         = 'absent'
+            SizeBefore     = $entry.Size
+            SizeAfter      = $null
+            ModifiedBefore = $entry.LastWriteTime
+            ModifiedAfter  = $null
+            Reason         = $null
+        }
+
         if (-not $entry.ExistedBefore) {
             if (Test-Path -LiteralPath $entry.SourcePath -PathType Leaf) {
+                $detail.Status = 'appeared'
+                try {
+                    $info = Get-Item -LiteralPath $entry.SourcePath -ErrorAction Stop
+                    $detail.SizeAfter = [long]$info.Length
+                    $detail.ModifiedAfter = $info.LastWriteTime
+                } catch { }
                 $problems += ((T "Critical file '" "Kritik dosya '") + $entry.Name + (T "' did not exist before installation but exists now." "' kurulumdan önce yoktu ama şimdi var."))
             }
+            $details += $detail
             continue
         }
         if ($entry.Note) {
+            $detail.Status = 'unverified'
+            $detail.Reason = [string]$entry.Note
             $problems += ((T "Critical file '" "Kritik dosya '") + $entry.Name + (T "' " "' ") + $entry.Note)
+            $details += $detail
             continue
         }
         if (-not (Test-Path -LiteralPath $entry.SourcePath -PathType Leaf)) {
+            $detail.Status = 'missing'
             $problems += ((T "Critical file '" "Kritik dosya '") + $entry.Name + (T "' existed before installation but is missing now." "' kurulumdan önce vardı ama şimdi yok."))
+            $details += $detail
             continue
         }
         try {
-            $currentHash = (Get-FileHash -LiteralPath $entry.SourcePath -Algorithm SHA256 -ErrorAction Stop).Hash
+            $info = Get-Item -LiteralPath $entry.SourcePath -ErrorAction Stop
+            $detail.SizeAfter = [long]$info.Length
+            $detail.ModifiedAfter = $info.LastWriteTime
+            # Shared read: a running browser may hold the file open, and even
+            # then the hash is evidence of what is on disk right now.
+            $currentHash = Get-NightlyBackupFileHash -Path $entry.SourcePath
         } catch {
+            $detail.Status = 'unreadable'
+            $detail.Reason = $_.Exception.Message
             $problems += ((T "Critical file '" "Kritik dosya '") + $entry.Name + (T "' could not be verified: " "' doğrulanamadı: ") + $_.Exception.Message)
+            $details += $detail
             continue
         }
-        if (-not [string]::Equals($currentHash, $entry.Sha256, [StringComparison]::OrdinalIgnoreCase)) {
+        if ([string]::Equals($currentHash, $entry.Sha256, [StringComparison]::OrdinalIgnoreCase)) {
+            $detail.Status = 'unchanged'
+        } else {
+            $detail.Status = 'changed'
             $problems += ((T "Critical file '" "Kritik dosya '") + $entry.Name + (T "' changed during installation (SHA-256 mismatch)." "' kurulum sırasında değişti (SHA-256 uyuşmazlığı)."))
         }
+        $details += $detail
     }
 
     return [pscustomobject]@{
         Verified = ($problems.Count -eq 0)
         Problems = $problems
+        Entries  = $details
     }
 }
 
@@ -1777,21 +1818,73 @@ function Complete-NightlyPostInstallVerification {
     # The Brave installer starts the browser after a per-user install, and this
     # machine-wide install was observed launching it the same way (a root
     # brave.exe with --from-installer, parent setup.exe). A running browser
-    # keeps profile files open, so the comparison can no longer prove them
-    # unchanged: that is reported and the temporary backup is kept, but the run
-    # stays successful because the post-install version check is the proof.
-    if (-not (Wait-NightlyProcessesExit -ExePath $ExePath -TimeoutSeconds 3)) {
-        Write-Log ((T 'Brave Nightly is running after the install, which the installer starts by itself. The critical profile files cannot be proven unchanged while the browser is open; the temporary backup was kept for manual comparison at: ' 'Kurulumdan sonra Brave Nightly çalışıyor; yükleyici tarayıcıyı kendisi başlatır. Tarayıcı açıkken kritik profil dosyalarının değişmediği kanıtlanamaz; geçici yedek elle karşılaştırma için şu konumda tutuldu: ') + (Get-NightlyCriticalBackupRoot)) 'WARN'
-        return
-    }
+    # used to skip the comparison entirely, which left the temporary backup
+    # unchecked on every real update. The comparison now always runs: the files
+    # are read with a shared mode, and the summary shows what is proven
+    # unchanged and what differs. This runs only after the installer process
+    # has returned (Start-Process -Wait), so every value describes the
+    # post-install state.
+    $browserRunning = -not (Wait-NightlyProcessesExit -ExePath $ExePath -TimeoutSeconds 3)
 
     $criticalCheck = Test-NightlyCriticalFilesUnchanged -Manifest $Manifest
+
+    $entries = @($criticalCheck.Entries | Where-Object { $null -ne $_ })
+    $provenCount = @($entries | Where-Object { $_.Status -eq 'unchanged' -or $_.Status -eq 'absent' }).Count
+    $totalCount = $entries.Count
+    Write-Log (T ('Critical profile file summary ({0} of {1} proven unchanged):' -f $provenCount, $totalCount) ('Kritik profil dosyası özeti ({1} dosyadan {0} tanesi değişmedi olarak kanıtlandı):' -f $provenCount, $totalCount)) 'STEP'
+
+    foreach ($entry in $entries) {
+        $beforeTime = if ($entry.ModifiedBefore) { ([datetime]$entry.ModifiedBefore).ToString('yyyy-MM-dd HH:mm:ss') } else { '-' }
+        $afterTime = if ($entry.ModifiedAfter) { ([datetime]$entry.ModifiedAfter).ToString('yyyy-MM-dd HH:mm:ss') } else { '-' }
+        $beforeSize = if ($null -ne $entry.SizeBefore) { [long]$entry.SizeBefore } else { 0 }
+        $afterSize = if ($null -ne $entry.SizeAfter) { [long]$entry.SizeAfter } else { 0 }
+
+        $level = 'INFO'
+        $text = switch ($entry.Status) {
+            'unchanged' {
+                (T ('unchanged | SHA-256 matches | {0:N0} bytes | modified {1}' -f $afterSize, $afterTime) ('değişmedi | SHA-256 eşleşiyor | {0:N0} bayt | değişiklik {1}' -f $afterSize, $afterTime))
+            }
+            'absent' {
+                (T 'absent before and after installation' 'kurulumdan önce ve sonra yok')
+            }
+            'changed' {
+                $level = 'WARN'
+                (T ('CHANGED | SHA-256 differs | {0:N0} -> {1:N0} bytes | modified {2} -> {3}' -f $beforeSize, $afterSize, $beforeTime, $afterTime) ('DEĞİŞTİ | SHA-256 uyuşmuyor | {0:N0} -> {1:N0} bayt | değişiklik {2} -> {3}' -f $beforeSize, $afterSize, $beforeTime, $afterTime))
+            }
+            'missing' {
+                $level = 'WARN'
+                (T ('MISSING | existed before installation ({0:N0} bytes, modified {1})' -f $beforeSize, $beforeTime) ('YOK | kurulumdan önce vardı ({0:N0} bayt, değişiklik {1})' -f $beforeSize, $beforeTime))
+            }
+            'appeared' {
+                $level = 'WARN'
+                (T ('APPEARED | did not exist before installation | {0:N0} bytes | modified {1}' -f $afterSize, $afterTime) ('BELİRDİ | kurulumdan önce yoktu | {0:N0} bayt | değişiklik {1}' -f $afterSize, $afterTime))
+            }
+            'unreadable' {
+                $level = 'WARN'
+                (T ('UNREADABLE | {0}' -f [string]$entry.Reason) ('OKUNAMADI | {0}' -f [string]$entry.Reason))
+            }
+            'unverified' {
+                $level = 'WARN'
+                (T ('NOT VERIFIED | {0}' -f [string]$entry.Reason) ('DOĞRULANMADI | {0}' -f [string]$entry.Reason))
+            }
+            default {
+                $level = 'WARN'
+                [string]$entry.Status
+            }
+        }
+        Write-Log (('  {0}: {1}' -f $entry.Name, $text)) $level
+    }
+
     if ($criticalCheck.Verified) {
+        if ($browserRunning) {
+            Write-Log (T 'Brave Nightly is running (the installer starts it); every recorded critical file still matched its SHA-256, size and timestamp.' 'Brave Nightly çalışıyor (yükleyici başlattı); kaydedilen her kritik dosya SHA-256, boyut ve zaman damgasıyla hâlâ eşleşiyor.') 'INFO'
+        }
         Remove-NightlyCriticalBackup -Root (Get-NightlyCriticalBackupRoot)
         return
     }
-    foreach ($problem in $criticalCheck.Problems) {
-        Write-Log $problem 'WARN'
+
+    if ($browserRunning) {
+        Write-Log (T 'Brave Nightly is running after the install, which the installer starts by itself. A difference above may come from the installer or from the browser it started; the timestamps help tell them apart.' 'Kurulumdan sonra Brave Nightly çalışıyor; yükleyici tarayıcıyı kendisi başlatır. Yukarıdaki bir fark yükleyiciden de onun başlattığı tarayıcıdan da gelmiş olabilir; zaman damgaları ikisini ayırmaya yardımcı olur.') 'WARN'
     }
     Write-Log ((T 'The critical profile files could not be proven unchanged; the temporary backup was kept for manual comparison at: ' 'Kritik profil dosyalarının değişmediği kanıtlanamadı; geçici yedek elle karşılaştırma için şu konumda tutuldu: ') + (Get-NightlyCriticalBackupRoot)) 'WARN'
 }

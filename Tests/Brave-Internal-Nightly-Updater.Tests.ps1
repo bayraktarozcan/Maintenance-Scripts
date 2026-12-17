@@ -1478,6 +1478,12 @@ Describe 'Brave-Internal-Nightly-Updater backup rotation and critical files' {
         $changed = Test-NightlyCriticalFilesUnchanged -Manifest $manifest
         $changed.Verified | Should -BeFalse
         ($changed.Problems -join ' ') | Should -Match 'Bookmarks'
+        # The summary carries per-file evidence: status plus size and time.
+        $changedEntry = @($changed.Entries | Where-Object Name -eq 'Bookmarks')[0]
+        $changedEntry.Status | Should -Be 'changed'
+        $changedEntry.SizeAfter | Should -Not -Be $changedEntry.SizeBefore
+        $changedEntry.ModifiedBefore | Should -Not -BeNullOrEmpty
+        $changedEntry.ModifiedAfter | Should -Not -BeNullOrEmpty
 
         # A file that was absent before installation but exists afterwards is a change too.
         Set-Content -LiteralPath (Join-Path $defaultDir 'Bookmarks') -Value 'before'
@@ -1485,6 +1491,7 @@ Describe 'Brave-Internal-Nightly-Updater backup rotation and critical files' {
         $appeared = Test-NightlyCriticalFilesUnchanged -Manifest $manifest
         $appeared.Verified | Should -BeFalse
         ($appeared.Problems -join ' ') | Should -Match 'Bookmarks\.bak'
+        @($appeared.Entries | Where-Object Name -eq 'Bookmarks.bak')[0].Status | Should -Be 'appeared'
     }
 
     It 'Removes the temporary critical-file copy on request and clears the cache contents after the run' {
@@ -2089,21 +2096,29 @@ Describe 'Brave-Internal-Nightly-Updater post-install process state' {
         }
     }
 
-    It 'Reports a browser the installer started and keeps the temporary copy' {
+    It 'Compares the files even when the installer-started browser is still running' {
         Mock Write-Log { param([string]$Message, [string]$Level = 'INFO') }
         Mock Wait-NightlyProcessesExit { return $false }
         Mock Get-NightlyCriticalBackupRoot { return 'C:\Temp-Backup' }
-        Mock Test-NightlyCriticalFilesUnchanged { throw 'A running browser keeps these files open, so they must not be measured.' }
+        Mock Test-NightlyCriticalFilesUnchanged {
+            return [pscustomobject]@{
+                Verified = $true
+                Problems = @()
+                Entries  = @([pscustomobject]@{
+                        Name = 'Bookmarks'; Status = 'unchanged'; SizeBefore = 10; SizeAfter = 10
+                        ModifiedBefore = [datetime]'2026-12-17 15:00:00'; ModifiedAfter = [datetime]'2026-12-17 15:00:00'; Reason = $null
+                    })
+            }
+        }
         Mock Remove-NightlyCriticalBackup { }
 
         Complete-NightlyPostInstallVerification -ExePath $script:BraveExe -Manifest $script:CriticalManifest
 
         Should -Invoke Wait-NightlyProcessesExit -Times 1 -Exactly
-        Should -Invoke Test-NightlyCriticalFilesUnchanged -Times 0 -Exactly
-        Should -Invoke Remove-NightlyCriticalBackup -Times 0 -Exactly
-        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter {
-            $Level -eq 'WARN' -and $Message -match 'cannot be proven unchanged' -and $Message -match 'Temp-Backup'
-        }
+        Should -Invoke Test-NightlyCriticalFilesUnchanged -Times 1 -Exactly
+        Should -Invoke Remove-NightlyCriticalBackup -Times 1 -Exactly
+        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -match 'Bookmarks: unchanged' }
+        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Level -eq 'INFO' -and $Message -match 'still matched' }
     }
 
     It 'Removes the temporary copy after a quiet install and a verified comparison' {
@@ -2125,15 +2140,22 @@ Describe 'Brave-Internal-Nightly-Updater post-install process state' {
         Mock Wait-NightlyProcessesExit { return $true }
         Mock Get-NightlyCriticalBackupRoot { return 'C:\Temp-Backup' }
         Mock Test-NightlyCriticalFilesUnchanged {
-            return [pscustomobject]@{ Verified = $false; Problems = @('Bookmarks changed', 'Preferences changed') }
+            return [pscustomobject]@{
+                Verified = $false
+                Problems = @('Bookmarks changed', 'Preferences changed')
+                Entries  = @(
+                    [pscustomobject]@{ Name = 'Bookmarks'; Status = 'changed'; SizeBefore = 10; SizeAfter = 20; ModifiedBefore = [datetime]'2026-12-17 15:00:00'; ModifiedAfter = [datetime]'2026-12-17 15:05:00'; Reason = $null },
+                    [pscustomobject]@{ Name = 'Preferences'; Status = 'missing'; SizeBefore = 30; SizeAfter = $null; ModifiedBefore = [datetime]'2026-12-17 15:00:00'; ModifiedAfter = $null; Reason = $null }
+                )
+            }
         }
         Mock Remove-NightlyCriticalBackup { }
 
         Complete-NightlyPostInstallVerification -ExePath $script:BraveExe -Manifest $script:CriticalManifest
 
         Should -Invoke Remove-NightlyCriticalBackup -Times 0 -Exactly
-        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -eq 'Bookmarks changed' }
-        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -eq 'Preferences changed' }
+        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -match 'Bookmarks: CHANGED' -and $Message -match '10 -> 20 bytes' }
+        Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -match 'Preferences: MISSING' }
         Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter { $Message -match 'could not be proven unchanged' }
     }
 

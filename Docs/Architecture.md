@@ -280,15 +280,16 @@ no automatic update; a run starts only when the user runs the launcher.
     browser state. The
     Brave installer starts the browser itself once it finishes, so a running
     Nightly is expected here and is never a failed update: the tool waits
-    briefly for a Nightly process that is still exiting, and when one is
-    running it reports that the critical files cannot be proven unchanged and
-    keeps the temporary copy. When no Nightly process is running, the six
-    critical profile files are compared against their recorded SHA-256
-    values: when every file is proven unchanged (or still absent), the
-    `Temp-Backup` folder is removed; otherwise each difference is reported as
-    a warning and the temporary copy is kept at `Temp-Backup` for manual
-    comparison — nothing in the profile is restored or deleted. A completed
-    update exits `0` in both cases.
+    briefly for a Nightly process that is still exiting, then compares the six
+    critical profile files against their recorded SHA-256, size, timestamp and
+    existence even when the browser is running (the files are read with a
+    shared mode and the summary names each file as unchanged, changed,
+    missing, appeared or unreadable). When every file is proven unchanged (or
+    still absent), the `Temp-Backup` folder is removed; otherwise each
+    difference is reported as a warning, with the note that a running browser
+    may also have written it, and the temporary copy is kept at `Temp-Backup`
+    for manual comparison — nothing in the profile is restored or deleted. A
+    completed update exits `0` in both cases.
 11. **Cache cleanup**: after a completed run the verified installer is no
     longer needed, so the contents of
     `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` are removed. A
@@ -622,14 +623,16 @@ başlar.
     yükleyicisi işini bitirince tarayıcıyı kendisi başlatır; bu yüzden
     çalışan bir Nightly burada beklenen durumdur ve asla başarısız bir
     güncelleme sayılmaz: araç çıkmak üzere olan bir Nightly süreci için kısa
-    süre bekler, bir süreç çalışıyorsa kritik dosyaların değişmediğinin
-    kanıtlanamadığını bildirir ve geçici kopyayı tutar. Nightly süreci
-    çalışmıyorsa altı kritik profil dosyası kaydedilen SHA-256 değerleriyle
-    karşılaştırılır: her dosyanın değişmediği (veya hâlâ olmadığı)
-    kanıtlanırsa `Temp-Backup` klasörü kaldırılır; aksi durumda her fark uyarı
-    olarak bildirilir ve geçici kopya elle karşılaştırma için `Temp-Backup`
-    altında tutulur — profilde hiçbir şey geri yüklenmez veya silinmez.
-    Tamamlanan güncelleme her iki durumda da `0` ile çıkar.
+    süre bekler, ardından tarayıcı çalışsa bile altı kritik profil dosyasını
+    kaydedilen SHA-256, boyut, zaman damgası ve varlık bilgisiyle
+    karşılaştırır (dosyalar paylaşımlı kipte okunur ve özet her dosyayı
+    değişmedi, değişti, yok, belirdi veya okunamadı olarak adlandırır). Her
+    dosyanın değişmediği (veya hâlâ olmadığı) kanıtlanırsa `Temp-Backup`
+    klasörü kaldırılır; aksi durumda her fark uyarı olarak, çalışan tarayıcının
+    da yazmış olabileceği notuyla bildirilir ve geçici kopya elle
+    karşılaştırma için `Temp-Backup` altında tutulur — profilde hiçbir şey geri
+    yüklenmez veya silinmez. Tamamlanan güncelleme her iki durumda da `0` ile
+    çıkar.
 11. **Önbellek temizliği**: tamamlanan koşudan sonra doğrulanmış kurulum
     paketine gerek kalmaz; `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache`
     klasörünün içeriği kaldırılır. İptal edilen veya başarısız bir koşu,
