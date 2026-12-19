@@ -118,6 +118,20 @@ Describe 'Initialize-ProjectLanguageConfig' {
         $script:Prompts | Should -Be 1
     }
 
+    It 'Adds a missing language entry to an existing config without losing other settings' {
+        $p = Join-Path $TestDrive 'no-language.ini'
+        [IO.File]::WriteAllText($p, "BraveAutoMode=Yes`r`n")
+        Mock Test-ProjectLanguageInteractive { return $true }
+        Mock Read-ProjectLanguageChoice { return 'TR' }
+
+        Initialize-ProjectLanguageConfig -ConfigPath $p | Should -Be 'TR'
+        $text = [IO.File]::ReadAllText($p)
+        $text | Should -Match '(?m)^BraveAutoMode=Yes\r?$'
+        $text | Should -Match '(?m)^Language=TR\r?$'
+        # The comment follows the language that was just chosen.
+        $text | Should -Match '(?m)^; Ürün dili: EN \(varsayılan\) veya TR\.\r?$'
+    }
+
     It 'Keeps English when the file cannot be written' {
         $blocked = Join-Path $TestDrive 'blocked'
         $null = New-Item -ItemType File -Path $blocked
@@ -127,6 +141,54 @@ Describe 'Initialize-ProjectLanguageConfig' {
 
         # The parent "directory" is a file, so the write must fail closed.
         Initialize-ProjectLanguageConfig -ConfigPath $p | Should -Be 'EN'
+    }
+}
+
+Describe 'Project config entries' {
+    It 'Reads the last active entry and ignores comments' {
+        $p = Join-Path $TestDrive 'entries.ini'
+        [IO.File]::WriteAllText($p, "; Key=first`r`nKey=one`r`nKey=two ; inline`r`n")
+        Get-ProjectConfigValue -Key 'Key' -ConfigPath $p | Should -Be 'two'
+    }
+
+    It 'Distinguishes an empty value from an absent key' {
+        $p = Join-Path $TestDrive 'empty.ini'
+        [IO.File]::WriteAllText($p, "Empty=`r`n")
+        (Get-ProjectConfigValue -Key 'Empty' -ConfigPath $p) | Should -BeExactly ''
+        $null -eq (Get-ProjectConfigValue -Key 'Missing' -ConfigPath $p) | Should -BeTrue
+        $null -eq (Get-ProjectConfigValue -Key 'Key' -ConfigPath (Join-Path $TestDrive 'none.ini')) | Should -BeTrue
+    }
+
+    It 'Writes a setting with its comment and keeps every other line' {
+        $dir = Join-Path $TestDrive 'nested'
+        $null = New-Item -ItemType Directory -Path $dir -Force
+        $p = Join-Path $dir 'Config.ini'
+        [IO.File]::WriteAllText($p, "; keep`r`nLanguage=TR`r`n")
+
+        (Set-ProjectConfigValue -Key 'BraveAutoMode' -Value 'Yes' -Comment 'Applies to: Brave-Internal-Nightly-Updater' -ConfigPath $p) | Should -BeTrue
+
+        $text = [IO.File]::ReadAllText($p)
+        $text | Should -Match '(?m)^; keep\r?$'
+        $text | Should -Match '(?m)^Language=TR\r?$'
+        $text | Should -Match '(?m)^; Applies to: Brave-Internal-Nightly-Updater\r?$'
+        $text | Should -Match '(?m)^BraveAutoMode=Yes\r?$'
+        (Get-ProjectConfigValue -Key 'BraveAutoMode' -ConfigPath $p) | Should -Be 'Yes'
+    }
+
+    It 'Replaces an existing entry instead of leaving a stale one above it' {
+        $p = Join-Path $TestDrive 'replace.ini'
+        [IO.File]::WriteAllText($p, "Key=old`r`nOther=keep`r`n")
+        (Set-ProjectConfigValue -Key 'Key' -Value 'new' -ConfigPath $p) | Should -BeTrue
+        $text = [IO.File]::ReadAllText($p)
+        ([regex]::Matches($text, '(?m)^Key=')).Count | Should -Be 1
+        $text | Should -Match '(?m)^Key=new\r?$'
+        $text | Should -Match '(?m)^Other=keep\r?$'
+    }
+
+    It 'Fails without writing when the path cannot be written' {
+        $blocked = Join-Path $TestDrive 'blocked-file'
+        $null = New-Item -ItemType File -Path $blocked
+        (Set-ProjectConfigValue -Key 'Key' -Value 'x' -ConfigPath (Join-Path $blocked 'Config.ini')) | Should -BeFalse
     }
 }
 

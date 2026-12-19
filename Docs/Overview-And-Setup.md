@@ -113,10 +113,10 @@ Backspace or N/H keeps it.
 ### Language
 
 Visible output is English by default. Every launcher and engine confirms
-`Scripts/Config.ini` at startup: when the file is missing and a console is
-attached, one bilingual question asks for the language and the file is created
-with the answer (a noninteractive run writes nothing and keeps English). To
-switch afterwards, edit the file to a single line:
+`Scripts/Config.ini` at startup: when the file or its language entry is
+missing and a console is attached, one bilingual question asks for the
+language and the answer is saved (a noninteractive run writes nothing and
+keeps English). To switch afterwards, edit the file to a single line:
 
 ```ini
 Language=TR
@@ -127,6 +127,12 @@ Every `.bat` launcher, `Bug-Report.ps1`, `Tools/Update-Components.ps1`, and
 Turkish. The key is read case-insensitively and the last `Language` entry wins;
 a missing, unreadable, or malformed file, or any value other than `TR`, keeps
 English. The file is machine-local and git-ignored, so it is never committed.
+
+The same file keeps script-specific preferences. The Brave updater asks once
+whether Auto mode should always be used and saves the answer as
+`BraveAutoMode=Yes` (or `No`), under a comment that names the script it
+applies to and is written in the configured language. Delete the line to be
+asked again.
 
 <a id="tr"></a>
 
@@ -208,13 +214,15 @@ Backspace veya H/N tutar.
 ### Dil
 
 Görünen çıktı varsayılan olarak İngilizcedir. Her başlatıcı ve motor açılışta
-`Scripts/Config.ini` dosyasını teyit eder: dosya yoksa ve konsol bağlıysa iki
-dilli tek bir soru dili sorar ve dosya yanıtla oluşturulur (etkileşimsiz koşu
-hiçbir şey yazmaz ve İngilizce kalır). Sonradan değiştirmek için dosyayı tek
-satırla düzenleyin:
+`Scripts/Config.ini` dosyasını teyit eder: dosya veya dil girdisi yoksa ve
+konsol bağlıysa iki dilli tek bir soru dili sorar ve yanıt kaydedilir
+(etkileşimsiz koşu hiçbir şey yazmaz ve İngilizce kalır). Sonradan değiştirmek
+için dosyayı tek satırla düzenleyin:
 
 ```ini
 Language=TR
 ```
 
 Bundan sonra her `.bat` başlatıcı, `Bug-Report.ps1`, `Tools/Update-Components.ps1` ve `Tools/Brave-Internal-Nightly-Updater.ps1` iletilerini Türkçe gösterir. Anahtar büyük/küçük harfe duyarsız okunur ve son `Language` girdisi geçerlidir; dosya yoksa, okunamıyorsa veya bozuksa ya da değer `TR` dışında bir şeyse İngilizce kalır. Dosya makineye özeldir ve git tarafından yok sayılır; bu yüzden asla commitlenmez.
+
+Aynı dosya betiğe özel tercihleri de tutar. Brave güncelleyici bir kez Otomatik kipin her zaman kullanılıp kullanılmayacağını sorar ve yanıtı `BraveAutoMode=Yes` (veya `No`) olarak, uygulandığı betiği adlandıran ve ayarlı dilde yazılan bir yorumun altına kaydeder. Yeniden sorulması için satırı silin.

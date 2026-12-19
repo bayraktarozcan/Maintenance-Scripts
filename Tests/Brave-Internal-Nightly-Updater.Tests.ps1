@@ -35,7 +35,7 @@ BeforeAll {
         'Stop-BraveNightlyProcesses',
         'Start-BraveNightly', 'Test-NightlyInteractiveSession', 'Resolve-NightlyChoice',
         'Read-NightlyKey', 'Clear-NightlyKeyBuffer', 'Read-NightlyChoice', 'Read-NightlyYesNo', 'Read-NightlyConsent',
-        'Read-NightlyAutoModeConsent',
+        'Read-NightlyAutoModeConsent', 'Get-NightlyAutoModePreference', 'Save-NightlyAutoModePreference',
         'Read-NightlyCloseConsent', 'Read-NightlyBackupConsent',
         'Read-NightlyContinueWithoutBackup', 'Remove-OldNightlyBackups', 'Clear-NightlyCache',
         'Get-NightlyFullBackupRoot', 'Remove-NightlyFullBackup',
@@ -523,6 +523,8 @@ Describe 'Brave-Internal-Nightly-Updater Auto mode' {
         $script:NightlyAutoMode = $false
         $script:ReadKeyCalls = 0
         Mock Test-NightlyInteractiveSession { return $true }
+        Mock Get-NightlyAutoModePreference { return $null }
+        Mock Save-NightlyAutoModePreference { return $true }
     }
 
     AfterEach {
@@ -538,6 +540,7 @@ Describe 'Brave-Internal-Nightly-Updater Auto mode' {
         $script:AutoAnswer | Should -BeTrue
         $script:NightlyAutoMode | Should -BeTrue
         $script:ReadKeyCalls | Should -Be 1
+        Should -Invoke Save-NightlyAutoModePreference -Times 1 -Exactly -ParameterFilter { $Enabled -eq $true }
     }
 
     It 'Resets a stale Auto flag before asking its own question' {
@@ -550,9 +553,10 @@ Describe 'Brave-Internal-Nightly-Updater Auto mode' {
         $script:AutoAnswer | Should -BeFalse
         $script:NightlyAutoMode | Should -BeFalse
         $script:ReadKeyCalls | Should -Be 1
+        Should -Invoke Save-NightlyAutoModePreference -Times 1 -Exactly -ParameterFilter { $Enabled -eq $false }
     }
 
-    It 'Keeps the existing flow when Auto mode is declined' {
+    It 'Does not ask the per-run question right after the permanent offer was declined' {
         Mock Read-NightlyKey { $script:ReadKeyCalls++; return [System.ConsoleKeyInfo]::new([char]8, [ConsoleKey]::Backspace, $false, $false, $false) }
 
         $script:AutoAnswer = $null
@@ -561,13 +565,32 @@ Describe 'Brave-Internal-Nightly-Updater Auto mode' {
         $script:AutoAnswer | Should -BeFalse
         $script:NightlyAutoMode | Should -BeFalse
         $script:ReadKeyCalls | Should -Be 1
+    }
 
-        # A later question still waits for its own answer instead of using a default.
+    It 'Uses Auto mode without asking when the saved preference is Yes' {
+        Mock Get-NightlyAutoModePreference { return $true }
+        Mock Read-NightlyKey { throw 'A saved preference must not ask.' }
+
+        $script:AutoAnswer = $null
+        $null = & { $script:AutoAnswer = Read-NightlyAutoModeConsent } 6>&1
+
+        $script:AutoAnswer | Should -BeTrue
+        $script:NightlyAutoMode | Should -BeTrue
+        Should -Invoke Read-NightlyKey -Times 0 -Exactly
+        Should -Invoke Save-NightlyAutoModePreference -Times 0 -Exactly
+    }
+
+    It 'Keeps the per-run question when the saved preference is No' {
+        Mock Get-NightlyAutoModePreference { return $false }
         Mock Read-NightlyKey { $script:ReadKeyCalls++; return [System.ConsoleKeyInfo]::new([char]13, [ConsoleKey]::Enter, $false, $false, $false) }
-        $script:ConsentAnswer = $null
-        $null = & { $script:ConsentAnswer = Read-NightlyConsent } 6>&1
-        $script:ConsentAnswer | Should -BeTrue
-        $script:ReadKeyCalls | Should -Be 2
+
+        $script:AutoAnswer = $null
+        $null = & { $script:AutoAnswer = Read-NightlyAutoModeConsent } 6>&1
+
+        $script:AutoAnswer | Should -BeTrue
+        $script:NightlyAutoMode | Should -BeTrue
+        $script:ReadKeyCalls | Should -Be 1
+        Should -Invoke Save-NightlyAutoModePreference -Times 0 -Exactly
     }
 
     It 'Accepts the default answer for every later consent without reading a key' {
@@ -659,6 +682,50 @@ Describe 'Brave-Internal-Nightly-Updater Auto mode' {
         # the consent text states that boundary up front in both languages.
         $script:Text | Should -Match 'cannot answer a Windows administrator \(UAC\) prompt: if the installer shows one during installation, you must approve it yourself'
         $script:Text | Should -Match 'bir Windows yönetici \(UAC\) istemini yanıtlayamaz: kurulum programı kurulum sırasında bir tane gösterirse onayı kendiniz vermelisiniz'
+    }
+}
+
+Describe 'Brave-Internal-Nightly-Updater saved Auto mode preference' {
+    BeforeEach {
+        $script:SavedConfigPath = $script:ProjectTextConfigPath
+        $script:ProjectTextConfigPath = Join-Path $TestDrive 'Config.ini'
+    }
+
+    AfterEach {
+        $script:ProjectTextConfigPath = $script:SavedConfigPath
+    }
+
+    It 'Reads Yes as enabled, No as disabled, and nothing as absent' {
+        $null -eq (Get-NightlyAutoModePreference) | Should -BeTrue
+
+        [IO.File]::WriteAllText($script:ProjectTextConfigPath, "BraveAutoMode=Yes`r`n")
+        Get-NightlyAutoModePreference | Should -BeTrue
+
+        [IO.File]::WriteAllText($script:ProjectTextConfigPath, "BraveAutoMode=no`r`n")
+        Get-NightlyAutoModePreference | Should -BeFalse
+
+        [IO.File]::WriteAllText($script:ProjectTextConfigPath, "BraveAutoMode=maybe`r`n")
+        Get-NightlyAutoModePreference | Should -BeFalse
+    }
+
+    It 'Writes the answer with a comment naming this script and keeps the language' {
+        [IO.File]::WriteAllText($script:ProjectTextConfigPath, "Language=EN`r`n")
+        (Save-NightlyAutoModePreference -Enabled $true) | Should -BeTrue
+
+        $text = [IO.File]::ReadAllText($script:ProjectTextConfigPath)
+        $text | Should -Match '(?m)^Language=EN\r?$'
+        $text | Should -Match '(?m)^; Brave updater preference\. Applies to: Brave-Internal-Nightly-Updater\.\r?$'
+        $text | Should -Match '(?m)^BraveAutoMode=Yes\r?$'
+        Get-NightlyAutoModePreference | Should -BeTrue
+    }
+
+    It 'Writes the comment in the configured language' {
+        [IO.File]::WriteAllText($script:ProjectTextConfigPath, "Language=TR`r`n")
+        (Save-NightlyAutoModePreference -Enabled $false) | Should -BeTrue
+
+        $text = [IO.File]::ReadAllText($script:ProjectTextConfigPath)
+        $text | Should -Match '(?m)^; Brave güncelleyici tercihi\. Uygulandığı betik: Brave-Internal-Nightly-Updater\.\r?$'
+        $text | Should -Match '(?m)^BraveAutoMode=No\r?$'
     }
 }
 

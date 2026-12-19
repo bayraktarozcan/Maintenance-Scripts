@@ -2560,9 +2560,55 @@ function Read-NightlyConsent {
         'Bu güncellemeyi şimdi kurmak istiyor musunuz? [E/H] (Enter=Evet, Backspace=Hayır)'))
 }
 
+function Get-NightlyAutoModePreference {
+    # $null: no saved choice; otherwise the saved Yes/No.
+    $value = Get-ProjectConfigValue -Key 'BraveAutoMode'
+    if ([string]::IsNullOrWhiteSpace($value)) { return $null }
+    return ($value.Trim().ToUpperInvariant() -in @('YES', 'Y', 'TRUE', '1', 'ON', 'ALWAYS'))
+}
+
+function Save-NightlyAutoModePreference {
+    param([bool]$Enabled)
+
+    $value = if ($Enabled) { 'Yes' } else { 'No' }
+    # The setting covers this tool only, so the comment names it, and the
+    # comment is written in the language configured right now.
+    $comment = T `
+        'Brave updater preference. Applies to: Brave-Internal-Nightly-Updater.' `
+        'Brave güncelleyici tercihi. Uygulandığı betik: Brave-Internal-Nightly-Updater.'
+    return (Set-ProjectConfigValue -Key 'BraveAutoMode' -Value $value -Comment $comment)
+}
+
 function Read-NightlyAutoModeConsent {
     $script:NightlyAutoMode = $false
     Write-Host ''
+
+    $preference = Get-NightlyAutoModePreference
+    if ($preference -eq $true) {
+        $script:NightlyAutoMode = $true
+        Write-Log (T 'Auto mode is enabled by the saved preference in Scripts\Config.ini; every later question in this run uses its default answer (Yes).' 'Otomatik kip Scripts\Config.ini dosyasındaki kayıtlı tercihle etkin; bu koşudaki sonraki tüm sorular varsayılan yanıtını (Evet) kullanır.') 'INFO'
+        return $true
+    }
+
+    if ($null -eq $preference) {
+        Write-Log (T 'No saved Auto mode preference was found for this tool.' 'Bu araç için kayıtlı Otomatik kip tercihi bulunamadı.') 'INFO'
+        $persistent = Read-NightlyYesNo -Prompt (T `
+            'Should Auto mode always be used for this tool from now on? The answer is saved to Scripts\Config.ini. [Y/N] (Enter=Yes, Backspace=No)' `
+            'Bundan sonra bu araç için her zaman Otomatik kip kullanılsın mı? Yanıt Scripts\Config.ini dosyasına kaydedilir. [E/H] (Enter=Evet, Backspace=Hayır)')
+        if (Save-NightlyAutoModePreference -Enabled $persistent) {
+            Write-Log ((T 'The Auto mode preference was saved: ' 'Otomatik kip tercihi kaydedildi: ') + (Get-ProjectConfigPath)) 'OK'
+        } else {
+            Write-Log (T 'The Auto mode preference could not be saved; the answer applies to this run only.' 'Otomatik kip tercihi kaydedilemedi; yanıt yalnızca bu koşu için geçerli.') 'WARN'
+        }
+        if ($persistent) {
+            $script:NightlyAutoMode = $true
+            return $true
+        }
+        # The permanent offer was just declined; the same thing is not asked
+        # again as a one-off question in this run.
+        return $false
+    }
+
     Write-Log (T `
         'Auto mode answers every later question from this tool in this run with its default (Enter = Yes), including installing the update and closing Brave Nightly. In Auto mode the full profile backup is skipped and only the critical profile files are saved. Auto mode cannot answer a Windows administrator (UAC) prompt: if the installer shows one during installation, you must approve it yourself.' `
         'Otomatik kip bu aracın bu çalışmadaki sonraki tüm sorularını varsayılan yanıtıyla (Enter = Evet) yanıtlar; güncellemeyi kurma ve Brave Nightly uygulamasını kapatma dahil. Otomatik kipte tam profil yedeği atlanır ve yalnızca kritik profil dosyaları kaydedilir. Otomatik kip bir Windows yönetici (UAC) istemini yanıtlayamaz: kurulum programı kurulum sırasında bir tane gösterirse onayı kendiniz vermelisiniz.') 'STEP'

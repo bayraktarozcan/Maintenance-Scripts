@@ -54,9 +54,14 @@ folder is created: each launcher calls `Get-ProjectLanguage` from
 every visible line. The engines dot-source the same file and route their
 strings through `T`, so both surfaces share one language source. At startup
 the launchers and the engines call `Initialize-ProjectLanguageConfig` from
-the same file: a missing `Scripts/Config.ini` is confirmed with one bilingual
-question when a console is attached and created with the answer; a
-noninteractive session writes nothing and keeps English. The value
+the same file: a missing language entry (no file, or no `Language` line) is
+confirmed with one bilingual question when a console is attached and saved
+with the answer; a noninteractive session writes nothing and keeps English.
+The file is the single local settings store: an entry that covers every
+script is written directly, a script-specific preference carries a comment
+naming the script, and that comment is written in the configured language
+(the Brave updater keeps its persistent Auto mode answer in
+`BraveAutoMode=Yes|No`). The value
 comes from `Scripts/Config.ini` (`Language=TR`); a missing, unreadable,
 malformed, or unknown entry means English. `Tests/LauncherLanguage.Tests.ps1`
 holds every launcher to the resolver, the English default, the adjacent
@@ -407,10 +412,14 @@ Dil, motor seçiminden sonra ve günlük klasörü açılmadan önce bir kez
 İngilizce/Türkçe bir `MSG_*` çifti tutar. Motorlar aynı dosyayı dot-source eder
 ve dizgilerini `T` üzerinden geçirir; böylece iki yüzey tek bir dil kaynağını
 paylaşır. Açılışta başlatıcılar ve motorlar aynı dosyadaki
-`Initialize-ProjectLanguageConfig` işlevini çağırır: `Scripts/Config.ini`
-yoksa ve konsol bağlıysa iki dilli tek bir soruyla teyit edilir ve dosya
-yanıtla oluşturulur; etkileşimsiz oturum hiçbir şey yazmaz ve İngilizce
-kalır. Değer `Scripts/Config.ini` dosyasından gelir (`Language=TR`); dosya
+`Initialize-ProjectLanguageConfig` işlevini çağırır: eksik dil girdisi (dosya
+yoksa veya `Language` satırı yoksa) konsol bağlıysa iki dilli tek bir soruyla
+teyit edilir ve yanıtla kaydedilir; etkileşimsiz oturum hiçbir şey yazmaz ve
+İngilizce kalır. Dosya tek yerel ayar deposudur: tüm betikleri kapsayan girdi
+doğrudan yazılır, betiğe özel tercih ise betiği adlandıran bir yorum taşır ve
+bu yorum ayarlı dilde yazılır (Brave güncelleyici kalıcı Otomatik kip yanıtını
+`BraveAutoMode=Yes|No` içinde tutar). Değer `Scripts/Config.ini` dosyasından
+gelir (`Language=TR`); dosya
 yoksa, okunamıyorsa, bozuksa ya da bilinmeyen bir değer taşıyorsa İngilizce
 kalır. `Tests/LauncherLanguage.Tests.ps1`, her başlatıcıyı çözümleyiciye,
 İngilizce varsayılana, bitişik ileti çiftlerine ve Türkçe karakterlerin yalnızca
