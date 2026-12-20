@@ -36,15 +36,17 @@ Describe 'Product launcher language contract' {
         ([regex]::Matches($text, 'Get-ProjectLanguage')).Count | Should -Be 1
     }
 
-    It 'confirms a missing config on its own visible line before the redirected probe' -ForEach $script:LauncherFiles {
+    It 'confirms the config on its own visible line before the redirected probe' -ForEach $script:LauncherFiles {
         # The probe's stdout goes to a file, so a question written there would
         # be invisible and its answer would be lost. The initializer runs
-        # unredirected, and only when the file is absent.
+        # unredirected on every start; it decides whether a question is needed
+        # (including a config that exists without a Language entry).
         $lines = $script:Lines[$_.Name]
         $initLines = @($lines | Where-Object { $_ -match 'Initialize-ProjectLanguageConfig' })
         $initLines.Count | Should -Be 1
-        $initLines[0] | Should -Match '^if not exist "%PROJDIR%Config\.ini" '
-        $initLines[0] | Should -Not -Match 'LANGFILE'
+        $expected = '"%PSEXE%" -NoProfile -Command ". (Join-Path $env:PROJDIR ''Get-ProjectText.ps1''); $null = Initialize-ProjectLanguageConfig"'
+        $initLines[0] | Should -BeExactly $expected
+        $initLines[0] | Should -Not -Match 'if not exist|LANGFILE|Config\.ini|>'
 
         $initIndex = [Array]::IndexOf($lines, $initLines[0])
         $resolveIndex = [Array]::FindIndex($lines, [Predicate[string]] { param($line) $line -match 'Get-ProjectLanguage' })

@@ -42,10 +42,15 @@ consoles, redirect to the log file and read it there.
 ### Output Stays English
 
 Check that `Scripts/Config.ini` exists next to the launchers, contains a
-`Language=TR` entry, and is readable. When it is missing, an interactive start
-asks for the language once and creates it; a noninteractive session (CI, a
-scheduled task) writes no file and keeps English by design. The key is
-case-insensitive and the last `Language` entry wins; a missing, unreadable,
+`Language=TR` entry, and is readable. Every launcher and engine confirms the
+config at startup: when the file or its `Language` entry is missing and the
+console is interactive, one bilingual question asks for the language and
+saves the answer without losing other settings, so a config that exists
+without `Language` is still prompted for. A noninteractive session (CI, a
+scheduled task) writes nothing and keeps English by design. An existing file
+that cannot be read reports the underlying error without prompting and keeps
+English, and a failed write reports its error and leaves English. The key is
+case-insensitive and the last `Language` entry wins; an absent, unreadable,
 malformed, or unknown entry keeps English. `Get-ProjectLanguage` in
 `Scripts/Get-ProjectText.ps1` is the single reader, so the same config drives
 all launchers and all PowerShell engines.
@@ -87,7 +92,7 @@ Microsoft Store. Install it, then re-run; the log captures the exact
 ### `Brave-Internal-Nightly-Updater.ps1` Stops Before Installing
 
 - Exit `1`: the log or cache folder could not be created, or `LOCALAPPDATA` is unavailable. Check folder permissions; unlike the other launchers this tool fails instead of writing to `%TEMP%`.
-- Exit `2`: you declined the install or close consent, or Brave Nightly could not be closed after you approved it. Nothing was installed; if the browser was closed with your approval, it is reopened automatically. The verified installer stays in `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache`. The log names whether a surviving main browser process or leftover helper processes were terminated; if a Nightly process is still running after the bounded verification wait, or the close prompt keeps returning, close Nightly manually and re-run.
+- Exit `2`: you declined the install or close consent, or Brave Nightly could not be closed after you approved it. A noninteractive session also cancels with `2` before the Auto mode preference is read or saved, because consent cannot be obtained. Nothing was installed; if the browser was closed with your approval, it is reopened automatically. The verified installer stays in `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache`. The log names whether a surviving main browser process or leftover helper processes were terminated; if a Nightly process is still running after the bounded verification wait, or the close prompt keeps returning, close Nightly manually and re-run.
 - Exit `3`: `versions.brave.com` was unreachable or its reply was not a clean four-part version. Check the connection and retry.
 - Exit `4`: GitHub does not expose the matching `v<version>` Nightly release with exactly one full `BraveBrowserStandaloneNightlySetup.exe`. This is a publisher-side gap; do not bypass it.
 - Exit `5`: the SHA-256 or Authenticode check failed, or Brave's thumbprint sources were unreachable. Nothing was installed; do not reuse a cached copy that fails verification.
@@ -161,7 +166,7 @@ konsollarda çıktıyı günlük dosyasına yönlendirip oradan okuyun.
 
 ### Çıktı İngilizce Kalıyor
 
-`Scripts/Config.ini` dosyasının başlatıcıların yanında bulunduğunu, okunabildiğini ve bir `Language=TR` girdisi içerdiğini denetleyin. Dosya yoksa etkileşimli açılış dili bir kez sorar ve dosyayı oluşturur; etkileşimsiz oturum (CI, zamanlanmış görev) hiçbir dosya yazmaz ve tasarım gereği İngilizce kalır. Anahtar büyük/küçük harfe duyarsızdır ve son `Language` girdisi geçerlidir; dosya yoksa, okunamıyorsa, bozuksa ya da bilinmeyen bir değer taşıyorsa İngilizce kalır. `Scripts/Get-ProjectText.ps1` içindeki `Get-ProjectLanguage` tek okuyucudur; aynı yapılandırma tüm başlatıcıları ve tüm PowerShell motorlarını yönetir.
+`Scripts/Config.ini` dosyasının başlatıcıların yanında bulunduğunu, okunabildiğini ve bir `Language=TR` girdisi içerdiğini denetleyin. Her başlatıcı ve motor yapılandırmayı açılışta teyit eder: dosya veya `Language` girdisi yoksa ve konsol etkileşimliyse tek bir iki dilli soru dili sorar ve diğer ayarları kaybetmeden yanıtı kaydeder; bu yüzden `Language` girdisi olmadan var olan bir yapılandırmada da soru sorulur. Etkileşimsiz oturum (CI, zamanlanmış görev) hiçbir şey yazmaz ve tasarım gereği İngilizce kalır. Var olan bir dosya okunamıyorsa soru sormadan altındaki hatayı bildirir ve İngilizce kalır; yazma başarısız olursa hatasını bildirir ve İngilizce kalır. Anahtar büyük/küçük harfe duyarsızdır ve son `Language` girdisi geçerlidir; girdi yoksa, okunamıyorsa, bozuksa ya da bilinmeyen bir değer taşıyorsa İngilizce kalır. `Scripts/Get-ProjectText.ps1` içindeki `Get-ProjectLanguage` tek okuyucudur; aynı yapılandırma tüm başlatıcıları ve tüm PowerShell motorlarını yönetir.
 
 ### `winget` Bulunamıyor
 
@@ -200,7 +205,7 @@ yakalanır.
 ### `Brave-Internal-Nightly-Updater.ps1` Kurulumdan Önce Duruyor
 
 - Çıkış `1`: günlük veya önbellek klasörü oluşturulamadı ya da `LOCALAPPDATA` yok. Klasör izinlerini denetleyin; diğer başlatıcıların aksine bu araç `%TEMP%` altına yazmak yerine başarısız olur.
-- Çıkış `2`: kurulum veya kapatma onayını reddettiniz ya da onayınıza rağmen Brave Nightly kapatılamadı. Hiçbir şey kurulmadı; onayınızla kapatıldıysa tarayıcı kendiliğinden yeniden açılır. Doğrulanmış kurulum paketi `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` altında kalır. Günlük, kalan ana tarayıcı sürecinin mi yoksa kalan yardımcı süreçlerin mi sonlandırıldığını adlandırır; sınırlı doğrulama beklemesinden sonra hâlâ çalışan bir Nightly süreci varsa ya da kapatma istemi yeniden geliyorsa Nightly'yi elle kapatıp yeniden çalıştırın.
+- Çıkış `2`: kurulum veya kapatma onayını reddettiniz ya da onayınıza rağmen Brave Nightly kapatılamadı. Etkileşimsiz oturum da onay alınamadığı için Otomatik kip tercihi okunmadan veya kaydedilmeden `2` ile iptal eder. Hiçbir şey kurulmadı; onayınızla kapatıldıysa tarayıcı kendiliğinden yeniden açılır. Doğrulanmış kurulum paketi `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` altında kalır. Günlük, kalan ana tarayıcı sürecinin mi yoksa kalan yardımcı süreçlerin mi sonlandırıldığını adlandırır; sınırlı doğrulama beklemesinden sonra hâlâ çalışan bir Nightly süreci varsa ya da kapatma istemi yeniden geliyorsa Nightly'yi elle kapatıp yeniden çalıştırın.
 - Çıkış `3`: `versions.brave.com` erişilemedi veya yanıt temiz dört parçalı sürüm değildi. Bağlantıyı denetleyip yeniden deneyin.
 - Çıkış `4`: GitHub, eşleşen `v<sürüm>` Nightly sürümünü tam olarak bir adet `BraveBrowserStandaloneNightlySetup.exe` ile sunmuyor. Bu yayımcı tarafındaki eksikliktir; atlatmayın.
 - Çıkış `5`: SHA-256 veya Authenticode denetimi başarısız oldu ya da Brave parmak izi kaynaklarına erişilemedi. Hiçbir şey kurulmadı; doğrulamadan geçmeyen önbellek kopyasını kullanmayın.

@@ -659,19 +659,35 @@ Describe 'Brave-Internal-Nightly-Updater Auto mode' {
         $script:NightlyAutoMode | Should -BeFalse
     }
 
+    It 'Cancels without enabling Auto mode when the saved preference is Yes but the session is not interactive' {
+        Mock Get-NightlyAutoModePreference { return $true }
+        Mock Test-NightlyInteractiveSession { return $false }
+        Mock Read-NightlyKey { throw 'A noninteractive session must not read a key.' }
+        Mock Save-NightlyAutoModePreference { throw 'A noninteractive session must not save a preference.' }
+
+        (Get-NightlyExit { Read-NightlyAutoModeConsent }) | Should -Be 2
+        $script:NightlyAutoMode | Should -BeFalse
+        Should -Invoke Get-NightlyAutoModePreference -Times 0 -Exactly
+        Should -Invoke Read-NightlyKey -Times 0 -Exactly
+        Should -Invoke Save-NightlyAutoModePreference -Times 0 -Exactly
+    }
+
     It 'Offers Auto mode once after check mode and before any download or install' {
         $checkStart = $script:Text.IndexOf('if ($CheckMode) {')
         $checkEnd = $script:Text.IndexOf('return $script:ExitSuccess', $checkStart)
         $autoCall = $script:Text.IndexOf('$null = Read-NightlyAutoModeConsent')
         $downloadIndex = $script:Text.IndexOf('[4/5] Downloading and verifying the package')
         $installIndex = $script:Text.IndexOf('Read-NightlyConsent', $autoCall)
+        $languageInitIndex = $script:Text.IndexOf('$null = Initialize-ProjectLanguageConfig')
 
         $checkStart | Should -BeGreaterThan 0
         $checkEnd | Should -BeGreaterThan $checkStart
         $autoCall | Should -BeGreaterThan $checkEnd
         $autoCall | Should -BeLessThan $downloadIndex
         $installIndex | Should -BeGreaterThan $autoCall
-        ($script:Text.Substring($checkStart, $checkEnd - $checkStart)) | Should -Not -Match 'Read-NightlyAutoModeConsent'
+        $languageInitIndex | Should -BeGreaterThan 0
+        $languageInitIndex | Should -BeLessThan $autoCall
+        ($script:Text.Substring($checkStart, $checkEnd - $checkStart)) | Should -Not -Match 'Read-NightlyAutoModeConsent|Get-NightlyAutoModePreference|Save-NightlyAutoModePreference'
         $script:Text | Should -Match 'Auto mode answers every later question from this tool in this run with its default'
         $script:Text | Should -Match 'Enable Auto mode for this run\?'
     }
@@ -695,7 +711,7 @@ Describe 'Brave-Internal-Nightly-Updater saved Auto mode preference' {
         $script:ProjectTextConfigPath = $script:SavedConfigPath
     }
 
-    It 'Reads Yes as enabled, No as disabled, and nothing as absent' {
+    It 'Reads Yes as enabled, No as disabled, and absent, empty, or unrecognized as nothing' {
         $null -eq (Get-NightlyAutoModePreference) | Should -BeTrue
 
         [IO.File]::WriteAllText($script:ProjectTextConfigPath, "BraveAutoMode=Yes`r`n")
@@ -705,7 +721,25 @@ Describe 'Brave-Internal-Nightly-Updater saved Auto mode preference' {
         Get-NightlyAutoModePreference | Should -BeFalse
 
         [IO.File]::WriteAllText($script:ProjectTextConfigPath, "BraveAutoMode=maybe`r`n")
-        Get-NightlyAutoModePreference | Should -BeFalse
+        $null -eq (Get-NightlyAutoModePreference) | Should -BeTrue
+
+        [IO.File]::WriteAllText($script:ProjectTextConfigPath, "BraveAutoMode=`r`n")
+        $null -eq (Get-NightlyAutoModePreference) | Should -BeTrue
+    }
+
+    It 'Treats an unrecognized saved value as absent and asks the permanent question' {
+        [IO.File]::WriteAllText($script:ProjectTextConfigPath, "BraveAutoMode=maybe`r`n")
+        $script:NightlyAutoMode = $false
+        Mock Test-NightlyInteractiveSession { return $true }
+        Mock Read-NightlyKey { return [System.ConsoleKeyInfo]::new([char]13, [ConsoleKey]::Enter, $false, $false, $false) }
+
+        $script:UnrecognizedAutoAnswer = $null
+        $null = & { $script:UnrecognizedAutoAnswer = Read-NightlyAutoModeConsent } 6>&1
+
+        $script:UnrecognizedAutoAnswer | Should -BeTrue
+        $script:NightlyAutoMode | Should -BeTrue
+        $text = [IO.File]::ReadAllText($script:ProjectTextConfigPath)
+        $text | Should -Match '(?m)^BraveAutoMode=Yes\r?$'
     }
 
     It 'Writes the answer with a comment naming this script and keeps the language' {
@@ -717,6 +751,19 @@ Describe 'Brave-Internal-Nightly-Updater saved Auto mode preference' {
         $text | Should -Match '(?m)^; Brave updater preference\. Applies to: Brave-Internal-Nightly-Updater\.\r?$'
         $text | Should -Match '(?m)^BraveAutoMode=Yes\r?$'
         Get-NightlyAutoModePreference | Should -BeTrue
+    }
+
+    It 'Saves the same preference again without stacking comments or blank lines' {
+        [IO.File]::WriteAllText($script:ProjectTextConfigPath, "Language=EN`r`n")
+        (Save-NightlyAutoModePreference -Enabled $true) | Should -BeTrue
+        $first = [IO.File]::ReadAllText($script:ProjectTextConfigPath)
+
+        (Save-NightlyAutoModePreference -Enabled $false) | Should -BeTrue
+        $text = [IO.File]::ReadAllText($script:ProjectTextConfigPath)
+
+        $text | Should -Be $first.Replace('BraveAutoMode=Yes', 'BraveAutoMode=No')
+        ([regex]::Matches($text, 'Applies to: Brave-Internal-Nightly-Updater')).Count | Should -Be 1
+        $text | Should -Not -Match '(?m)^\s*\r?\n\s*\r?\n'
     }
 
     It 'Writes the comment in the configured language' {

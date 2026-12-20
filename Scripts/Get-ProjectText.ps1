@@ -5,7 +5,8 @@
 .DESCRIPTION
     English is the default. Turkish is enabled only when Scripts/Config.ini
     contains a Language=TR entry. A missing, unreadable, or malformed config
-    keeps English.
+    keeps English; an unreadable existing file reports its error and is not
+    mistaken for a missing language entry.
 
     Get-ProjectConfigValue and Set-ProjectConfigValue are the single owner of
     the local config file: entries that cover every script are written as a
@@ -31,9 +32,16 @@ function Get-ProjectConfigPath {
 function Get-ProjectConfigValue {
     # Last active entry wins, exactly like Get-ProjectLanguage; a commented
     # entry never counts. $null means the key is absent or the file cannot be
-    # read, an empty string means the key is present with no value.
-    param([string]$Key, [string]$ConfigPath)
+    # read, an empty string means the key is present with no value. An
+    # unreadable existing file is reported through ErrorDetail so a caller
+    # cannot mistake it for a missing entry.
+    param(
+        [string]$Key,
+        [string]$ConfigPath,
+        [ref]$ErrorDetail
+    )
 
+    if ($null -ne $ErrorDetail) { $ErrorDetail.Value = $null }
     if ([string]::IsNullOrWhiteSpace($Key)) { return $null }
     if ([string]::IsNullOrWhiteSpace($ConfigPath)) { $ConfigPath = $script:ProjectTextConfigPath }
     if ([string]::IsNullOrWhiteSpace($ConfigPath)) { return $null }
@@ -46,6 +54,7 @@ function Get-ProjectConfigValue {
             if ($line -match $pattern) { $value = $Matches['value'].Trim() }
         }
     } catch {
+        if ($null -ne $ErrorDetail) { $ErrorDetail.Value = $_.Exception.Message }
         return $null
     }
     return $value
@@ -54,15 +63,19 @@ function Get-ProjectConfigValue {
 function Set-ProjectConfigValue {
     # Writes one setting as a plain line, preceded by an optional comment that
     # the caller has already resolved in the product language. Every other
-    # line is kept; an old active entry for the key is dropped so the
-    # last-wins reader cannot see a stale value above the new one.
+    # line is kept; an old active entry for the key and its preceding
+    # contiguous comment block are dropped so the last-wins reader cannot see
+    # a stale value or an orphaned comment above the new one. A failed read or
+    # write is reported through ErrorDetail.
     param(
         [string]$Key,
         [string]$Value,
         [string]$Comment,
-        [string]$ConfigPath
+        [string]$ConfigPath,
+        [ref]$ErrorDetail
     )
 
+    if ($null -ne $ErrorDetail) { $ErrorDetail.Value = $null }
     if ([string]::IsNullOrWhiteSpace($Key)) { return $false }
     if ([string]::IsNullOrWhiteSpace($ConfigPath)) { $ConfigPath = $script:ProjectTextConfigPath }
     if ([string]::IsNullOrWhiteSpace($ConfigPath)) { return $false }
@@ -72,14 +85,24 @@ function Set-ProjectConfigValue {
         try {
             foreach ($line in [System.IO.File]::ReadAllLines($ConfigPath)) { $lines.Add($line) }
         } catch {
+            if ($null -ne $ErrorDetail) { $ErrorDetail.Value = $_.Exception.Message }
             return $false
         }
     }
 
     $pattern = '^\s*' + [regex]::Escape($Key) + '\s*='
-    for ($i = $lines.Count - 1; $i -ge 0; $i--) {
-        if ($lines[$i] -match $pattern) { $lines.RemoveAt($i) }
+    $commentPattern = '^\s*[;#]'
+    $kept = New-Object System.Collections.Generic.List[string]
+    foreach ($line in $lines) {
+        if ($line -match $pattern) {
+            while ($kept.Count -gt 0 -and $kept[$kept.Count - 1] -match $commentPattern) {
+                $kept.RemoveAt($kept.Count - 1)
+            }
+            continue
+        }
+        $kept.Add($line)
     }
+    $lines = $kept
 
     if ($lines.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($lines[$lines.Count - 1])) { $lines.Add('') }
     if (-not [string]::IsNullOrWhiteSpace($Comment)) { $lines.Add('; ' + $Comment) }
@@ -94,6 +117,7 @@ function Set-ProjectConfigValue {
             (New-Object System.Text.UTF8Encoding -ArgumentList $false)
         )
     } catch {
+        if ($null -ne $ErrorDetail) { $ErrorDetail.Value = $_.Exception.Message }
         return $false
     }
     return $true
@@ -156,8 +180,15 @@ function Initialize-ProjectLanguageConfig {
     if ([string]::IsNullOrWhiteSpace($ConfigPath)) { return 'EN' }
 
     # The language entry, not the file, is what matters: a config that exists
-    # for another setting still gets the one-time language question.
-    $languageValue = Get-ProjectConfigValue -Key 'Language' -ConfigPath $ConfigPath
+    # for another setting still gets the one-time language question. An
+    # unreadable existing file is reported with its error and keeps English
+    # instead of being mistaken for an absent Language entry.
+    $readError = $null
+    $languageValue = Get-ProjectConfigValue -Key 'Language' -ConfigPath $ConfigPath -ErrorDetail ([ref]$readError)
+    if (-not [string]::IsNullOrWhiteSpace($readError)) {
+        Write-Host ('The language file could not be read; English stays the default. {0} / Dil dosyası okunamadı; İngilizce varsayılan kalır. {0}' -f $readError)
+        return 'EN'
+    }
     if (-not [string]::IsNullOrWhiteSpace($languageValue)) {
         return (Get-ProjectLanguage -ConfigPath $ConfigPath)
     }
@@ -168,10 +199,13 @@ function Initialize-ProjectLanguageConfig {
         -English 'Product language: EN (default) or TR.' `
         -Turkish 'Ürün dili: EN (varsayılan) veya TR.' `
         -Language $language
-    if (Set-ProjectConfigValue -Key 'Language' -Value $language -Comment $comment -ConfigPath $ConfigPath) {
+    $writeError = $null
+    if (Set-ProjectConfigValue -Key 'Language' -Value $language -Comment $comment -ConfigPath $ConfigPath -ErrorDetail ([ref]$writeError)) {
         Write-Host ('Language saved / Dil kaydedildi: {0} ({1})' -f $language, $ConfigPath)
     } else {
-        Write-Host 'The language file could not be written; English stays the default. / Dil dosyası yazılamadı; İngilizce varsayılan kalır.'
+        $detail = ''
+        if (-not [string]::IsNullOrWhiteSpace($writeError)) { $detail = ' ' + $writeError }
+        Write-Host ('The language file could not be written; English stays the default. / Dil dosyası yazılamadı; İngilizce varsayılan kalır.{0}' -f $detail)
     }
     return (Get-ProjectLanguage -ConfigPath $ConfigPath)
 }

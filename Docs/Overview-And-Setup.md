@@ -70,14 +70,19 @@ it terminates those helpers in one batch. It reopens Nightly at the end when
 it was running at the start. Declining the close leaves the browser and its
 processes untouched, and other Brave channels are never targeted. In every
 prompt, Enter or Y/E means yes and
-Backspace or N/H means no. Before downloading a real update, the tool asks once
-whether to enable Auto mode for this run; approving answers every later updater
-question in the run with its default (Yes, including closing Nightly, the
-profile backup, and permanent full-backup deletion), declining keeps every
-question separate, and Auto mode never bypasses the version, hash, signature
-or process checks. Auto mode cannot answer a Windows administrator (UAC)
-prompt: if the installer shows one during installation, you must approve it
-yourself. Preview the comparison and release lookup without
+Backspace or N/H means no. Before downloading a real update, the tool checks the saved `BraveAutoMode`
+preference in `Scripts/Config.ini`: `Yes` enables Auto mode without asking,
+`No` keeps the per-run question, and an absent, empty, or unrecognized entry
+gets one permanent bilingual offer whose answer is saved with a comment naming
+this script (the answer applies to this run only if the save fails). Approving
+Auto mode answers every later updater question in the run with its default
+(Yes, including closing Nightly, the profile backup, and permanent full-backup
+deletion), declining keeps every question separate, and Auto mode never
+bypasses the version, hash, signature or process checks. A noninteractive
+session cancels a real update with exit `2` before reading or saving the
+preference, and `-Check` never offers Auto mode. Auto mode cannot answer a
+Windows administrator (UAC) prompt: if the installer shows one during
+installation, you must approve it yourself. Preview the comparison and release lookup without
 downloading or installing:
 
 ```powershell
@@ -113,10 +118,13 @@ Backspace or N/H keeps it.
 ### Language
 
 Visible output is English by default. Every launcher and engine confirms
-`Scripts/Config.ini` at startup: when the file or its language entry is
-missing and a console is attached, one bilingual question asks for the
-language and the answer is saved (a noninteractive run writes nothing and
-keeps English). To switch afterwards, edit the file to a single line:
+`Scripts/Config.ini` at startup before its language probe: when the file or
+its `Language` entry is missing and a console is interactive, one bilingual
+question asks for the language and the answer is saved without losing the
+other settings (a noninteractive run writes nothing and keeps English). An
+existing file that cannot be read reports its underlying error without
+prompting and keeps English, and a failed write reports its error and leaves
+English. To switch afterwards, edit the file to a single line:
 
 ```ini
 Language=TR
@@ -124,15 +132,20 @@ Language=TR
 
 Every `.bat` launcher, `Bug-Report.ps1`, `Tools/Update-Components.ps1`, and
 `Tools/Brave-Internal-Nightly-Updater.ps1` then render their messages in
-Turkish. The key is read case-insensitively and the last `Language` entry wins;
-a missing, unreadable, or malformed file, or any value other than `TR`, keeps
-English. The file is machine-local and git-ignored, so it is never committed.
+Turkish. An absent, unreadable, or malformed entry is treated as missing, the
+key is read case-insensitively and the last `Language` entry wins, and any
+value other than `TR` keeps English. The file is machine-local and
+git-ignored, so it is never committed.
 
-The same file keeps script-specific preferences. The Brave updater asks once
-whether Auto mode should always be used and saves the answer as
-`BraveAutoMode=Yes` (or `No`), under a comment that names the script it
-applies to and is written in the configured language. Delete the line to be
-asked again.
+The same file keeps script-specific preferences. An entry that covers every
+script is written directly; a script-specific preference is written under a
+comment that names the script it applies to and is written in the configured
+language. The Brave updater stores the answer to the permanent Auto mode offer
+as `BraveAutoMode=Yes` or `BraveAutoMode=No`: `Yes` enables Auto mode without
+asking, `No` keeps the per-run question, and an absent, empty, or unrecognized
+value triggers the permanent offer again. Re-saving replaces the old active
+entry and its preceding contiguous comment block, so no duplicate or orphaned
+comment is left behind. Delete the line to be asked again.
 
 <a id="tr"></a>
 
@@ -192,7 +205,7 @@ klasörünü ilk kullanımda kendisi açar; çalışma zamanı çıktısı
 powershell -NoProfile -File Tools/Update-Components.ps1 -Check
 ```
 
-`Brave-Internal-Nightly-Updater.ps1` kullanıcı tetiklemesiyle çalışır ve yalnızca var olan bir Brave Internal Nightly kurulumunu günceller; Nightly olmayan bir makineye Nightly kurmaz ve arka planda çalışmaz. Gerçek bir güncelleme başladığında Nightly açıksa araç, tarayıcıyı yalnızca o koşu için kapatıp kapatamayacağını ayrıca sorar. Önce normal pencere kapatması ister; bekleme süresinden sonra kalan ana tarayıcı sürecini tek seferde sonlandırır ve yardımcı süreçlerin kökle birlikte çıkmasına izin verir; tarayıcı kökü zaten kapanmış ve yalnızca yardımcı süreçler kalmışsa (örneğin crashpad) o yardımcıları tek seferde sonlandırır ve koşu başında açıksa sonunda Nightly'yi yeniden açar. Kapatmayı reddetmek tarayıcıya ve süreçlerine dokunmaz; diğer Brave kanalları hiçbir zaman hedef alınmaz. Her istemde Enter veya E/Y evet, Backspace veya H/N hayır demektir. Araç gerçek bir güncellemeyi indirmeden önce bu koşu için Otomatik kipin etkinleştirilip etkinleştirilmeyeceğini bir kez sorar; onay, koşudaki sonraki her güncelleyici sorusunu varsayılanıyla (Evet; Nightly'yi kapatma, profil yedeği ve tam yedeğin kalıcı olarak silinmesi dahil) yanıtlar, reddetme her soruyu ayrı tutar ve Otomatik kip sürüm, karma, imza veya süreç denetimlerini asla atlamaz. Otomatik kip bir Windows yönetici (UAC) istemini yanıtlayamaz; kurulum programı kurulum sırasında bir tane gösterirse onayı kendiniz vermelisiniz. Karşılaştırmayı ve sürüm sorgusunu indirme ya da kurulum yapmadan önizleyin:
+`Brave-Internal-Nightly-Updater.ps1` kullanıcı tetiklemesiyle çalışır ve yalnızca var olan bir Brave Internal Nightly kurulumunu günceller; Nightly olmayan bir makineye Nightly kurmaz ve arka planda çalışmaz. Gerçek bir güncelleme başladığında Nightly açıksa araç, tarayıcıyı yalnızca o koşu için kapatıp kapatamayacağını ayrıca sorar. Önce normal pencere kapatması ister; bekleme süresinden sonra kalan ana tarayıcı sürecini tek seferde sonlandırır ve yardımcı süreçlerin kökle birlikte çıkmasına izin verir; tarayıcı kökü zaten kapanmış ve yalnızca yardımcı süreçler kalmışsa (örneğin crashpad) o yardımcıları tek seferde sonlandırır ve koşu başında açıksa sonunda Nightly'yi yeniden açar. Kapatmayı reddetmek tarayıcıya ve süreçlerine dokunmaz; diğer Brave kanalları hiçbir zaman hedef alınmaz. Her istemde Enter veya E/Y evet, Backspace veya H/N hayır demektir. Araç gerçek bir güncellemeyi indirmeden önce `Scripts/Config.ini` içindeki kayıtlı `BraveAutoMode` tercihini denetler: `Yes` Otomatik kipi sormadan etkinleştirir, `No` koşu başına soruyu korur, satır yoksa, boşsa ya da tanınmıyorsa bu betiği adlandıran bir yorumla yanıtı kaydedilen iki dilli tek bir kalıcı teklif alır (kayıt başarısız olursa yanıt yalnızca o koşu için geçerli olur). Otomatik kipin onaylanması koşudaki sonraki her güncelleyici sorusunu varsayılanıyla (Evet; Nightly'yi kapatma, profil yedeği ve tam yedeğin kalıcı olarak silinmesi dahil) yanıtlar, reddetme her soruyu ayrı tutar ve Otomatik kip sürüm, karma, imza veya süreç denetimlerini asla atlamaz. Etkileşimsiz oturum, tercihi okumadan veya kaydetmeden gerçek güncellemeyi `2` çıkış koduyla iptal eder ve `-Check` Otomatik kipi hiç önermez. Otomatik kip bir Windows yönetici (UAC) istemini yanıtlayamaz; kurulum programı kurulum sırasında bir tane gösterirse onayı kendiniz vermelisiniz. Karşılaştırmayı ve sürüm sorgusunu indirme ya da kurulum yapmadan önizleyin:
 
 ```powershell
 Scripts\Brave-Internal-Nightly-Updater.bat -Check
@@ -213,16 +226,19 @@ Backspace veya H/N tutar.
 
 ### Dil
 
-Görünen çıktı varsayılan olarak İngilizcedir. Her başlatıcı ve motor açılışta
-`Scripts/Config.ini` dosyasını teyit eder: dosya veya dil girdisi yoksa ve
-konsol bağlıysa iki dilli tek bir soru dili sorar ve yanıt kaydedilir
-(etkileşimsiz koşu hiçbir şey yazmaz ve İngilizce kalır). Sonradan değiştirmek
-için dosyayı tek satırla düzenleyin:
+Görünen çıktı varsayılan olarak İngilizcedir. Her başlatıcı ve motor açılışta,
+dil probundan önce `Scripts/Config.ini` dosyasını teyit eder: dosya veya
+`Language` girdisi yoksa ve konsol etkileşimliyse iki dilli tek bir soru dili
+sorar ve yanıt diğer ayarlar kaybolmadan kaydedilir (etkileşimsiz koşu hiçbir
+şey yazmaz ve İngilizce kalır). Var olan bir dosya okunamıyorsa soru sormadan
+altındaki hatayı bildirir ve İngilizce kalır; yazma başarısız olursa hatasını
+bildirir ve İngilizce kalır. Sonradan değiştirmek için dosyayı tek satırla
+düzenleyin:
 
 ```ini
 Language=TR
 ```
 
-Bundan sonra her `.bat` başlatıcı, `Bug-Report.ps1`, `Tools/Update-Components.ps1` ve `Tools/Brave-Internal-Nightly-Updater.ps1` iletilerini Türkçe gösterir. Anahtar büyük/küçük harfe duyarsız okunur ve son `Language` girdisi geçerlidir; dosya yoksa, okunamıyorsa veya bozuksa ya da değer `TR` dışında bir şeyse İngilizce kalır. Dosya makineye özeldir ve git tarafından yok sayılır; bu yüzden asla commitlenmez.
+Bundan sonra her `.bat` başlatıcı, `Bug-Report.ps1`, `Tools/Update-Components.ps1` ve `Tools/Brave-Internal-Nightly-Updater.ps1` iletilerini Türkçe gösterir. Girdi yoksa, okunamıyorsa veya bozuksa eksik sayılır, anahtar büyük/küçük harfe duyarsız okunur ve son `Language` girdisi geçerlidir; değer `TR` dışında bir şeyse İngilizce kalır. Dosya makineye özeldir ve git tarafından yok sayılır; bu yüzden asla commitlenmez.
 
-Aynı dosya betiğe özel tercihleri de tutar. Brave güncelleyici bir kez Otomatik kipin her zaman kullanılıp kullanılmayacağını sorar ve yanıtı `BraveAutoMode=Yes` (veya `No`) olarak, uygulandığı betiği adlandıran ve ayarlı dilde yazılan bir yorumun altına kaydeder. Yeniden sorulması için satırı silin.
+Aynı dosya betiğe özel tercihleri de tutar. Tüm betikleri kapsayan girdiler doğrudan yazılır; betiğe özel bir tercih ise uygulandığı betiği adlandıran ve ayarlı dilde yazılan bir yorumun altına yazılır. Brave güncelleyici kalıcı Otomatik kip teklifinin yanıtını `BraveAutoMode=Yes` veya `BraveAutoMode=No` olarak tutar: `Yes` Otomatik kipi sormadan etkinleştirir, `No` koşu başına soruyu korur, değer yoksa, boşsa ya da tanınmıyorsa kalıcı teklif yeniden sorulur. Yeniden kaydetmek eski etkin girdiyi ve ondan hemen önceki bitişik yorum bloğunu değiştirir; böylece yinelenen veya sahipsiz yorum kalmaz. Yeniden sorulması için satırı silin.

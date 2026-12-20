@@ -64,9 +64,9 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 # Product messages default to English; Scripts/Config.ini with Language=TR
-# switches them to Turkish through the shared resolver. A missing config is
-# confirmed at startup: an interactive console is asked once and the file is
-# created with the answer.
+# switches them to Turkish through the shared resolver. A missing language
+# entry is confirmed at startup: an interactive console is asked once and the
+# answer is saved to the file.
 . (Join-Path $PSScriptRoot '..\Scripts\Get-ProjectText.ps1')
 $null = Initialize-ProjectLanguageConfig
 
@@ -2561,10 +2561,14 @@ function Read-NightlyConsent {
 }
 
 function Get-NightlyAutoModePreference {
-    # $null: no saved choice; otherwise the saved Yes/No.
+    # $null: no saved choice (absent, empty, or unrecognized); otherwise the
+    # saved Yes/No.
     $value = Get-ProjectConfigValue -Key 'BraveAutoMode'
     if ([string]::IsNullOrWhiteSpace($value)) { return $null }
-    return ($value.Trim().ToUpperInvariant() -in @('YES', 'Y', 'TRUE', '1', 'ON', 'ALWAYS'))
+    $normalized = $value.Trim().ToUpperInvariant()
+    if ($normalized -in @('YES', 'Y', 'TRUE', '1', 'ON', 'ALWAYS')) { return $true }
+    if ($normalized -in @('NO', 'N', 'FALSE', '0', 'OFF', 'NEVER')) { return $false }
+    return $null
 }
 
 function Save-NightlyAutoModePreference {
@@ -2581,6 +2585,9 @@ function Save-NightlyAutoModePreference {
 
 function Read-NightlyAutoModeConsent {
     $script:NightlyAutoMode = $false
+    if (-not (Test-NightlyInteractiveSession)) {
+        Stop-Nightly (T 'No interactive session; Auto mode consent cannot be obtained.' 'Etkileşimli oturum yok; Otomatik kip onayı alınamaz.') $script:ExitCancelled
+    }
     Write-Host ''
 
     $preference = Get-NightlyAutoModePreference

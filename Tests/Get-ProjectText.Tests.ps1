@@ -132,15 +132,43 @@ Describe 'Initialize-ProjectLanguageConfig' {
         $text | Should -Match '(?m)^; Ürün dili: EN \(varsayılan\) veya TR\.\r?$'
     }
 
-    It 'Keeps English when the file cannot be written' {
+    It 'Reports an unreadable existing config and keeps English without prompting' {
+        $p = Join-Path $TestDrive 'unreadable.ini'
+        [IO.File]::WriteAllText($p, "Language=TR`r`n")
+        $lock = [IO.File]::Open($p, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        try {
+            Mock Test-ProjectLanguageInteractive { throw 'An unreadable config must not test the console.' }
+            Mock Read-ProjectLanguageChoice { throw 'An unreadable config must not prompt.' }
+
+            $script:UnreadableLanguage = $null
+            $output = & { $script:UnreadableLanguage = Initialize-ProjectLanguageConfig -ConfigPath $p } 6>&1
+            $script:UnreadableLanguage | Should -Be 'EN'
+            $text = (@($output | ForEach-Object { $_.ToString() }) -join "`n")
+            $text | Should -Match 'could not be read'
+            $text | Should -Match ([regex]::Escape($p))
+        } finally {
+            $lock.Dispose()
+        }
+    }
+
+    It 'Reports the underlying error when the file cannot be written and keeps English' {
         $blocked = Join-Path $TestDrive 'blocked'
         $null = New-Item -ItemType File -Path $blocked
         $p = Join-Path $blocked 'Config.ini'
+        $expectedError = $null
+        (Set-ProjectConfigValue -Key 'Language' -Value 'TR' -ConfigPath $p -ErrorDetail ([ref]$expectedError)) | Should -BeFalse
+        $expectedError | Should -Not -BeNullOrEmpty
+
         Mock Test-ProjectLanguageInteractive { return $true }
         Mock Read-ProjectLanguageChoice { return 'TR' }
 
         # The parent "directory" is a file, so the write must fail closed.
-        Initialize-ProjectLanguageConfig -ConfigPath $p | Should -Be 'EN'
+        $script:WriteFailLanguage = $null
+        $output = & { $script:WriteFailLanguage = Initialize-ProjectLanguageConfig -ConfigPath $p } 6>&1
+        $script:WriteFailLanguage | Should -Be 'EN'
+        $text = (@($output | ForEach-Object { $_.ToString() }) -join "`n")
+        $text | Should -Match 'could not be written'
+        $text | Should -Match ([regex]::Escape($expectedError))
     }
 }
 
@@ -185,10 +213,50 @@ Describe 'Project config entries' {
         $text | Should -Match '(?m)^Other=keep\r?$'
     }
 
-    It 'Fails without writing when the path cannot be written' {
+    It 'Drops the replaced entry comment block so no orphaned comment remains' {
+        $p = Join-Path $TestDrive 'replace-comment.ini'
+        [IO.File]::WriteAllText($p, "; Keep note`r`nOther=keep`r`n`r`n; Old preference.`r`nBraveAutoMode=Yes`r`n")
+        (Set-ProjectConfigValue -Key 'BraveAutoMode' -Value 'No' -Comment 'New preference.' -ConfigPath $p) | Should -BeTrue
+
+        $text = [IO.File]::ReadAllText($p)
+        $text | Should -Not -Match 'Old preference\.'
+        $text | Should -Match '(?m)^; Keep note\r?$'
+        $text | Should -Match '(?m)^Other=keep\r?$'
+        $text | Should -Match '(?m)^; New preference\.\r?$'
+        $text | Should -Match '(?m)^BraveAutoMode=No\r?$'
+
+        # Saving the same key again replaces its comment block without stacking duplicates.
+        (Set-ProjectConfigValue -Key 'BraveAutoMode' -Value 'Yes' -Comment 'New preference.' -ConfigPath $p) | Should -BeTrue
+        $text = [IO.File]::ReadAllText($p)
+        ([regex]::Matches($text, '(?m)^; New preference\.\r?$')).Count | Should -Be 1
+        ([regex]::Matches($text, '(?m)^BraveAutoMode=')).Count | Should -Be 1
+        $text | Should -Match '(?m)^; Keep note\r?$'
+    }
+
+    It 'Reports read and write failures through ErrorDetail' {
         $blocked = Join-Path $TestDrive 'blocked-file'
         $null = New-Item -ItemType File -Path $blocked
-        (Set-ProjectConfigValue -Key 'Key' -Value 'x' -ConfigPath (Join-Path $blocked 'Config.ini')) | Should -BeFalse
+        $detail = $null
+        (Set-ProjectConfigValue -Key 'Key' -Value 'x' -ConfigPath (Join-Path $blocked 'Config.ini') -ErrorDetail ([ref]$detail)) | Should -BeFalse
+        $detail | Should -Not -BeNullOrEmpty
+
+        $locked = Join-Path $TestDrive 'locked-write.ini'
+        [IO.File]::WriteAllText($locked, "Key=old`r`n")
+        $lock = [IO.File]::Open($locked, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        try {
+            $readDetail = $null
+            $value = Get-ProjectConfigValue -Key 'Key' -ConfigPath $locked -ErrorDetail ([ref]$readDetail)
+            $null -eq $value | Should -BeTrue
+            $readDetail | Should -Not -BeNullOrEmpty
+            $readDetail | Should -Match ([regex]::Escape($locked))
+
+            $writeDetail = $null
+            (Set-ProjectConfigValue -Key 'Key' -Value 'new' -ConfigPath $locked -ErrorDetail ([ref]$writeDetail)) | Should -BeFalse
+            $writeDetail | Should -Not -BeNullOrEmpty
+            $writeDetail | Should -Match ([regex]::Escape($locked))
+        } finally {
+            $lock.Dispose()
+        }
     }
 }
 

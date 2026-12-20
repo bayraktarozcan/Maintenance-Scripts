@@ -51,22 +51,28 @@ Every `.bat` launcher follows the same harness, verified by
 Language is resolved once, after the engine selection and before the log
 folder is created: each launcher calls `Get-ProjectLanguage` from
 `Scripts/Get-ProjectText.ps1` and keeps an English/Turkish `MSG_*` pair for
-every visible line. The engines dot-source the same file and route their
-strings through `T`, so both surfaces share one language source. At startup
-the launchers and the engines call `Initialize-ProjectLanguageConfig` from
-the same file: a missing language entry (no file, or no `Language` line) is
-confirmed with one bilingual question when a console is attached and saved
-with the answer; a noninteractive session writes nothing and keeps English.
-The file is the single local settings store: an entry that covers every
-script is written directly, a script-specific preference carries a comment
-naming the script, and that comment is written in the configured language
-(the Brave updater keeps its persistent Auto mode answer in
-`BraveAutoMode=Yes|No`). The value
-comes from `Scripts/Config.ini` (`Language=TR`); a missing, unreadable,
-malformed, or unknown entry means English. `Tests/LauncherLanguage.Tests.ps1`
-holds every launcher to the resolver, the English default, the adjacent
-message pairs, and the rule that Turkish characters stay inside the Turkish
-lines.
+every visible line. Each launcher runs `Initialize-ProjectLanguageConfig`
+first on its own unredirected visible line, so a startup question is never
+lost in the redirected probe; the engines dot-source the same file, call the
+same initializer, and route their strings through `T`, so both surfaces share
+one language source. A missing language entry (no file, or no `Language` line)
+is confirmed with one bilingual question when a console is attached and saved
+with the answer without losing other settings; a config that exists without
+`Language` is therefore still prompted for. A noninteractive session writes
+nothing and keeps English. An existing file that cannot be read reports the
+underlying error without prompting and keeps English; a failed write reports
+its error and leaves English. The file is the single local settings store: an
+entry that covers every script is written directly, a script-specific
+preference carries a comment naming the script, and that comment is written in
+the configured language (the Brave updater keeps its persistent Auto mode
+answer in `BraveAutoMode=Yes|No`). Saving replaces the old active entry and
+its preceding contiguous comment block, so repeated saves leave no duplicate
+or orphaned comment. The value comes from `Scripts/Config.ini`
+(`Language=TR`); a missing, unreadable, malformed, or unknown entry means
+English, and an unrecognized `BraveAutoMode` value is treated as absent.
+`Tests/LauncherLanguage.Tests.ps1` holds every launcher to the resolver, the
+English default, the adjacent message pairs, and the rule that Turkish
+characters stay inside the Turkish lines.
 
 ### Per-Script Pipelines
 
@@ -188,17 +194,22 @@ no automatic update; a run starts only when the user runs the launcher.
    run because they can bypass the interactive consent, and the plan and log
    both state that only the full interactive installer is used.
    **Auto mode choice**: after the release lookup, only outside `-Check`, and
-   before the download, the tool asks once whether to enable Auto mode for this
-   run. Approving it answers every later consent prompt in the run with its
-   default (Enter = Yes: installation, closing Nightly, and continuing without
-   a backup) and logs each automatic acceptance; the full profile backup is the
-   one exception and is always skipped in Auto mode, so only the critical
-   profile files are saved. Declining leaves every later prompt separate.
-   Auto mode cannot answer a Windows administrator (UAC) prompt: if the
-   installer shows one during installation, the user must approve it
-   personally. Auto mode never bypasses a version, hash, signature or
-   process check, and a noninteractive session cancels with `2` because
-   consent cannot be obtained.
+   before the download, the tool checks `BraveAutoMode` in `Scripts/Config.ini`.
+   `Yes` enables Auto mode without asking; `No` keeps the per-run question; an
+   absent, empty, or unrecognized value gets one permanent bilingual offer
+   whose answer is saved with a comment naming this script (a failed save logs
+   that the answer applies to this run only). Auto mode answers every later
+   consent prompt in the run with its default (Enter = Yes: installation,
+   closing Nightly, and continuing without a backup) and logs each automatic
+   acceptance; the full profile backup is the one exception and is always
+   skipped in Auto mode, so only the critical profile files are saved.
+   Declining leaves every later prompt separate; declining the permanent offer
+   also skips the per-run question for that run. Auto mode cannot answer a
+   Windows administrator (UAC) prompt: if the installer shows one during
+   installation, the user must approve it personally. Auto mode never bypasses
+   a version, hash, signature or process check, and a noninteractive session
+   cancels with `2` before the preference is read or saved because consent
+   cannot be obtained.
 5. **Integrity**: the asset's API `digest`, when present, must be
    `sha256:<64 hex>`. When a `.sha256` sidecar is published, it must name the
    same installer and carry the same hash; at least one hash source is
@@ -339,7 +350,8 @@ under `Logs/Brave-Internal-Nightly-Updater/` with an `index.txt` ledger; the
 launcher passes `-LogPath`, and the engine appends every line as it prints it.
 A log folder that cannot be created fails the run instead of falling back to
 `%TEMP%`. `-Check` performs steps 1–3 and the release lookup, prints the plan,
-and exits without downloading, checking a signature or installing.
+and exits without downloading, checking a signature, installing or asking the
+Auto mode question.
 Network activity: `versions.brave.com`, `api.github.com`, the GitHub release
 download, and the two Brave thumbprint files; no token and no upload.
 
@@ -409,21 +421,28 @@ Her `.bat` başlatıcısı, `Tests/Bug-Report.Tests.ps1`, `Tests/LauncherLanguag
 Dil, motor seçiminden sonra ve günlük klasörü açılmadan önce bir kez
 çözülür: her başlatıcı `Scripts/Get-ProjectText.ps1` içindeki
 `Get-ProjectLanguage` işlevini çağırır ve görünen her satır için
-İngilizce/Türkçe bir `MSG_*` çifti tutar. Motorlar aynı dosyayı dot-source eder
-ve dizgilerini `T` üzerinden geçirir; böylece iki yüzey tek bir dil kaynağını
-paylaşır. Açılışta başlatıcılar ve motorlar aynı dosyadaki
-`Initialize-ProjectLanguageConfig` işlevini çağırır: eksik dil girdisi (dosya
-yoksa veya `Language` satırı yoksa) konsol bağlıysa iki dilli tek bir soruyla
-teyit edilir ve yanıtla kaydedilir; etkileşimsiz oturum hiçbir şey yazmaz ve
-İngilizce kalır. Dosya tek yerel ayar deposudur: tüm betikleri kapsayan girdi
-doğrudan yazılır, betiğe özel tercih ise betiği adlandıran bir yorum taşır ve
-bu yorum ayarlı dilde yazılır (Brave güncelleyici kalıcı Otomatik kip yanıtını
-`BraveAutoMode=Yes|No` içinde tutar). Değer `Scripts/Config.ini` dosyasından
-gelir (`Language=TR`); dosya
-yoksa, okunamıyorsa, bozuksa ya da bilinmeyen bir değer taşıyorsa İngilizce
-kalır. `Tests/LauncherLanguage.Tests.ps1`, her başlatıcıyı çözümleyiciye,
-İngilizce varsayılana, bitişik ileti çiftlerine ve Türkçe karakterlerin yalnızca
-Türkçe satırlarda kalması kuralına bağlar.
+İngilizce/Türkçe bir `MSG_*` çifti tutar. Her başlatıcı
+`Initialize-ProjectLanguageConfig` işlevini önce kendi yönlendirilmemiş
+görünür satırında çalıştırır; böylece açılış sorusu yönlendirilen probda
+kaybolmaz. Motorlar aynı dosyayı dot-source eder, aynı başlatıcıyı çağırır ve
+dizgilerini `T` üzerinden geçirir; böylece iki yüzey tek bir dil kaynağını
+paylaşır. Eksik dil girdisi (dosya yoksa veya `Language` satırı yoksa) konsol
+bağlıysa iki dilli tek bir soruyla teyit edilir ve yanıt diğer ayarlar
+kaybolmadan kaydedilir; bu yüzden `Language` olmadan var olan bir yapılandırma
+da soru alır. Etkileşimsiz oturum hiçbir şey yazmaz ve İngilizce kalır. Var
+olan bir dosya okunamıyorsa soru sormadan altındaki hatayı bildirir ve
+İngilizce kalır; yazma başarısız olursa hatasını bildirir ve İngilizce kalır.
+Dosya tek yerel ayar deposudur: tüm betikleri kapsayan girdi doğrudan
+yazılır, betiğe özel tercih ise betiği adlandıran bir yorum taşır ve bu yorum
+ayarlı dilde yazılır (Brave güncelleyici kalıcı Otomatik kip yanıtını
+`BraveAutoMode=Yes|No` içinde tutar). Kaydetmek eski etkin girdiyi ve ondan
+hemen önceki bitişik yorum bloğunu değiştirir; böylece tekrarlanan kayıtlar
+yinelenen veya sahipsiz yorum bırakmaz. Değer `Scripts/Config.ini`
+dosyasından gelir (`Language=TR`); girdi yoksa, okunamıyorsa, bozuksa ya da
+bilinmeyen bir değer taşıyorsa İngilizce kalır ve tanınmayan `BraveAutoMode`
+değeri yok sayılır. `Tests/LauncherLanguage.Tests.ps1`, her başlatıcıyı
+çözümleyiciye, İngilizce varsayılana, bitişik ileti çiftlerine ve Türkçe
+karakterlerin yalnızca Türkçe satırlarda kalması kuralına bağlar.
 
 ### Betik Başına Hatlar
 
@@ -549,17 +568,22 @@ başlar.
    çalıştırılmaz, plan ve günlük yalnızca tam etkileşimli paketin
    kullanıldığını yazar.
    **Otomatik kip seçimi**: sürüm bulma sorgusundan sonra, yalnızca `-Check`
-   dışında ve indirmeden önce araç bu koşu için Otomatik kipin
-   etkinleştirilip etkinleştirilmeyeceğini bir kez sorar. Onay, koşudaki
-   sonraki tüm onay istemlerini varsayılanıyla (Enter = Evet: kurulum,
-   Nightly'yi kapatma ve yedeksiz devam etme) yanıtlar ve her otomatik kabulü
-   günlüğe yazar; tek istisna tam profil yedeğidir ve Otomatik kipte her zaman
-   atlanır, böylece yalnızca kritik profil dosyaları kaydedilir.
-   Reddetme sonraki her istemi ayrı tutar. Otomatik kip bir Windows yönetici
-   (UAC) istemini yanıtlayamaz; kurulum programı kurulum sırasında bir tane
-   gösterirse kullanıcının onayı kendisinin vermesi gerekir. Otomatik kip
-   sürüm, karma, imza veya süreç denetimini asla atlamaz; etkileşimsiz
-   oturum, onay alınamadığı için `2` ile iptal eder.
+   dışında ve indirmeden önce araç `Scripts/Config.ini` içindeki
+   `BraveAutoMode` değerini denetler. `Yes` Otomatik kipi sormadan
+   etkinleştirir; `No` koşu başına soruyu korur; değer yoksa, boşsa ya da
+   tanınmıyorsa bu betiği adlandıran bir yorumla yanıtı kaydedilen iki dilli
+   tek bir kalıcı teklif alır (kayıt başarısız olursa günlük, yanıtın yalnızca
+   bu koşu için geçerli olduğunu yazar). Otomatik kip, koşudaki sonraki tüm
+   onay istemlerini varsayılanıyla (Enter = Evet: kurulum, Nightly'yi kapatma
+   ve yedeksiz devam etme) yanıtlar ve her otomatik kabulü günlüğe yazar; tek
+   istisna tam profil yedeğidir ve Otomatik kipte her zaman atlanır, böylece
+   yalnızca kritik profil dosyaları kaydedilir. Reddetme sonraki her istemi
+   ayrı tutar; kalıcı teklifin reddedilmesi o koşu için koşu başına soruyu da
+   atlar. Otomatik kip bir Windows yönetici (UAC) istemini yanıtlayamaz;
+   kurulum programı kurulum sırasında bir tane gösterirse kullanıcının onayı
+   kendisinin vermesi gerekir. Otomatik kip sürüm, karma, imza veya süreç
+   denetimini asla atlamaz; etkileşimsiz oturum, onay alınamadığı için tercih
+   okunmadan veya kaydedilmeden `2` ile iptal eder.
 5. **Bütünlük**: varlığın API `digest` değeri varsa `sha256:<64 hex>` olmalıdır.
    Bir `.sha256` yan dosyası yayımlandıysa aynı kurulum paketini adlandırmalı
    ve aynı karmayı taşımalıdır; en az bir karma kaynağı zorunludur. İndirme
@@ -694,7 +718,7 @@ Günlükler
 başlatıcı `-LogPath` iletir ve motor her satırı bastığı anda ekler. Günlük
 klasörü açılamazsa koşu `%TEMP%` yedeğine düşmek yerine başarısız olur.
 `-Check` 1–3. adımları ve sürüm bulmayı çalıştırır, planı yazar; indirme,
-imza denetimi veya kurulum yapmadan çıkar.
+imza denetimi veya kurulum yapmadan ve Otomatik kip sorusunu sormadan çıkar.
 Ağ etkinliği: `versions.brave.com`, `api.github.com`, GitHub sürüm indirmesi
 ve iki Brave parmak izi dosyası; belirteç yok ve yükleme yok.
 
