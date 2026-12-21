@@ -127,6 +127,40 @@ Describe 'Invoke-LogRetention limits' {
         }
     }
 
+    It 'Keeps one consistent index when real processes run at the same time' {
+        $logDir = New-RetentionFixture -Root (Join-Path $TestDrive 'parallel') -Count 40
+        $indexPath = Join-Path $logDir 'index.txt'
+        $stampsBefore = @([IO.File]::ReadAllLines($indexPath) | Where-Object { $_ -match '^\d{8}_\d{6}\s' } | ForEach-Object { ($_ -split ' ')[0] })
+
+        $arguments = @('-NoProfile', '-File', $script:Tool, '-LogDir', $logDir, '-Keep', '10', '-MaxAgeDays', '365', '-LockTimeoutSeconds', '30')
+        $argumentLine = ($arguments | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
+        $processes = @()
+        for ($i = 1; $i -le 4; $i++) {
+            $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+            $startInfo.FileName = $script:PsExe
+            $startInfo.Arguments = $argumentLine
+            $startInfo.UseShellExecute = $false
+            $startInfo.CreateNoWindow = $true
+            $startInfo.RedirectStandardOutput = $true
+            $startInfo.RedirectStandardError = $true
+            $processes += [System.Diagnostics.Process]::Start($startInfo)
+        }
+        foreach ($process in $processes) { $process.WaitForExit() }
+
+        $errors = @($processes | ForEach-Object { $_.StandardError.ReadToEnd() } | Where-Object { $_.Trim() })
+        foreach ($process in $processes) { $process.ExitCode | Should -Be 0 -Because ($errors -join ' / ') }
+
+        @(Get-ChildItem -LiteralPath $logDir -File -Filter 'Demo_*.txt').Count | Should -Be 10
+        $lines = [IO.File]::ReadAllLines($indexPath)
+        $oldAt = [Array]::IndexOf($lines, 'Old-Logs')
+        $oldAt | Should -Be 11
+        $stampsAfter = @($lines | Where-Object { $_ -match '^\d{8}_\d{6}\s' } | ForEach-Object { ($_ -split ' ')[0] })
+        ($stampsAfter | Sort-Object) | Should -Be ($stampsBefore | Sort-Object)
+        foreach ($entry in @($lines | Where-Object { $_ -match '^\d{8}_\d{6}\s' })) {
+            (Test-Path -LiteralPath ($entry -split ' ', 2)[1]) | Should -BeTrue -Because $entry
+        }
+    }
+
     It 'Never moves index.txt or the Old-Logs folder' {
         $logDir = New-RetentionFixture -Root (Join-Path $TestDrive 'untouched') -Count 3
         Invoke-Retention -Directory $logDir -Keep 0 -MaxAgeDays 365
