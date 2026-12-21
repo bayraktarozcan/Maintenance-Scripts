@@ -50,7 +50,7 @@ Every `.bat` launcher follows the same harness, verified by
 
 Language is resolved once, after the engine selection and before the log
 folder is created: each launcher calls `Get-ProjectLanguage` from
-`Scripts/Get-ProjectText.ps1` and keeps an English/Turkish `MSG_*` pair for
+`Tools/Get-ProjectText.ps1` and keeps an English/Turkish `MSG_*` pair for
 every visible line. Each launcher runs `Initialize-ProjectLanguageConfig`
 first on its own unredirected visible line, so a startup question is never
 lost in the redirected probe; the engines dot-source the same file, call the
@@ -429,7 +429,7 @@ Her `.bat` başlatıcısı, `Tests/Bug-Report.Tests.ps1`, `Tests/LauncherLanguag
    çıktıya göre `No updates available` veya `Updates applied` satırını basar.
 
 Dil, motor seçiminden sonra ve günlük klasörü açılmadan önce bir kez
-çözülür: her başlatıcı `Scripts/Get-ProjectText.ps1` içindeki
+çözülür: her başlatıcı `Tools/Get-ProjectText.ps1` içindeki
 `Get-ProjectLanguage` işlevini çağırır ve görünen her satır için
 İngilizce/Türkçe bir `MSG_*` çifti tutar. Her başlatıcı
 `Initialize-ProjectLanguageConfig` işlevini önce kendi yönlendirilmemiş

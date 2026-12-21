@@ -20,7 +20,7 @@ BeforeAll {
 
     # The engine resolves product text through the shared helper. English is the
     # default; the nonexistent config below keeps every assertion on English.
-    . (Join-Path $PSScriptRoot '..\Scripts\Get-ProjectText.ps1')
+    . (Join-Path $PSScriptRoot '..\Tools\Get-ProjectText.ps1')
     $script:ProjectTextConfigPath = Join-Path $PSScriptRoot 'no-such-language-config.ini'
 
     # Load the shipped console formatter and log writer, so the runtime

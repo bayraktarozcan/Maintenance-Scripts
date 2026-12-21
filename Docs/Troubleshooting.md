@@ -52,7 +52,7 @@ that cannot be read reports the underlying error without prompting and keeps
 English, and a failed write reports its error and leaves English. The key is
 case-insensitive and the last `Language` entry wins; an absent, unreadable,
 malformed, or unknown entry keeps English. `Get-ProjectLanguage` in
-`Scripts/Get-ProjectText.ps1` is the single reader, so the same config drives
+`Tools/Get-ProjectText.ps1` is the single reader, so the same config drives
 all launchers and all PowerShell engines.
 
 ### `winget` Not Found
@@ -166,7 +166,7 @@ konsollarda çıktıyı günlük dosyasına yönlendirip oradan okuyun.
 
 ### Çıktı İngilizce Kalıyor
 
-`Scripts/Config.ini` dosyasının başlatıcıların yanında bulunduğunu, okunabildiğini ve bir `Language=TR` girdisi içerdiğini denetleyin. Her başlatıcı ve motor yapılandırmayı açılışta teyit eder: dosya veya `Language` girdisi yoksa ve konsol etkileşimliyse tek bir iki dilli soru dili sorar ve diğer ayarları kaybetmeden cevabı kaydeder; bu yüzden `Language` girdisi olmadan var olan bir yapılandırmada da soru sorulur. Etkileşimsiz oturum (CI, zamanlanmış görev) hiçbir şey yazmaz ve tasarım gereği İngilizce kalır. Var olan bir dosya okunamıyorsa soru sormadan altındaki hatayı bildirir ve İngilizce kalır; yazma başarısız olursa hatasını bildirir ve İngilizce kalır. Anahtar büyük/küçük harfe duyarsızdır ve son `Language` girdisi geçerlidir; girdi yoksa, okunamıyorsa, bozuksa ya da bilinmeyen bir değer taşıyorsa İngilizce kalır. `Scripts/Get-ProjectText.ps1` içindeki `Get-ProjectLanguage` tek okuyucudur; aynı yapılandırma tüm başlatıcıları ve tüm PowerShell motorlarını yönetir.
+`Scripts/Config.ini` dosyasının başlatıcıların yanında bulunduğunu, okunabildiğini ve bir `Language=TR` girdisi içerdiğini denetleyin. Her başlatıcı ve motor yapılandırmayı açılışta teyit eder: dosya veya `Language` girdisi yoksa ve konsol etkileşimliyse tek bir iki dilli soru dili sorar ve diğer ayarları kaybetmeden cevabı kaydeder; bu yüzden `Language` girdisi olmadan var olan bir yapılandırmada da soru sorulur. Etkileşimsiz oturum (CI, zamanlanmış görev) hiçbir şey yazmaz ve tasarım gereği İngilizce kalır. Var olan bir dosya okunamıyorsa soru sormadan altındaki hatayı bildirir ve İngilizce kalır; yazma başarısız olursa hatasını bildirir ve İngilizce kalır. Anahtar büyük/küçük harfe duyarsızdır ve son `Language` girdisi geçerlidir; girdi yoksa, okunamıyorsa, bozuksa ya da bilinmeyen bir değer taşıyorsa İngilizce kalır. `Tools/Get-ProjectText.ps1` içindeki `Get-ProjectLanguage` tek okuyucudur; aynı yapılandırma tüm başlatıcıları ve tüm PowerShell motorlarını yönetir.
 
 ### `winget` Bulunamıyor
 

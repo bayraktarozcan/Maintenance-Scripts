@@ -5,6 +5,7 @@ set "SCRIPTNAME=WinGet-Upgrade"
 set "LOGROOT=Logs"
 set "INDEXNAME=index.txt"
 set "TSFORMAT=yyyyMMdd_HHmmss"
+set "TEXTSCRIPT=..\Tools\Get-ProjectText.ps1"
 set "OUTNAME=wug_out.tmp"
 set "WINGET=winget"
 set "UPGRADE_ARGS=--all --include-unknown --accept-source-agreements --accept-package-agreements"
@@ -25,8 +26,8 @@ rem Language: English by default; Scripts\Config.ini with Language=TR switches i
 set "PROJLANG=EN"
 set "PROJDIR=%~dp0"
 set "LANGFILE=%TEMP%\lang_%RANDOM%.txt"
-"%PSEXE%" -NoProfile -Command ". (Join-Path $env:PROJDIR 'Get-ProjectText.ps1'); $null = Initialize-ProjectLanguageConfig"
-"%PSEXE%" -NoProfile -Command ". (Join-Path $env:PROJDIR 'Get-ProjectText.ps1'); Get-ProjectLanguage" > "%LANGFILE%" 2>nul
+"%PSEXE%" -NoProfile -Command ". (Join-Path $env:PROJDIR '%TEXTSCRIPT%'); $null = Initialize-ProjectLanguageConfig"
+"%PSEXE%" -NoProfile -Command ". (Join-Path $env:PROJDIR '%TEXTSCRIPT%'); Get-ProjectLanguage" > "%LANGFILE%" 2>nul
 set /p PROJLANG=<"%LANGFILE%"
 del "%LANGFILE%" >nul 2>&1
 if /i not "%PROJLANG%"=="TR" set "PROJLANG=EN"
@@ -65,8 +66,8 @@ set "MSG_EXITCODE=Exit code:"
 if /i "%PROJLANG%"=="TR" set "MSG_EXITCODE=Çıkış kodu:"
 set "MSG_LOG=Log:"
 if /i "%PROJLANG%"=="TR" set "MSG_LOG=Günlük:"
-set "MSG_LANGHINT=Language: %PROJLANG% | Change: open %PROJDIR%Config.ini and set Language=EN or TR | Parameters: none"
-if /i "%PROJLANG%"=="TR" set "MSG_LANGHINT=Dil: %PROJLANG% | Değiştirme: %PROJDIR%Config.ini dosyasını açıp Language=EN veya TR yazın | Parametreler: yok"
+set "MSG_LANGHINT=Language: %PROJLANG%; Change: open %PROJDIR%Config.ini and set Language=EN or TR; Parameters: none"
+if /i "%PROJLANG%"=="TR" set "MSG_LANGHINT=Dil: %PROJLANG%; Değiştirme: %PROJDIR%Config.ini dosyasını açıp Language=EN veya TR yazın; Parametreler: yok"
 echo %MSG_INDEX% %INDEX%
 >>"%LOG%" echo %MSG_INDEX% %INDEX%
 echo %MSG_LANGHINT%

@@ -30,7 +30,7 @@ BeforeAll {
 
     # The report resolves product text through the shared helper. English is the
     # default; the nonexistent config below keeps the baseline assertions on English.
-    . (Join-Path $PSScriptRoot '..\Scripts\Get-ProjectText.ps1')
+    . (Join-Path $PSScriptRoot '..\Tools\Get-ProjectText.ps1')
     $script:ProjectTextConfigPath = Join-Path $PSScriptRoot 'no-such-language-config.ini'
 
     function Test-BatchParens([string]$Path) {
@@ -255,6 +255,14 @@ Describe 'Batch static checks' {
     It 'Never overwrites system environment variables' -ForEach $script:BatFiles {
         $bad = Select-String -LiteralPath $_.FullName -Pattern 'set "(TMP|TEMP|PATH|PATHEXT|CD|DATE|TIME|OS|COMSPEC|PROMPT|WINDIR|SYSTEMROOT|SYSTEMDRIVE|APPDATA|LOCALAPPDATA|USERPROFILE|COMPUTERNAME|USERNAME|NUMBER_OF_PROCESSORS)="'
         $bad | Should -BeNullOrEmpty
+    }
+    It 'Keeps cmd metacharacters out of message values' -ForEach $script:BatFiles {
+        # A stored | & < or > is re-parsed when `echo %MSG_X%` expands it: the
+        # launcher then runs part of its own message as a command and closes
+        # on the error (measured: the Turkish language hint with pipes).
+        $lines = [System.IO.File]::ReadAllLines($_.FullName)
+        $unsafe = @($lines | Where-Object { $_ -cmatch '^set "MSG_[A-Z0-9_]+=' -and $_ -match '[|&<>]' })
+        $unsafe | Should -BeNullOrEmpty -Because ('message values are echoed unquoted in ' + $_.Name)
     }
     It 'Defines every variable it expands' -ForEach $script:BatFiles {
         # cmd expands an undefined variable to an empty string without a word

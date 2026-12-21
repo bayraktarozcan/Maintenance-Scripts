@@ -24,10 +24,13 @@
 #>
 
 $script:ProjectTextConfigFileName = 'Config.ini'
+$script:ProjectTextConfigFolderName = 'Scripts'
 $script:ProjectLanguageKey = 'Language'
 $script:ProjectLanguageEnglish = 'EN'
 $script:ProjectLanguageTurkish = 'TR'
-$script:ProjectTextConfigPath = Join-Path $PSScriptRoot $script:ProjectTextConfigFileName
+# The config is user data beside the product launchers, not tooling: it stays
+# in Scripts even though this resolver lives in Tools.
+$script:ProjectTextConfigPath = Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) $script:ProjectTextConfigFolderName) $script:ProjectTextConfigFileName
 
 function Get-ProjectConfigPath {
     return $script:ProjectTextConfigPath

@@ -1,7 +1,7 @@
 ﻿# Pester 5 static checks for the bilingual contract of every batch launcher.
 # No launcher runs: only the source text is read and inspected.
 #
-# Each launcher resolves the product language through Scripts/Get-ProjectText.ps1,
+# Each launcher resolves the product language through Tools/Get-ProjectText.ps1,
 # defaults to English when the config is absent or unreadable, and keeps every
 # visible message as an adjacent English/Turkish MSG_ pair. Turkish characters
 # are confined to the Turkish half of those pairs.
@@ -31,6 +31,7 @@ Describe 'Product launcher language contract' {
     It 'resolves the language through the shared PowerShell helper' -ForEach $script:LauncherFiles {
         $text = $script:Texts[$_.Name]
         $text | Should -Match ([regex]::Escape("Get-ProjectText.ps1"))
+        $text | Should -Match 'set "TEXTSCRIPT=\.\.\\Tools\\Get-ProjectText\.ps1"'
         $text | Should -Match 'Get-ProjectLanguage'
         $text | Should -Match 'Config\.ini'
         ([regex]::Matches($text, 'Get-ProjectLanguage')).Count | Should -Be 1
@@ -44,7 +45,7 @@ Describe 'Product launcher language contract' {
         $lines = $script:Lines[$_.Name]
         $initLines = @($lines | Where-Object { $_ -match 'Initialize-ProjectLanguageConfig' })
         $initLines.Count | Should -Be 1
-        $expected = '"%PSEXE%" -NoProfile -Command ". (Join-Path $env:PROJDIR ''Get-ProjectText.ps1''); $null = Initialize-ProjectLanguageConfig"'
+        $expected = '"%PSEXE%" -NoProfile -Command ". (Join-Path $env:PROJDIR ''%TEXTSCRIPT%''); $null = Initialize-ProjectLanguageConfig"'
         $initLines[0] | Should -BeExactly $expected
         $initLines[0] | Should -Not -Match 'if not exist|LANGFILE|Config\.ini|>'
 

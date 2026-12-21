@@ -36,7 +36,7 @@ $ErrorActionPreference = 'Stop'
 # External commands and package identities are named once here and used by
 # name below; user-facing prose keeps its own wording.
 $script:WingetCommand = 'winget'
-$script:ProjectTextRelativePath = '..\Scripts\Get-ProjectText.ps1'
+$script:ProjectTextRelativePath = 'Get-ProjectText.ps1'
 $script:PythonCommand = 'py'
 $script:PythonManagerCommand = 'pymanager'
 $script:NpmCommand = 'npm'

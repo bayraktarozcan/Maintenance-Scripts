@@ -66,7 +66,7 @@ $ProgressPreference = 'SilentlyContinue'
 # Changeable values are named once here and used by name below: paths, file
 # and folder names, product executables, registry roots, and formats.
 $script:ScriptName = 'Brave-Internal-Nightly-Updater'
-$script:ProjectTextRelativePath = '..\Scripts\Get-ProjectText.ps1'
+$script:ProjectTextRelativePath = 'Get-ProjectText.ps1'
 $script:LogFolderName = 'Logs'
 $script:LogIndexFileName = 'index.txt'
 $script:SkippedReportFileName = '_Updater-SkippedFiles.txt'

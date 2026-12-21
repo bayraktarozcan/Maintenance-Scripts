@@ -1,9 +1,9 @@
-﻿# Pester 5 tests for Scripts/Get-ProjectText.ps1.
+﻿# Pester 5 tests for Tools/Get-ProjectText.ps1.
 # Fixtures live in TestDrive only; the live Scripts/Config.ini is never read or
 # written here. The default-path test redirects the helper at a fixture.
 
 BeforeAll {
-    $script:HelperPath = Join-Path $PSScriptRoot '..\Scripts\Get-ProjectText.ps1'
+    $script:HelperPath = Join-Path $PSScriptRoot '..\Tools\Get-ProjectText.ps1'
     . $script:HelperPath
     $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 }
@@ -80,6 +80,11 @@ Describe 'Get-ProjectLanguage' {
         } finally {
             $script:ProjectTextConfigPath = $original
         }
+    }
+
+    It 'Keeps the config beside the launchers even though the resolver is a tool' {
+        (Get-ProjectConfigPath) | Should -Be (Join-Path (Join-Path $script:RepoRoot 'Scripts') 'Config.ini')
+        (Split-Path -Parent (Get-ProjectConfigPath)) | Should -Not -Be (Split-Path -Parent $script:HelperPath)
     }
 }
 
@@ -379,7 +384,7 @@ Describe 'Project language contract' {
     It 'Shows the startup language hint in every launcher that does not start an engine' {
         foreach ($name in @('Clear-DnsClientCache.bat', 'Repair-Windows.bat', 'Reset-Windows-Update.bat', 'WinGet-Upgrade.bat')) {
             $text = [IO.File]::ReadAllText((Join-Path $script:RepoRoot ('Scripts\' + $name)))
-            $text | Should -Match '(?m)^set "MSG_LANGHINT=Language: %PROJLANG%.*Config\.ini.*Language=EN or TR.*\| Parameters:' -Because $name
+            $text | Should -Match '(?m)^set "MSG_LANGHINT=Language: %PROJLANG%.*Config\.ini.*Language=EN or TR.*; Parameters:' -Because $name
             $text | Should -Match '(?m)^echo %MSG_LANGHINT%\r?$' -Because $name
         }
     }

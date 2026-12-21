@@ -5,6 +5,7 @@ set "SCRIPTNAME=Update-Components"
 set "LOGROOT=Logs"
 set "INDEXNAME=index.txt"
 set "TSFORMAT=yyyyMMdd_HHmmss"
+set "TEXTSCRIPT=..\Tools\Get-ProjectText.ps1"
 set "PSEXE=powershell"
 set "PW7=%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe"
 if not exist "%PW7%" set "PW7="
@@ -17,8 +18,8 @@ rem Language: English by default; Scripts\Config.ini with Language=TR switches i
 set "PROJLANG=EN"
 set "PROJDIR=%~dp0"
 set "LANGFILE=%TEMP%\lang_%RANDOM%.txt"
-"%PSEXE%" -NoProfile -Command ". (Join-Path $env:PROJDIR 'Get-ProjectText.ps1'); $null = Initialize-ProjectLanguageConfig"
-"%PSEXE%" -NoProfile -Command ". (Join-Path $env:PROJDIR 'Get-ProjectText.ps1'); Get-ProjectLanguage" > "%LANGFILE%" 2>nul
+"%PSEXE%" -NoProfile -Command ". (Join-Path $env:PROJDIR '%TEXTSCRIPT%'); $null = Initialize-ProjectLanguageConfig"
+"%PSEXE%" -NoProfile -Command ". (Join-Path $env:PROJDIR '%TEXTSCRIPT%'); Get-ProjectLanguage" > "%LANGFILE%" 2>nul
 set /p PROJLANG=<"%LANGFILE%"
 del "%LANGFILE%" >nul 2>&1
 if /i not "%PROJLANG%"=="TR" set "PROJLANG=EN"
