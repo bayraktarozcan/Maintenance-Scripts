@@ -65,3 +65,8 @@ __pycache__/
 # [EN] Local-only know-how library; reference material stays out of version control.
 # [TR] Yalnızca yerel bilgi kütüphanesi; başvuru malzemesi sürüm kontrolüne girmez.
 /Knowledge-Basement/
+
+# 13. METİN KATALOĞU / TEXT CATALOG
+# [EN] Generated local text catalog; review only, never committed.
+# [TR] Üretilen yerel metin kataloğu; yalnızca inceleme için, asla commit edilmez.
+/Text-Catalog/
