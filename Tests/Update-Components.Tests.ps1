@@ -1,4 +1,7 @@
 ﻿# Pester 5 static tests for Tools/Update-Components.ps1.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '',
+    Justification = 'Pester shares the script scope between blocks and Invoke-Expression evaluates source text that reads those variables.')]
+param()
 # Runtime behavior is verified manually; these tests pin the standing
 # contract: no self-elevation, no execution-policy bypass, UTF-8 BOM logging,
 # -Check mode, two phases with one live line per component and a closing total,

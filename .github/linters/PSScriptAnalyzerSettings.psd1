@@ -26,10 +26,6 @@
         'PSUseApprovedVerbs'
         # Write-Log is a project-wide convention implemented by each script.
         'PSAvoidOverwritingBuiltInCmdlets'
-        # Write-Log and Pester's shared scope make the analyzer's static view
-        # wrong here: a variable assigned in one scope is read dynamically or
-        # from another It block.
-        'PSUseDeclaredVarsMoreThanAssignments'
         # Invoke-Expression appears only in tests, to evaluate the project's own
         # constant lines and fixture text; Invoke-Gate.Tests.ps1 forbids it in
         # the shipped scripts and tools.
