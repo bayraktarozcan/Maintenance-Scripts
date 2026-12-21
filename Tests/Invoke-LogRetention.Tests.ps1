@@ -39,7 +39,9 @@ BeforeAll {
             $lines.Add($stamp + ' ' + $file)
         }
         $encoding = if ($WithBom) { New-Object System.Text.UTF8Encoding($true) } else { New-Object System.Text.UTF8Encoding($false) }
-        [IO.File]::WriteAllLines((Join-Path $logDir 'index.txt'), $lines, $encoding)
+        # A fixed CRLF keeps the fixture identical on Windows and Linux; the
+        # helper must preserve what it reads.
+        [IO.File]::WriteAllText((Join-Path $logDir 'index.txt'), (($lines -join "`r`n") + "`r`n"), $encoding)
         return $logDir
     }
 
@@ -104,8 +106,9 @@ Describe 'Invoke-LogRetention index' {
 
         $lines = Get-IndexLines $logDir
         $lines[0] | Should -Match '^Script: Demo'
+        @(Get-ChildItem -LiteralPath $logDir -File -Filter 'Demo_*.txt').Count | Should -Be 2 -Because ($lines -join ' / ')
         $oldAt = [Array]::IndexOf($lines, 'Old-Logs')
-        $oldAt | Should -Be 3
+        $oldAt | Should -Be 3 -Because ($lines -join ' / ')
         $activeStamps = @($lines[1..($oldAt - 1)] | ForEach-Object { ($_ -split ' ')[0] })
         $archivedStamps = @($lines[($oldAt + 1)..($lines.Count - 1)] | ForEach-Object { ($_ -split ' ')[0] })
         $activeStamps.Count | Should -Be 2
@@ -130,7 +133,7 @@ Describe 'Invoke-LogRetention index' {
             $path = ($entry -split ' ', 2)[1]
             (Test-Path -LiteralPath $path) | Should -BeTrue -Because $entry
         }
-        $archived = @($afterEntries | Where-Object { $_ -match '\\Old-Logs\\' })
+        $archived = @($afterEntries | Where-Object { $_ -match '[\\/]Old-Logs[\\/]' })
         $archived.Count | Should -Be 2
     }
 
