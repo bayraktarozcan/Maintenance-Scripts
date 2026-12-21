@@ -100,6 +100,7 @@ $script:TimestampFormat = 'yyyyMMdd_HHmmss'
 $script:DisplayTimestampFormat = 'yyyy-MM-dd HH:mm:ss.fff'
 $script:ChromiumTypeSwitch = '--type='
 $script:UserDataDirSwitch = '--user-data-dir='
+$script:CrashpadTypeArgument = $script:ChromiumTypeSwitch + 'crashpad-handler'
 $script:Utf8Bom = [byte[]](0xEF, 0xBB, 0xBF)
 
 $script:GitHubRepo = 'brave/brave-browser'
@@ -2287,7 +2288,7 @@ function Test-NightlyCrashpadProcess {
 
     $commandLine = ''
     if ($Process.PSObject.Properties['CommandLine']) { $commandLine = [string]$Process.CommandLine }
-    if ([regex]::IsMatch($commandLine, '(?i)--type=crashpad-handler')) { return $true }
+    if ([regex]::IsMatch($commandLine, '(?i)' + [regex]::Escape($script:CrashpadTypeArgument))) { return $true }
 
     foreach ($propertyName in @('Name', 'ExecutablePath')) {
         if (-not $Process.PSObject.Properties[$propertyName]) { continue }
@@ -2478,7 +2479,7 @@ function Start-BraveNightly {
             # (measured with CommandLineToArgvW), which would reopen the
             # browser on a mangled profile path.
             $quotedProfile = $ProfilePath.TrimEnd('\')
-            $arguments = '--user-data-dir="' + $quotedProfile + '"'
+            $arguments = $script:UserDataDirSwitch + '"' + $quotedProfile + '"'
             $null = Start-Process -FilePath $ExePath -ArgumentList $arguments -ErrorAction Stop
         } else {
             $null = Start-Process -FilePath $ExePath -ErrorAction Stop

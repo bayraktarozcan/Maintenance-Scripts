@@ -268,6 +268,15 @@ Describe 'Brave-Internal-Nightly-Updater static hygiene' {
         ([regex]::Matches($script:Text, 'WriteAllBytes\([^,]+, \$script:Utf8Bom\)')).Count | Should -Be 2
     }
 
+    It 'Declares the product endpoints and asset name in one place' {
+        $script:Text | Should -Match '\$script:GitHubRepo = ''brave/brave-browser'''
+        $script:Text.Contains('$script:GitHubApiBase = ''https://api.github.com/repos/'' + $script:GitHubRepo + ''/releases/tags/''') | Should -BeTrue
+        $script:Text.Contains('$script:GitHubDownloadPath = ''/'' + $script:GitHubRepo + ''/releases/download/''') | Should -BeTrue
+        $script:Text | Should -Match '\$script:VersionUrl = ''https://versions\.brave\.com/latest/internal/nightly-windows-x64\.version'''
+        $script:Text | Should -Match '\$script:MainThumbprintUrl = ''https://brave-browser-downloads\.s3\.brave\.com/latest/main-windows-authenticode-cert-thumbprint\.txt'''
+        $script:Text | Should -Match '\$script:AltThumbprintUrl = ''https://brave-browser-downloads\.s3\.brave\.com/latest/alt-windows-authenticode-cert-thumbprint\.txt'''
+    }
+
     It 'Runs the installer with -Wait and never with -Verb' {
         $script:Text | Should -Match 'Start-Process\s+`?\s*\n?\s*-FilePath \$InstallerPath'
         $script:Text | Should -Match '-Wait'

@@ -134,6 +134,18 @@ Describe 'Update-Components command patterns' {
         $script:Text | Should -Match 'NameQuery'
     }
 
+    It 'Names every external command and package identity once' {
+        $script:WingetCommand | Should -Be 'winget'
+        $script:PythonCommand | Should -Be 'py'
+        $script:PythonManagerCommand | Should -Be 'pymanager'
+        $script:NpmCommand | Should -Be 'npm'
+        $script:NodeCommand | Should -Be 'node'
+        $script:PwshCommand | Should -Be 'pwsh'
+        $script:PythonWingetIdFamily | Should -Be 'Python.Python'
+        $script:PythonWingetIdPrefix | Should -Be 'Python.Python.'
+        $script:PowerShellWingetId | Should -Be 'Microsoft.PowerShell'
+    }
+
     It 'Upgrades pip via py -m pip install --upgrade pip' {
         $script:Text | Should -Match '@\(.+-m.+pip.+install.+--upgrade.*pip.'
     }
