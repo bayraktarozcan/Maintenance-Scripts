@@ -16,7 +16,8 @@ $script:ReportLogFolderName = 'Logs'
 $script:ReportFolderName = 'Bug-Report'
 $script:ReportLanguageHelperFile = 'Get-ProjectText.ps1'
 $script:ReportIndexFileName = 'index.txt'
-$script:ReportHtmlPattern = '*.html'
+$script:ReportHtmlExtension = '.html'
+$script:ReportHtmlPattern = '*' + $script:ReportHtmlExtension
 $script:ReportTimestampFormat = 'yyyyMMdd_HHmmss'
 $script:ReportDateDayFormat = 'yyyy-MM-dd'
 $script:ReportDateMonthFormat = 'yyyy-MM'
@@ -412,7 +413,7 @@ try {
     $Total = if ($Events) { @($Events).Count } else { 0 }
 
     $Stamp = $Until.ToString($script:ReportTimestampFormat)
-    $OutFile = Join-Path $OutPath ("$($Cfg.Prefix)_{0}.html" -f $Stamp)
+    $OutFile = Join-Path $OutPath ("$($Cfg.Prefix)_{0}$($script:ReportHtmlExtension)" -f $Stamp)
     $IndexFile = Join-Path $OutPath $script:ReportIndexFileName
     if (-not (Test-Path -LiteralPath $IndexFile)) {
         Set-Content -LiteralPath $IndexFile -Value ("$script:ReportIndexHeaderPrefix $script:ReportFolderName $Period - Dir: $OutPath - Created: " + $Until.ToString($script:ReportTimestampFormat)) -Encoding utf8
