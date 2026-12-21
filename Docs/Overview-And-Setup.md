@@ -70,18 +70,22 @@ it terminates those helpers in one batch. It reopens Nightly at the end when
 it was running at the start. Declining the close leaves the browser and its
 processes untouched, and other Brave channels are never targeted. In every
 prompt, Enter or Y/E means yes and
-Backspace or N/H means no. Before downloading a real update, the tool checks the saved `BraveAutoMode`
-preference in `Scripts/Config.ini`: `Yes` enables Auto mode without asking,
-`No` keeps the per-run question, and an absent, empty, or unrecognized entry
-gets one permanent bilingual offer whose answer is saved with a comment naming
+Backspace or N/H means no. For a real update, the tool resolves the saved
+`BraveAutoMode` preference in `Scripts/Config.ini` at startup: `Yes` enables
+Auto mode without asking, announces it before the first stage with a short hint
+to set `BraveAutoMode=No` in that file, shows `Update (Auto mode)` on the mode
+line, and tags every stage heading with `(Auto mode)`; a notice for a running
+Nightly names Auto mode's close and reopen step. `No` keeps the per-run
+question, and an absent, empty, or unrecognized entry gets one permanent
+bilingual offer before the download whose answer is saved with a comment naming
 this script (the answer applies to this run only if the save fails). Approving
 Auto mode answers every later updater question in the run with its default
 (Yes, including closing Nightly, the profile backup, and permanent full-backup
 deletion), declining keeps every question separate, and Auto mode never
 bypasses the version, hash, signature or process checks. A noninteractive
 session cancels a real update with exit `2` before reading or saving the
-preference, and `-Check` never offers Auto mode. Auto mode cannot answer a
-Windows administrator (UAC) prompt: if the installer shows one during
+preference, and `-Check` never resolves or offers Auto mode. Auto mode cannot
+answer a Windows administrator (UAC) prompt: if the installer shows one during
 installation, you must approve it yourself. Preview the comparison and release lookup without
 downloading or installing:
 
@@ -205,7 +209,7 @@ klasörünü ilk kullanımda kendisi açar; çalışma zamanı çıktısı
 powershell -NoProfile -File Tools/Update-Components.ps1 -Check
 ```
 
-`Brave-Internal-Nightly-Updater.ps1` kullanıcı tetiklemesiyle çalışır ve yalnızca var olan bir Brave Internal Nightly kurulumunu günceller; Nightly olmayan bir makineye Nightly kurmaz ve arka planda çalışmaz. Gerçek bir güncelleme başladığında Nightly açıksa araç, tarayıcıyı yalnızca o koşu için kapatıp kapatamayacağını ayrıca sorar. Önce normal pencere kapatması ister; bekleme süresinden sonra kalan ana tarayıcı sürecini tek seferde sonlandırır ve yardımcı süreçlerin kökle birlikte çıkmasına izin verir; tarayıcı kökü zaten kapanmış ve yalnızca yardımcı süreçler kalmışsa (örneğin crashpad) o yardımcıları tek seferde sonlandırır ve koşu başında açıksa sonunda Nightly'yi yeniden açar. Kapatmayı reddetmek tarayıcıya ve süreçlerine dokunmaz; diğer Brave kanalları hiçbir zaman hedef alınmaz. Her istemde Enter veya E/Y evet, Backspace veya H/N hayır demektir. Araç gerçek bir güncellemeyi indirmeden önce `Scripts/Config.ini` içindeki kayıtlı `BraveAutoMode` tercihini denetler: `Yes` Otomatik kipi sormadan etkinleştirir, `No` koşu başına soruyu korur, satır yoksa, boşsa ya da tanınmıyorsa bu betiği adlandıran bir yorumla cevabı kaydedilen iki dilli tek bir kalıcı teklif alır (kayıt başarısız olursa cevap yalnızca o koşu için geçerli olur). Otomatik kipin onaylanması koşudaki sonraki her güncelleyici sorusunu varsayılanıyla (Evet; Nightly'yi kapatma, profil yedeği ve tam yedeğin kalıcı olarak silinmesi dahil) cevaplar, reddetme her soruyu ayrı tutar ve Otomatik kip sürüm, karma, imza veya süreç denetimlerini asla atlamaz. Etkileşimsiz oturum, tercihi okumadan veya kaydetmeden gerçek güncellemeyi `2` çıkış koduyla iptal eder ve `-Check` Otomatik kipi hiç önermez. Otomatik kip bir Windows yönetici (UAC) istemini cevaplayamaz; kurulum programı kurulum sırasında bir tane gösterirse onayı kendiniz vermelisiniz. Karşılaştırmayı ve sürüm sorgusunu indirme ya da kurulum yapmadan önizleyin:
+`Brave-Internal-Nightly-Updater.ps1` kullanıcı tetiklemesiyle çalışır ve yalnızca var olan bir Brave Internal Nightly kurulumunu günceller; Nightly olmayan bir makineye Nightly kurmaz ve arka planda çalışmaz. Gerçek bir güncelleme başladığında Nightly açıksa araç, tarayıcıyı yalnızca o koşu için kapatıp kapatamayacağını ayrıca sorar. Önce normal pencere kapatması ister; bekleme süresinden sonra kalan ana tarayıcı sürecini tek seferde sonlandırır ve yardımcı süreçlerin kökle birlikte çıkmasına izin verir; tarayıcı kökü zaten kapanmış ve yalnızca yardımcı süreçler kalmışsa (örneğin crashpad) o yardımcıları tek seferde sonlandırır ve koşu başında açıksa sonunda Nightly'yi yeniden açar. Kapatmayı reddetmek tarayıcıya ve süreçlerine dokunmaz; diğer Brave kanalları hiçbir zaman hedef alınmaz. Her istemde Enter veya E/Y evet, Backspace veya H/N hayır demektir. Gerçek bir güncellemede araç, `Scripts/Config.ini` içindeki kayıtlı `BraveAutoMode` tercihini açılışta çözer: `Yes` Otomatik kipi sormadan etkinleştirir, ilk aşamadan önce kısa bir `BraveAutoMode=No` ipucuyla birlikte bildirir, mod satırında `Güncelleme (Otomatik kip)` yazar ve her aşama başlığını `(Otomatik kip)` ile işaretler; çalışan Nightly için bildirim Otomatik kipin kapatma ve yeniden açma adımını adlandırır. `No` koşu başına soruyu korur, satır yoksa, boşsa ya da tanınmıyorsa indirmeden önce bu betiği adlandıran bir yorumla cevabı kaydedilen iki dilli tek bir kalıcı teklif alır (kayıt başarısız olursa cevap yalnızca o koşu için geçerli olur). Otomatik kipin onaylanması koşudaki sonraki her güncelleyici sorusunu varsayılanıyla (Evet; Nightly'yi kapatma, profil yedeği ve tam yedeğin kalıcı olarak silinmesi dahil) cevaplar, reddetme her soruyu ayrı tutar ve Otomatik kip sürüm, karma, imza veya süreç denetimlerini asla atlamaz. Etkileşimsiz oturum, tercihi okumadan veya kaydetmeden gerçek güncellemeyi `2` çıkış koduyla iptal eder ve `-Check` Otomatik kipi hiç çözmez veya önermez. Otomatik kip bir Windows yönetici (UAC) istemini cevaplayamaz; kurulum programı kurulum sırasında bir tane gösterirse onayı kendiniz vermelisiniz. Karşılaştırmayı ve sürüm sorgusunu indirme ya da kurulum yapmadan önizleyin:
 
 ```powershell
 Scripts\Brave-Internal-Nightly-Updater.bat -Check

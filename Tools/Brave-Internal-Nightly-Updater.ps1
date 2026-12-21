@@ -90,6 +90,7 @@ $script:AltThumbprintUrl = 'https://brave-browser-downloads.s3.brave.com/latest/
 $script:LogFile = $null
 $script:LogWriteFailed = $false
 $script:NightlyAutoMode = $false
+$script:NightlyAutoModeStartup = $false
 $script:LogEncoding = New-Object System.Text.UTF8Encoding -ArgumentList $false
 $script:CacheRoot = $null
 $script:StartedAt = Get-Date
@@ -2583,17 +2584,50 @@ function Save-NightlyAutoModePreference {
     return (Set-ProjectConfigValue -Key 'BraveAutoMode' -Value $value -Comment $comment)
 }
 
-function Read-NightlyAutoModeConsent {
+function Initialize-NightlyAutoModeStartup {
+    # Resolves the saved preference at the start of a real update run so the
+    # mode is visible before the first stage. It never asks or saves anything;
+    # a noninteractive session is left to the consent gate, which cancels
+    # before the preference is read or saved.
+    param([switch]$CheckMode)
+
     $script:NightlyAutoMode = $false
+    $script:NightlyAutoModeStartup = $false
+    if ($CheckMode.IsPresent) { return $false }
+    if (-not (Test-NightlyInteractiveSession)) { return $false }
+    if ((Get-NightlyAutoModePreference) -ne $true) { return $false }
+    $script:NightlyAutoMode = $true
+    $script:NightlyAutoModeStartup = $true
+    return $true
+}
+
+function Write-NightlyAutoModeAnnouncement {
+    Write-Log (T 'Auto mode is enabled by the saved preference in Scripts\Config.ini; every later question in this run uses its default answer (Yes).' 'Otomatik kip Scripts\Config.ini dosyasındaki kayıtlı tercihle etkin; bu koşudaki sonraki tüm sorular varsayılan cevabını (Evet) kullanır.') 'INFO'
+    Write-Log (T 'To change it, set BraveAutoMode=No in Scripts\Config.ini.' 'Değiştirmek için Scripts\Config.ini dosyasında BraveAutoMode=No yazın.') 'INFO'
+}
+
+function Get-NightlyAutoModeTag {
+    if ($script:NightlyAutoMode) { return ' ' + (T '(Auto mode)' '(Otomatik kip)') }
+    return ''
+}
+
+function Read-NightlyAutoModeConsent {
+    $startupResolved = $script:NightlyAutoModeStartup
+    $script:NightlyAutoMode = $false
+    $script:NightlyAutoModeStartup = $false
     if (-not (Test-NightlyInteractiveSession)) {
         Stop-Nightly (T 'No interactive session; Auto mode consent cannot be obtained.' 'Etkileşimli oturum yok; Otomatik kip onayı alınamaz.') $script:ExitCancelled
+    }
+    if ($startupResolved) {
+        $script:NightlyAutoMode = $true
+        return $true
     }
     Write-Host ''
 
     $preference = Get-NightlyAutoModePreference
     if ($preference -eq $true) {
         $script:NightlyAutoMode = $true
-        Write-Log (T 'Auto mode is enabled by the saved preference in Scripts\Config.ini; every later question in this run uses its default answer (Yes).' 'Otomatik kip Scripts\Config.ini dosyasındaki kayıtlı tercihle etkin; bu koşudaki sonraki tüm sorular varsayılan cevabını (Evet) kullanır.') 'INFO'
+        Write-NightlyAutoModeAnnouncement
         return $true
     }
 
@@ -2844,14 +2878,17 @@ function Install-NightlyPackage {
 function Invoke-BraveInternalNightlyUpdate {
     param([switch]$CheckMode)
 
-    $script:NightlyAutoMode = $false
+    $startupAutoMode = Initialize-NightlyAutoModeStartup -CheckMode:$CheckMode
     Write-Log '========================================'
     Write-Log (T 'Brave Internal Nightly Updater' 'Brave Internal Nightly Güncelleyici')
     Write-Log '========================================'
-    Write-Log ((T 'Mode: ' 'Mod: ') + $(if ($CheckMode) { (T 'Check (no download or install)' 'Kontrol (indirme ve kurulum yok)') } else { (T 'Update' 'Güncelleme') }))
+    Write-Log ((T 'Mode: ' 'Mod: ') + $(if ($CheckMode) { (T 'Check (no download or install)' 'Kontrol (indirme ve kurulum yok)') } elseif ($script:NightlyAutoMode) { (T 'Update (Auto mode)' 'Güncelleme (Otomatik kip)') } else { (T 'Update' 'Güncelleme') }))
+    if ($startupAutoMode) {
+        Write-NightlyAutoModeAnnouncement
+    }
 
     try {
-        Write-Log (T '[1/5] Checking the installed Brave Nightly...' '[1/5] Kurulu Brave Nightly denetleniyor...') 'STEP'
+        Write-Log ((T '[1/5] Checking the installed Brave Nightly...' '[1/5] Kurulu Brave Nightly denetleniyor...') + (Get-NightlyAutoModeTag)) 'STEP'
         $installed = Resolve-BraveNightlyInstallation
         Write-Log ((T 'Installed version: ' 'Kurulu sürüm: ') + $installed.Version) 'OK'
         Write-Log ((T 'Install path: ' 'Kurulum yolu: ') + $installed.ExePath)
@@ -2859,10 +2896,14 @@ function Invoke-BraveInternalNightlyUpdate {
 
         $braveWasRunningAtStart = Test-BraveNightlyRunning -ExePath $installed.ExePath
         if ($braveWasRunningAtStart) {
-            Write-Log (T 'Brave Nightly is running; it will only be closed with your consent and will be reopened afterwards.' 'Brave Nightly çalışıyor; yalnızca onayınızla kapatılacak ve sonrasında yeniden açılacak.') 'INFO'
+            if ($script:NightlyAutoMode) {
+                Write-Log (T 'Brave Nightly is running; Auto mode will close it for this update and reopen it afterwards.' 'Brave Nightly çalışıyor; Otomatik kip bu güncelleme için kapatacak ve sonrasında yeniden açacak.') 'INFO'
+            } else {
+                Write-Log (T 'Brave Nightly is running; the close prompt will ask before closing it, and it will be reopened afterwards.' 'Brave Nightly çalışıyor; kapatmadan önce kapatma istemi sorulacak ve sonrasında yeniden açılacak.') 'INFO'
+            }
         }
 
-        Write-Log (T '[2/5] Checking the Internal version...' '[2/5] Internal sürümü kontrol ediliyor...') 'STEP'
+        Write-Log ((T '[2/5] Checking the Internal version...' '[2/5] Internal sürümü kontrol ediliyor...') + (Get-NightlyAutoModeTag)) 'STEP'
         $available = Get-InternalNightlyVersion
         Write-Log ((T 'Internal version: ' 'Internal sürüm: ') + $available) 'OK'
 
@@ -2879,7 +2920,7 @@ function Invoke-BraveInternalNightlyUpdate {
             return $script:ExitRollback
         }
 
-        Write-Log (T '[3/5] Verifying the GitHub release and installer...' '[3/5] GitHub sürüm ve kurulum paketi doğrulanıyor...') 'STEP'
+        Write-Log ((T '[3/5] Verifying the GitHub release and installer...' '[3/5] GitHub sürüm ve kurulum paketi doğrulanıyor...') + (Get-NightlyAutoModeTag)) 'STEP'
         $release = Get-NightlyRelease -Version $available
         $asset = Select-NightlyInstallerAsset -Release $release -Version $available -AssetName $script:AssetName
         Write-Log ((T 'GitHub release verified: ' 'GitHub sürümü doğrulandı: ') + $release.tag_name) 'OK'
@@ -2903,7 +2944,7 @@ function Invoke-BraveInternalNightlyUpdate {
 
         $null = Read-NightlyAutoModeConsent
 
-        Write-Log (T '[4/5] Downloading and verifying the package...' '[4/5] Paket indiriliyor ve doğrulanıyor...') 'STEP'
+        Write-Log ((T '[4/5] Downloading and verifying the package...' '[4/5] Paket indiriliyor ve doğrulanıyor...') + (Get-NightlyAutoModeTag)) 'STEP'
         $hashInfo = Get-NightlyExpectedHash -Release $release -Asset $asset -Version $available
         Write-Log ((T 'SHA-256 source verified: ' 'SHA-256 kaynağı doğrulandı: ') + $hashInfo.Hash) 'OK'
         if ($hashInfo.SidecarPresent) {
@@ -2921,7 +2962,7 @@ function Invoke-BraveInternalNightlyUpdate {
 
         Show-NightlyPlan -Installed $installed -Available $available -Asset $asset -HashInfo $hashInfo -Signature $verifiedSignature
 
-        Write-Log (T '[5/5] Confirming the installation...' '[5/5] Kurulum onayı alınıyor...') 'STEP'
+        Write-Log ((T '[5/5] Confirming the installation...' '[5/5] Kurulum onayı alınıyor...') + (Get-NightlyAutoModeTag)) 'STEP'
 
         if (-not (Read-NightlyConsent)) {
             Write-Log (T 'The user cancelled the operation; nothing was installed. The verified package was kept in the cache.' 'Kullanıcı işlemi iptal etti; hiçbir kurulum yapılmadı. Doğrulanmış paket önbellekte tutuldu.') 'WARN'
@@ -2957,7 +2998,11 @@ function Invoke-BraveInternalNightlyUpdate {
                 return $script:ExitCancelled
             }
             if ($braveWasTerminated) {
-                Write-Log (T 'Brave Nightly was closed with the user approval for this run.' 'Brave Nightly bu çalışma için kullanıcı onayıyla kapatıldı.') 'OK'
+                if ($script:NightlyAutoMode) {
+                    Write-Log (T 'Brave Nightly was closed; Auto mode accepted the close prompt for this run.' 'Brave Nightly kapatıldı; Otomatik kip bu çalışma için kapatma istemini kabul etti.') 'OK'
+                } else {
+                    Write-Log (T 'Brave Nightly was closed with the user approval for this run.' 'Brave Nightly bu çalışma için kullanıcı onayıyla kapatıldı.') 'OK'
+                }
             }
 
             if ($installed.ProfileExisted) {

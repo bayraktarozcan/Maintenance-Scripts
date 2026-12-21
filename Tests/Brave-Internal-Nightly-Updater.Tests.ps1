@@ -35,7 +35,8 @@ BeforeAll {
         'Stop-BraveNightlyProcesses',
         'Start-BraveNightly', 'Test-NightlyInteractiveSession', 'Resolve-NightlyChoice',
         'Read-NightlyKey', 'Clear-NightlyKeyBuffer', 'Read-NightlyChoice', 'Read-NightlyYesNo', 'Read-NightlyConsent',
-        'Read-NightlyAutoModeConsent', 'Get-NightlyAutoModePreference', 'Save-NightlyAutoModePreference',
+        'Read-NightlyAutoModeConsent', 'Initialize-NightlyAutoModeStartup', 'Write-NightlyAutoModeAnnouncement', 'Get-NightlyAutoModeTag',
+        'Get-NightlyAutoModePreference', 'Save-NightlyAutoModePreference',
         'Read-NightlyCloseConsent', 'Read-NightlyBackupConsent',
         'Read-NightlyContinueWithoutBackup', 'Remove-OldNightlyBackups', 'Clear-NightlyCache',
         'Get-NightlyFullBackupRoot', 'Remove-NightlyFullBackup',
@@ -773,6 +774,153 @@ Describe 'Brave-Internal-Nightly-Updater saved Auto mode preference' {
         $text = [IO.File]::ReadAllText($script:ProjectTextConfigPath)
         $text | Should -Match '(?m)^; Brave güncelleyici tercihi\. Uygulandığı betik: Brave-Internal-Nightly-Updater\.\r?$'
         $text | Should -Match '(?m)^BraveAutoMode=No\r?$'
+    }
+}
+
+Describe 'Brave-Internal-Nightly-Updater Auto mode startup presentation' {
+    BeforeEach {
+        $script:NightlyAutoMode = $false
+        $script:NightlyAutoModeStartup = $false
+        Mock Test-NightlyInteractiveSession { return $true }
+        Mock Get-NightlyAutoModePreference { return $null }
+        Mock Save-NightlyAutoModePreference { return $true }
+        Mock Read-NightlyKey { throw 'Startup presentation must not prompt.' }
+    }
+
+    AfterEach {
+        $script:NightlyAutoMode = $false
+        $script:NightlyAutoModeStartup = $false
+    }
+
+    It 'Resolves a saved Auto mode preference at startup without prompting or saving' {
+        Mock Get-NightlyAutoModePreference { return $true }
+
+        $script:StartupResolved = $null
+        $null = & { $script:StartupResolved = Initialize-NightlyAutoModeStartup } 6>&1
+
+        $script:StartupResolved | Should -BeTrue
+        $script:NightlyAutoMode | Should -BeTrue
+        $script:NightlyAutoModeStartup | Should -BeTrue
+        Should -Invoke Get-NightlyAutoModePreference -Times 1 -Exactly
+        Should -Invoke Read-NightlyKey -Times 0 -Exactly
+        Should -Invoke Save-NightlyAutoModePreference -Times 0 -Exactly
+    }
+
+    It 'Leaves Auto mode off at startup when the preference is No or absent' {
+        $script:StartupPreference = $false
+        Mock Get-NightlyAutoModePreference { return $script:StartupPreference }
+
+        (Initialize-NightlyAutoModeStartup) | Should -BeFalse
+        $script:NightlyAutoMode | Should -BeFalse
+        $script:NightlyAutoModeStartup | Should -BeFalse
+
+        $script:StartupPreference = $null
+        (Initialize-NightlyAutoModeStartup) | Should -BeFalse
+        $script:NightlyAutoMode | Should -BeFalse
+        $script:NightlyAutoModeStartup | Should -BeFalse
+    }
+
+    It 'Does not read the saved preference in check mode' {
+        Mock Get-NightlyAutoModePreference { return $true }
+
+        (Initialize-NightlyAutoModeStartup -CheckMode) | Should -BeFalse
+        $script:NightlyAutoMode | Should -BeFalse
+        $script:NightlyAutoModeStartup | Should -BeFalse
+        Should -Invoke Get-NightlyAutoModePreference -Times 0 -Exactly
+    }
+
+    It 'Does not read the saved preference in a noninteractive session' {
+        Mock Test-NightlyInteractiveSession { return $false }
+        Mock Get-NightlyAutoModePreference { return $true }
+
+        (Initialize-NightlyAutoModeStartup) | Should -BeFalse
+        $script:NightlyAutoMode | Should -BeFalse
+        $script:NightlyAutoModeStartup | Should -BeFalse
+        Should -Invoke Get-NightlyAutoModePreference -Times 0 -Exactly
+    }
+
+    It 'Announces saved Auto mode and how to change it' {
+        Mock Get-NightlyAutoModePreference { return $true }
+        Mock Write-Log { param([string]$Message, [string]$Level = 'INFO') Write-Host ($Level + ': ' + $Message) }
+
+        $output = & {
+            $startup = Initialize-NightlyAutoModeStartup
+            if ($startup) { Write-NightlyAutoModeAnnouncement }
+        } 6>&1
+        $text = (@($output | ForEach-Object { $_.ToString() }) -join "`n")
+
+        $text.Contains('Auto mode is enabled by the saved preference in Scripts\Config.ini; every later question in this run uses its default answer (Yes).') | Should -BeTrue
+        $text.Contains('To change it, set BraveAutoMode=No in Scripts\Config.ini.') | Should -BeTrue
+    }
+
+    It 'Carries the Auto mode announcement and change hint in both languages' {
+        $script:Text.Contains("Otomatik kip Scripts\Config.ini dosyasındaki kayıtlı tercihle etkin; bu koşudaki sonraki tüm sorular varsayılan cevabını (Evet) kullanır.") | Should -BeTrue
+        $script:Text.Contains('Değiştirmek için Scripts\Config.ini dosyasında BraveAutoMode=No yazın.') | Should -BeTrue
+    }
+
+    It 'Adds the Auto mode context tag only while Auto mode is active' {
+        (Get-NightlyAutoModeTag) | Should -Be ''
+
+        $script:NightlyAutoMode = $true
+        (Get-NightlyAutoModeTag) | Should -Be ' (Auto mode)'
+    }
+
+    It 'Announces Auto mode before the first stage and tags every stage heading' {
+        $initCall = $script:Text.IndexOf('$startupAutoMode = Initialize-NightlyAutoModeStartup')
+        $modeLine = $script:Text.IndexOf("Write-Log ((T 'Mode: ' 'Mod: ')")
+        $announcement = $script:Text.IndexOf('if ($startupAutoMode) {')
+        $firstStage = $script:Text.IndexOf("Write-Log ((T '[1/5]")
+
+        $initCall | Should -BeGreaterThan 0
+        $modeLine | Should -BeGreaterThan $initCall
+        $announcement | Should -BeGreaterThan $modeLine
+        $firstStage | Should -BeGreaterThan $announcement
+        $script:Text.Contains("(T 'Update (Auto mode)' 'Güncelleme (Otomatik kip)')") | Should -BeTrue
+        $script:Text.Contains("(T 'Check (no download or install)' 'Kontrol (indirme ve kurulum yok)')") | Should -BeTrue
+        @([regex]::Matches($script:Text, "(?m)^\s*Write-Log \(\(T '\[\d/5\][^\n]*Get-NightlyAutoModeTag\)\) 'STEP'$")).Count | Should -Be 5
+    }
+
+    It 'Reflects Auto mode on the running-browser notice and drops the consent-only wording' {
+        $script:Text | Should -Not -Match 'only be closed with your consent'
+        $script:Text | Should -Not -Match 'yalnızca onayınızla kapatılacak'
+        $script:Text.Contains('Brave Nightly is running; Auto mode will close it for this update and reopen it afterwards.') | Should -BeTrue
+        $script:Text.Contains('Brave Nightly çalışıyor; Otomatik kip bu güncelleme için kapatacak ve sonrasında yeniden açacak.') | Should -BeTrue
+        $script:Text.Contains('Brave Nightly is running; the close prompt will ask before closing it, and it will be reopened afterwards.') | Should -BeTrue
+        $script:Text.Contains('Brave Nightly çalışıyor; kapatmadan önce kapatma istemi sorulacak ve sonrasında yeniden açılacak.') | Should -BeTrue
+        $script:Text.Contains('Auto mode accepted the close prompt for this run.') | Should -BeTrue
+        $script:Text.Contains('Otomatik kip bu çalışma için kapatma istemini kabul etti.') | Should -BeTrue
+    }
+
+    It 'Does not repeat the startup announcement or reread the preference at the consent gate' {
+        $script:NightlyAutoModeStartup = $true
+        Mock Get-NightlyAutoModePreference { throw 'The startup result must be reused.' }
+        Mock Write-NightlyAutoModeAnnouncement { throw 'The announcement must not repeat.' }
+
+        $script:StartupConsentAnswer = $null
+        $null = & { $script:StartupConsentAnswer = Read-NightlyAutoModeConsent } 6>&1
+
+        $script:StartupConsentAnswer | Should -BeTrue
+        $script:NightlyAutoMode | Should -BeTrue
+        $script:NightlyAutoModeStartup | Should -BeFalse
+        Should -Invoke Get-NightlyAutoModePreference -Times 0 -Exactly
+        Should -Invoke Read-NightlyKey -Times 0 -Exactly
+        Should -Invoke Save-NightlyAutoModePreference -Times 0 -Exactly
+    }
+
+    It 'Announces saved Auto mode when the consent gate resolves it without startup' {
+        Mock Get-NightlyAutoModePreference { return $true }
+        Mock Write-Log { param([string]$Message, [string]$Level = 'INFO') Write-Host ($Level + ': ' + $Message) }
+
+        $script:LateAnnouncementAnswer = $null
+        $output = & { $script:LateAnnouncementAnswer = Read-NightlyAutoModeConsent } 6>&1
+        $text = (@($output | ForEach-Object { $_.ToString() }) -join "`n")
+
+        $script:LateAnnouncementAnswer | Should -BeTrue
+        $script:NightlyAutoMode | Should -BeTrue
+        $text.Contains('Auto mode is enabled by the saved preference in Scripts\Config.ini; every later question in this run uses its default answer (Yes).') | Should -BeTrue
+        $text.Contains('To change it, set BraveAutoMode=No in Scripts\Config.ini.') | Should -BeTrue
+        Should -Invoke Read-NightlyKey -Times 0 -Exactly
+        Should -Invoke Save-NightlyAutoModePreference -Times 0 -Exactly
     }
 }
 

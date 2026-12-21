@@ -193,12 +193,19 @@ no automatic update; a run starts only when the user runs the launcher.
    rejected explicitly with exit `4`; silent setups are never downloaded or
    run because they can bypass the interactive consent, and the plan and log
    both state that only the full interactive installer is used.
-   **Auto mode choice**: after the release lookup, only outside `-Check`, and
-   before the download, the tool checks `BraveAutoMode` in `Scripts/Config.ini`.
-   `Yes` enables Auto mode without asking; `No` keeps the per-run question; an
-   absent, empty, or unrecognized value gets one permanent bilingual offer
-   whose answer is saved with a comment naming this script (a failed save logs
-   that the answer applies to this run only). Auto mode answers every later
+   **Auto mode choice**: at the start of a real update run (outside `-Check`
+   and in an interactive session) the tool resolves `BraveAutoMode` in
+   `Scripts/Config.ini` so the mode line, startup announcement, and stage
+   headings show the mode before the first stage. An active saved preference is
+   announced before `[1/5]` with a short hint to set `BraveAutoMode=No` in
+   `Scripts/Config.ini`, the mode line reads `Update (Auto mode)`, and every
+   stage heading carries `(Auto mode)`; the running-browser notice reflects Auto
+   mode or the close prompt accordingly. After the release lookup and before the
+   download, only outside `-Check`, the consent gate uses that resolved result:
+   an active `Yes` is reused without reading the preference again; `No` keeps
+   the per-run question; an absent, empty, or unrecognized value gets one
+   permanent bilingual offer whose answer is saved with a comment naming this
+   script (a failed save logs that the answer applies to this run only). Auto mode answers every later
    consent prompt in the run with its default (Enter = Yes: installation,
    closing Nightly, and continuing without a backup) and logs each automatic
    acceptance; the full profile backup is the one exception and is always
@@ -350,8 +357,8 @@ under `Logs/Brave-Internal-Nightly-Updater/` with an `index.txt` ledger; the
 launcher passes `-LogPath`, and the engine appends every line as it prints it.
 A log folder that cannot be created fails the run instead of falling back to
 `%TEMP%`. `-Check` performs steps 1–3 and the release lookup, prints the plan,
-and exits without downloading, checking a signature, installing or asking the
-Auto mode question.
+and exits without downloading, checking a signature, installing, resolving the
+Auto mode preference or asking the Auto mode question.
 Network activity: `versions.brave.com`, `api.github.com`, the GitHub release
 download, and the two Brave thumbprint files; no token and no upload.
 
@@ -567,23 +574,29 @@ başlar.
    etkileşimli onayı atlayabildiği için sessiz kurulumlar asla indirilmez veya
    çalıştırılmaz, plan ve günlük yalnızca tam etkileşimli paketin
    kullanıldığını yazar.
-   **Otomatik kip seçimi**: sürüm bulma sorgusundan sonra, yalnızca `-Check`
-   dışında ve indirmeden önce araç `Scripts/Config.ini` içindeki
-   `BraveAutoMode` değerini denetler. `Yes` Otomatik kipi sormadan
-   etkinleştirir; `No` koşu başına soruyu korur; değer yoksa, boşsa ya da
-   tanınmıyorsa bu betiği adlandıran bir yorumla cevabı kaydedilen iki dilli
-   tek bir kalıcı teklif alır (kayıt başarısız olursa günlük, cevabın yalnızca
-   bu koşu için geçerli olduğunu yazar). Otomatik kip, koşudaki sonraki tüm
-   onay istemlerini varsayılanıyla (Enter = Evet: kurulum, Nightly'yi kapatma
-   ve yedeksiz devam etme) cevaplar ve her otomatik kabulü günlüğe yazar; tek
-   istisna tam profil yedeğidir ve Otomatik kipte her zaman atlanır, böylece
-   yalnızca kritik profil dosyaları kaydedilir. Reddetme sonraki her istemi
-   ayrı tutar; kalıcı teklifin reddedilmesi o koşu için koşu başına soruyu da
-   atlar. Otomatik kip bir Windows yönetici (UAC) istemini cevaplayamaz;
-   kurulum programı kurulum sırasında bir tane gösterirse kullanıcının onayı
-   kendisinin vermesi gerekir. Otomatik kip sürüm, karma, imza veya süreç
-   denetimini asla atlamaz; etkileşimsiz oturum, onay alınamadığı için tercih
-   okunmadan veya kaydedilmeden `2` ile iptal eder.
+   **Otomatik kip seçimi**: gerçek bir güncelleme koşusunun başında (`-Check`
+   dışında ve etkileşimli oturumda) araç, mod satırı, açılış bildirimi ve aşama
+   başlıkları ilk aşamadan önce kipi gösterebilsin diye `Scripts/Config.ini`
+   içindeki `BraveAutoMode` değerini çözer. Etkin kayıtlı tercih `[1/5]`
+   aşamasından önce kısa bir `BraveAutoMode=No` ipucuyla birlikte bildirilir,
+   mod satırı `Güncelleme (Otomatik kip)` olur ve her aşama başlığı
+   `(Otomatik kip)` taşır; tarayıcı çalışıyor bildirimi duruma göre Otomatik
+   kipi ya da kapatma istemini yansıtır. Sürüm bulma sorgusundan sonra ve
+   indirmeden önce, yalnızca `-Check` dışında, onay kapısı bu çözülmüş sonucu
+   kullanır: etkin `Yes` tercih yeniden okunmadan korunur; `No` koşu başına
+   soruyu korur; değer yoksa, boşsa ya da tanınmıyorsa bu betiği adlandıran bir
+   yorumla cevabı kaydedilen iki dilli tek bir kalıcı teklif alır (kayıt
+   başarısız olursa günlük, cevabın yalnızca bu koşu için geçerli olduğunu
+   yazar). Otomatik kip, koşudaki sonraki tüm onay istemlerini varsayılanıyla
+   (Enter = Evet: kurulum, Nightly'yi kapatma ve yedeksiz devam etme) cevaplar ve
+   her otomatik kabulü günlüğe yazar; tek istisna tam profil yedeğidir ve
+   Otomatik kipte her zaman atlanır, böylece yalnızca kritik profil dosyaları
+   kaydedilir. Reddetme sonraki her istemi ayrı tutar; kalıcı teklifin
+   reddedilmesi o koşu için koşu başına soruyu da atlar. Otomatik kip bir Windows
+   yönetici (UAC) istemini cevaplayamaz; kurulum programı kurulum sırasında bir
+   tane gösterirse kullanıcının onayı kendisinin vermesi gerekir. Otomatik kip
+   sürüm, karma, imza veya süreç denetimini asla atlamaz; etkileşimsiz oturum,
+   onay alınamadığı için tercih okunmadan veya kaydedilmeden `2` ile iptal eder.
 5. **Bütünlük**: varlığın API `digest` değeri varsa `sha256:<64 hex>` olmalıdır.
    Bir `.sha256` yan dosyası yayımlandıysa aynı kurulum paketini adlandırmalı
    ve aynı karmayı taşımalıdır; en az bir karma kaynağı zorunludur. İndirme
@@ -718,7 +731,8 @@ Günlükler
 başlatıcı `-LogPath` iletir ve motor her satırı bastığı anda ekler. Günlük
 klasörü açılamazsa koşu `%TEMP%` yedeğine düşmek yerine başarısız olur.
 `-Check` 1–3. adımları ve sürüm bulmayı çalıştırır, planı yazar; indirme,
-imza denetimi veya kurulum yapmadan ve Otomatik kip sorusunu sormadan çıkar.
+imza denetimi veya kurulum yapmadan, Otomatik kip tercihini okumadan ve Otomatik
+kip sorusunu sormadan çıkar.
 Ağ etkinliği: `versions.brave.com`, `api.github.com`, GitHub sürüm indirmesi
 ve iki Brave parmak izi dosyası; belirteç yok ve yükleme yok.
 
