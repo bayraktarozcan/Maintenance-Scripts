@@ -1,6 +1,17 @@
 @echo off
 chcp 65001 >nul 2>&1
 setlocal EnableExtensions
+set "SCRIPTNAME=WinGet-Upgrade"
+set "LOGROOT=Logs"
+set "INDEXNAME=index.txt"
+set "TSFORMAT=yyyyMMdd_HHmmss"
+set "OUTNAME=wug_out.tmp"
+set "WINGET=winget"
+set "UPGRADE_ARGS=--all --include-unknown --accept-source-agreements --accept-package-agreements"
+set "PIN_ARGS=--exact --blocking"
+set "ICUE_FAMILY=Corsair.iCUE"
+set "ICUE_PINNED=%ICUE_FAMILY%.5"
+set "ICUE_OTHER_MAJORS=3 4 6 7 8 9"
 set "EXITCODE=0"
 set "PSEXE=powershell"
 set "PW7=%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe"
@@ -20,18 +31,18 @@ set /p PROJLANG=<"%LANGFILE%"
 del "%LANGFILE%" >nul 2>&1
 if /i not "%PROJLANG%"=="TR" set "PROJLANG=EN"
 set "TSFILE=%TEMP%\ts_%RANDOM%.txt"
-"%PSEXE%" -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss" > "%TSFILE%"
+"%PSEXE%" -NoProfile -Command "Get-Date -Format %TSFORMAT%" > "%TSFILE%"
 set /p TS=<"%TSFILE%"
 del "%TSFILE%" >nul 2>&1
 if not defined TS set "TS=notime"
-for %%I in ("%~dp0..\Logs\WinGet-Upgrade") do set "LOGDIR=%%~fI"
+for %%I in ("%~dp0..\%LOGROOT%\%SCRIPTNAME%") do set "LOGDIR=%%~fI"
 if not exist "%LOGDIR%" mkdir "%LOGDIR%" >nul 2>&1
-if not exist "%LOGDIR%" set "LOGDIR=%TEMP%\WinGet-Upgrade"
+if not exist "%LOGDIR%" set "LOGDIR=%TEMP%\%SCRIPTNAME%"
 if not exist "%LOGDIR%" mkdir "%LOGDIR%" >nul 2>&1
-set "LOG=%LOGDIR%\WinGet-Upgrade_%TS%.txt"
+set "LOG=%LOGDIR%\%SCRIPTNAME%_%TS%.txt"
 "%PSEXE%" -NoProfile -Command "[System.IO.File]::WriteAllBytes($env:LOG, @(0xEF,0xBB,0xBF))" >nul 2>&1
-set "INDEX=%LOGDIR%\index.txt"
-if not exist "%INDEX%" >>"%INDEX%" echo Script: WinGet-Upgrade - Dir: %LOGDIR% - Created: %TS%
+set "INDEX=%LOGDIR%\%INDEXNAME%"
+if not exist "%INDEX%" >>"%INDEX%" echo Script: %SCRIPTNAME% - Dir: %LOGDIR% - Created: %TS%
 >>"%INDEX%" echo %TS% %LOG%
 rem Visible text: English first; the Turkish line applies when PROJLANG=TR.
 set "MSG_INDEX=Index:"
@@ -60,14 +71,14 @@ echo %MSG_INDEX% %INDEX%
 >>"%LOG%" echo %MSG_INDEX% %INDEX%
 echo %MSG_LANGHINT%
 >>"%LOG%" echo %MSG_LANGHINT%
-set "OUT=%TEMP%\wug_out.tmp"
+set "OUT=%TEMP%\%OUTNAME%"
 echo.
 echo. >> "%LOG%"
-echo ^> (1/2) winget source update
->>"%LOG%" echo ^> (1/2) winget source update
+echo ^> (1/2) %WINGET% source update
+>>"%LOG%" echo ^> (1/2) %WINGET% source update
 echo %MSG_SOURCE%
 >>"%LOG%" echo %MSG_SOURCE%
-winget source update > "%OUT%" 2>&1
+%WINGET% source update > "%OUT%" 2>&1
 set "S1_RC=%ERRORLEVEL%"
 if not "%S1_RC%"=="0" set "EXITCODE=1"
 type "%OUT%"
@@ -84,19 +95,19 @@ rem only works for installed packages and exits 0 when the pin already
 rem exists, so ensure every plausible family Id here: the installed .5 stays
 rem visible in the log, the absent or future Ids are pinned silently and a
 rem manually installed future major is blocked before --all can attempt it.
-echo ^> winget pin add Corsair.iCUE.* --blocking (exempt: installer crash 0xC000041D)
->>"%LOG%" echo ^> winget pin add Corsair.iCUE.* --blocking (exempt: installer crash 0xC000041D)
-winget pin add --id Corsair.iCUE.5 --exact --blocking > "%OUT%" 2>&1
+echo ^> %WINGET% pin add %ICUE_FAMILY%.* --blocking (exempt: installer crash 0xC000041D)
+>>"%LOG%" echo ^> %WINGET% pin add %ICUE_FAMILY%.* --blocking (exempt: installer crash 0xC000041D)
+%WINGET% pin add --id %ICUE_PINNED% %PIN_ARGS% > "%OUT%" 2>&1
 type "%OUT%"
 type "%OUT%" >> "%LOG%" 2>&1
-for %%V in (3 4 6 7 8 9) do winget pin add --id Corsair.iCUE.%%V --exact --blocking >nul 2>&1
+for %%V in (%ICUE_OTHER_MAJORS%) do %WINGET% pin add --id %ICUE_FAMILY%.%%V %PIN_ARGS% >nul 2>&1
 echo.
 echo. >> "%LOG%"
-echo ^> (2/2) winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements
->>"%LOG%" echo ^> (2/2) winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements
+echo ^> (2/2) %WINGET% upgrade %UPGRADE_ARGS%
+>>"%LOG%" echo ^> (2/2) %WINGET% upgrade %UPGRADE_ARGS%
 echo %MSG_CHECK%
 >>"%LOG%" echo %MSG_CHECK%
-winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements > "%OUT%" 2>&1
+%WINGET% upgrade %UPGRADE_ARGS% > "%OUT%" 2>&1
 set "S2_RC=%ERRORLEVEL%"
 if not "%S2_RC%"=="0" set "EXITCODE=1"
 type "%OUT%"

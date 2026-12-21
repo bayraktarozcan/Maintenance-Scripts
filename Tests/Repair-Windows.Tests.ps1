@@ -9,32 +9,37 @@ BeforeAll {
 
 Describe 'Repair-Windows logging' {
     It 'keeps the nine maintenance commands in their original order' {
+        $script:Lines | Should -Contain 'set "DISM_CMD=DISM"'
+        $script:Lines | Should -Contain 'set "NET_CMD=net"'
+        $script:Lines | Should -Contain 'set "SFC_CMD=sfc"'
+        $script:Lines | Should -Contain 'set "SVC_WUA=wuauserv"'
+        $script:Lines | Should -Contain 'set "SVC_BITS=bits"'
         $expected = @(
-            'DISM /Online /Cleanup-Image /CheckHealth > "%OUT%" 2>&1',
-            'DISM /Online /Cleanup-Image /ScanHealth > "%OUT%" 2>&1',
-            'net start wuauserv > "%OUT%" 2>&1',
-            'net start bits > "%OUT%" 2>&1',
-            'DISM /Online /Cleanup-Image /RestoreHealth > "%OUT%" 2>&1',
-            'DISM /Online /Cleanup-Image /AnalyzeComponentStore > "%OUT%" 2>&1',
-            'DISM /Online /Cleanup-Image /StartComponentCleanup%CLEANUP_SUFFIX% > "%OUT%" 2>&1',
-            'sfc /scannow > "%OUT%" 2>&1',
-            'DISM /Online /Cleanup-Image /AnalyzeComponentStore > "%OUT%" 2>&1'
+            '%DISM_CMD% /Online /Cleanup-Image /CheckHealth > "%OUT%" 2>&1',
+            '%DISM_CMD% /Online /Cleanup-Image /ScanHealth > "%OUT%" 2>&1',
+            '%NET_CMD% start %SVC_WUA% > "%OUT%" 2>&1',
+            '%NET_CMD% start %SVC_BITS% > "%OUT%" 2>&1',
+            '%DISM_CMD% /Online /Cleanup-Image /RestoreHealth > "%OUT%" 2>&1',
+            '%DISM_CMD% /Online /Cleanup-Image /AnalyzeComponentStore > "%OUT%" 2>&1',
+            '%DISM_CMD% /Online /Cleanup-Image /StartComponentCleanup%CLEANUP_SUFFIX% > "%OUT%" 2>&1',
+            '%SFC_CMD% /scannow > "%OUT%" 2>&1',
+            '%DISM_CMD% /Online /Cleanup-Image /AnalyzeComponentStore > "%OUT%" 2>&1'
         )
-        $actual = @($script:Lines | Where-Object { $_ -match '^(DISM|net start|sfc) ' })
+        $actual = @($script:Lines | Where-Object { $_ -match '^(%DISM_CMD%|%NET_CMD% start|%SFC_CMD%) ' })
         $actual | Should -Be $expected
     }
 
     It 'captures the exit code immediately after each stage command' {
         $stageCommands = @(
-            'DISM /Online /Cleanup-Image /CheckHealth > "%OUT%" 2>&1',
-            'DISM /Online /Cleanup-Image /ScanHealth > "%OUT%" 2>&1',
-            'net start wuauserv > "%OUT%" 2>&1',
-            'net start bits > "%OUT%" 2>&1',
-            'DISM /Online /Cleanup-Image /RestoreHealth > "%OUT%" 2>&1',
-            'DISM /Online /Cleanup-Image /AnalyzeComponentStore > "%OUT%" 2>&1',
-            'DISM /Online /Cleanup-Image /StartComponentCleanup%CLEANUP_SUFFIX% > "%OUT%" 2>&1',
-            'sfc /scannow > "%OUT%" 2>&1',
-            'DISM /Online /Cleanup-Image /AnalyzeComponentStore > "%OUT%" 2>&1'
+            '%DISM_CMD% /Online /Cleanup-Image /CheckHealth > "%OUT%" 2>&1',
+            '%DISM_CMD% /Online /Cleanup-Image /ScanHealth > "%OUT%" 2>&1',
+            '%NET_CMD% start %SVC_WUA% > "%OUT%" 2>&1',
+            '%NET_CMD% start %SVC_BITS% > "%OUT%" 2>&1',
+            '%DISM_CMD% /Online /Cleanup-Image /RestoreHealth > "%OUT%" 2>&1',
+            '%DISM_CMD% /Online /Cleanup-Image /AnalyzeComponentStore > "%OUT%" 2>&1',
+            '%DISM_CMD% /Online /Cleanup-Image /StartComponentCleanup%CLEANUP_SUFFIX% > "%OUT%" 2>&1',
+            '%SFC_CMD% /scannow > "%OUT%" 2>&1',
+            '%DISM_CMD% /Online /Cleanup-Image /AnalyzeComponentStore > "%OUT%" 2>&1'
         )
         $found = 0
         for ($i = 0; $i -lt $script:Lines.Count; $i++) {
@@ -55,8 +60,11 @@ Describe 'Repair-Windows logging' {
         }
         $script:Text | Should -Match ([regex]::Escape('set "MSG_ELAPSED=elapsed"'))
         $script:Text | Should -Match ([regex]::Escape('set "MSG_ELAPSED=süre"'))
-        $script:Text | Should -Match ([regex]::Escape("ToString('yyyy-MM-dd HH:mm:ss.fff')"))
-        $script:Text | Should -Match ([regex]::Escape("CreateCustomTimeZone('Europe/Istanbul'"))
+        $script:Text | Should -Match ([regex]::Escape("ToString(`$env:HUMAN_FORMAT)"))
+        $script:Text | Should -Match ([regex]::Escape('set "HUMAN_FORMAT=yyyy-MM-dd HH:mm:ss.fff"'))
+        $script:Text | Should -Match ([regex]::Escape('CreateCustomTimeZone($env:TIMER_TZ'))
+        $script:Text | Should -Match ([regex]::Escape('set "TIMER_TZ=Europe/Istanbul"'))
+        $script:Text | Should -Match ([regex]::Escape('set "TIMER_UTC_OFFSET_HOURS=3"'))
         $script:Text | Should -Match ([regex]::Escape('$env:RW_END_CLOCK'))
     }
 
@@ -79,8 +87,8 @@ Describe 'Repair-Windows logging' {
 
 Describe 'Repair-Windows exit-code classification' {
     It 'treats net start code 2 as already running only when the service state is running' {
-        $script:Text | Should -Match ([regex]::Escape('call :NetState wuauserv'))
-        $script:Text | Should -Match ([regex]::Escape('call :NetState bits'))
+        $script:Text | Should -Match ([regex]::Escape('call :NetState %SVC_WUA%'))
+        $script:Text | Should -Match ([regex]::Escape('call :NetState %SVC_BITS%'))
         $script:Text | Should -Match ([regex]::Escape('sc query "%~1" >nul 2>&1'))
         $script:Text | Should -Match ([regex]::Escape('if "%SVC_RC%"=="1060" set "SVC_STATE=MISSING"'))
         $script:Text | Should -Match ([regex]::Escape('for /f "tokens=3" %%A in (''sc query "%~1" 2^>nul ^| findstr /r /c:"STATE"'') do set "SVC_STATE=%%A"'))
@@ -93,8 +101,8 @@ Describe 'Repair-Windows exit-code classification' {
     It 'passes the observed service state to the summary' {
         $script:Text | Should -Match ([regex]::Escape('set "S3_STATE=%SVC_STATE%"'))
         $script:Text | Should -Match ([regex]::Escape('set "S4_STATE=%SVC_STATE%"'))
-        $script:Text | Should -Match ([regex]::Escape('call :SummaryLine 3 "net start wuauserv" "%S3_MS%" "%S3_RC%" NET "%S3_STATE%"'))
-        $script:Text | Should -Match ([regex]::Escape('call :SummaryLine 4 "net start bits" "%S4_MS%" "%S4_RC%" NET "%S4_STATE%"'))
+        $script:Text | Should -Match ([regex]::Escape('call :SummaryLine 3 "%NET_CMD% start %SVC_WUA%" "%S3_MS%" "%S3_RC%" NET "%S3_STATE%"'))
+        $script:Text | Should -Match ([regex]::Escape('call :SummaryLine 4 "%NET_CMD% start %SVC_BITS%" "%S4_MS%" "%S4_RC%" NET "%S4_STATE%"'))
         $script:Text | Should -Match ([regex]::Escape('set "DETAIL=%~6"'))
     }
 
@@ -120,7 +128,8 @@ Describe 'Repair-Windows exit-code classification' {
     }
 
     It 'uses a unique temporary file for stage output' {
-        $script:Text | Should -Match ([regex]::Escape('set "OUT=%TEMP%\rw_sc_%RANDOM%_%RANDOM%.tmp"'))
+        $script:Text | Should -Match ([regex]::Escape('set "OUT_PREFIX=rw_sc_"'))
+        $script:Text | Should -Match ([regex]::Escape('set "OUT=%TEMP%\%OUT_PREFIX%%RANDOM%_%RANDOM%.tmp"'))
     }
 
     It 'appends SFC output as UTF-8 instead of raw UTF-16 bytes' {
@@ -180,7 +189,7 @@ Describe 'Repair-Windows cleanup mode selection' {
     }
 
     It 'keeps ResetBase opt-in only through the selected suffix' {
-        $command = @($script:Lines | Where-Object { $_ -like 'DISM /Online /Cleanup-Image /StartComponentCleanup*' })
+        $command = @($script:Lines | Where-Object { $_ -like '%DISM_CMD% /Online /Cleanup-Image /StartComponentCleanup*' })
         $command.Count | Should -Be 1
         $command[0] | Should -Not -Match '/ResetBase'
         $script:Lines | Should -Contain 'set "CLEANUP_SUFFIX= /ResetBase"'

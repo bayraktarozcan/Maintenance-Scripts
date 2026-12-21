@@ -1,6 +1,20 @@
 @echo off
 chcp 65001 >nul 2>&1
 setlocal EnableExtensions
+set "SCRIPTNAME=Repair-Windows"
+set "LOGROOT=Logs"
+set "INDEXNAME=index.txt"
+set "TSFORMAT=yyyyMMdd_HHmmss"
+set "DISM_CMD=DISM"
+set "SFC_CMD=sfc"
+set "NET_CMD=net"
+set "SVC_WUA=wuauserv"
+set "SVC_BITS=bits"
+set "TIMER_TZ=Europe/Istanbul"
+set "TIMER_UTC_OFFSET_HOURS=3"
+set "HUMAN_FORMAT=yyyy-MM-dd HH:mm:ss.fff"
+set "OUT_PREFIX=rw_sc_"
+set "TIMER_PREFIX=rw_"
 set "PSEXE=powershell"
 set "PW7=%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe"
 if not exist "%PW7%" set "PW7="
@@ -20,24 +34,24 @@ del "%LANGFILE%" >nul 2>&1
 if /i not "%PROJLANG%"=="TR" set "PROJLANG=EN"
 call :SetMessages
 set "TSFILE=%TEMP%\ts_%RANDOM%.txt"
-"%PSEXE%" -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss" > "%TSFILE%"
+"%PSEXE%" -NoProfile -Command "Get-Date -Format %TSFORMAT%" > "%TSFILE%"
 set /p TS=<"%TSFILE%"
 del "%TSFILE%" >nul 2>&1
 if not defined TS set "TS=notime"
-for %%I in ("%~dp0..\Logs\Repair-Windows") do set "LOGDIR=%%~fI"
+for %%I in ("%~dp0..\%LOGROOT%\%SCRIPTNAME%") do set "LOGDIR=%%~fI"
 if not exist "%LOGDIR%" mkdir "%LOGDIR%" >nul 2>&1
-if not exist "%LOGDIR%" set "LOGDIR=%TEMP%\Repair-Windows"
+if not exist "%LOGDIR%" set "LOGDIR=%TEMP%\%SCRIPTNAME%"
 if not exist "%LOGDIR%" mkdir "%LOGDIR%" >nul 2>&1
-set "LOG=%LOGDIR%\Repair-Windows_%TS%.txt"
+set "LOG=%LOGDIR%\%SCRIPTNAME%_%TS%.txt"
 "%PSEXE%" -NoProfile -Command "[System.IO.File]::WriteAllBytes($env:LOG, @(0xEF,0xBB,0xBF))" >nul 2>&1
-set "INDEX=%LOGDIR%\index.txt"
-if not exist "%INDEX%" >>"%INDEX%" echo Script: Repair-Windows - Dir: %LOGDIR% - Created: %TS%
+set "INDEX=%LOGDIR%\%INDEXNAME%"
+if not exist "%INDEX%" >>"%INDEX%" echo Script: %SCRIPTNAME% - Dir: %LOGDIR% - Created: %TS%
 >>"%INDEX%" echo %TS% %LOG%
 echo %MSG_INDEX% %INDEX%
 >>"%LOG%" echo %MSG_INDEX% %INDEX%
 echo %MSG_LANGHINT%
 >>"%LOG%" echo %MSG_LANGHINT%
-set "OUT=%TEMP%\rw_sc_%RANDOM%_%RANDOM%.tmp"
+set "OUT=%TEMP%\%OUT_PREFIX%%RANDOM%_%RANDOM%.tmp"
 set /a FAILCOUNT=0
 set /a REVIEWCOUNT=0
 set /a MISSINGCOUNT=0
@@ -66,9 +80,9 @@ call :StartTimer TOTAL_START
 echo.
 echo. >> "%LOG%"
 call :StartTimer S1_START
-echo ^> [%START_HUMAN%] (1/9) DISM /Online /Cleanup-Image /CheckHealth
->>"%LOG%" echo ^> [%START_HUMAN%] (1/9) DISM /Online /Cleanup-Image /CheckHealth
-DISM /Online /Cleanup-Image /CheckHealth > "%OUT%" 2>&1
+echo ^> [%START_HUMAN%] (1/9) %DISM_CMD% /Online /Cleanup-Image /CheckHealth
+>>"%LOG%" echo ^> [%START_HUMAN%] (1/9) %DISM_CMD% /Online /Cleanup-Image /CheckHealth
+%DISM_CMD% /Online /Cleanup-Image /CheckHealth > "%OUT%" 2>&1
 set "S1_RC=%ERRORLEVEL%"
 call :StopTimer "%S1_START%" S1_MS "%TIME%"
 del "%S1_START%" >nul 2>&1
@@ -82,9 +96,9 @@ echo. >> "%LOG%"
 echo.
 echo. >> "%LOG%"
 call :StartTimer S2_START
-echo ^> [%START_HUMAN%] (2/9) DISM /Online /Cleanup-Image /ScanHealth
->>"%LOG%" echo ^> [%START_HUMAN%] (2/9) DISM /Online /Cleanup-Image /ScanHealth
-DISM /Online /Cleanup-Image /ScanHealth > "%OUT%" 2>&1
+echo ^> [%START_HUMAN%] (2/9) %DISM_CMD% /Online /Cleanup-Image /ScanHealth
+>>"%LOG%" echo ^> [%START_HUMAN%] (2/9) %DISM_CMD% /Online /Cleanup-Image /ScanHealth
+%DISM_CMD% /Online /Cleanup-Image /ScanHealth > "%OUT%" 2>&1
 set "S2_RC=%ERRORLEVEL%"
 call :StopTimer "%S2_START%" S2_MS "%TIME%"
 del "%S2_START%" >nul 2>&1
@@ -98,13 +112,13 @@ echo. >> "%LOG%"
 echo.
 echo. >> "%LOG%"
 call :StartTimer S3_START
-echo ^> [%START_HUMAN%] (3/9) net start wuauserv
->>"%LOG%" echo ^> [%START_HUMAN%] (3/9) net start wuauserv
-net start wuauserv > "%OUT%" 2>&1
+echo ^> [%START_HUMAN%] (3/9) %NET_CMD% start %SVC_WUA%
+>>"%LOG%" echo ^> [%START_HUMAN%] (3/9) %NET_CMD% start %SVC_WUA%
+%NET_CMD% start %SVC_WUA% > "%OUT%" 2>&1
 set "S3_RC=%ERRORLEVEL%"
 call :StopTimer "%S3_START%" S3_MS "%TIME%"
 del "%S3_START%" >nul 2>&1
-call :NetState wuauserv
+call :NetState %SVC_WUA%
 set "S3_STATE=%SVC_STATE%"
 type "%OUT%"
 type "%OUT%" >> "%LOG%" 2>&1
@@ -118,13 +132,13 @@ echo. >> "%LOG%"
 echo.
 echo. >> "%LOG%"
 call :StartTimer S4_START
-echo ^> [%START_HUMAN%] (4/9) net start bits
->>"%LOG%" echo ^> [%START_HUMAN%] (4/9) net start bits
-net start bits > "%OUT%" 2>&1
+echo ^> [%START_HUMAN%] (4/9) %NET_CMD% start %SVC_BITS%
+>>"%LOG%" echo ^> [%START_HUMAN%] (4/9) %NET_CMD% start %SVC_BITS%
+%NET_CMD% start %SVC_BITS% > "%OUT%" 2>&1
 set "S4_RC=%ERRORLEVEL%"
 call :StopTimer "%S4_START%" S4_MS "%TIME%"
 del "%S4_START%" >nul 2>&1
-call :NetState bits
+call :NetState %SVC_BITS%
 set "S4_STATE=%SVC_STATE%"
 type "%OUT%"
 type "%OUT%" >> "%LOG%" 2>&1
@@ -138,9 +152,9 @@ echo. >> "%LOG%"
 echo.
 echo. >> "%LOG%"
 call :StartTimer S5_START
-echo ^> [%START_HUMAN%] (5/9) DISM /Online /Cleanup-Image /RestoreHealth
->>"%LOG%" echo ^> [%START_HUMAN%] (5/9) DISM /Online /Cleanup-Image /RestoreHealth
-DISM /Online /Cleanup-Image /RestoreHealth > "%OUT%" 2>&1
+echo ^> [%START_HUMAN%] (5/9) %DISM_CMD% /Online /Cleanup-Image /RestoreHealth
+>>"%LOG%" echo ^> [%START_HUMAN%] (5/9) %DISM_CMD% /Online /Cleanup-Image /RestoreHealth
+%DISM_CMD% /Online /Cleanup-Image /RestoreHealth > "%OUT%" 2>&1
 set "S5_RC=%ERRORLEVEL%"
 call :StopTimer "%S5_START%" S5_MS "%TIME%"
 del "%S5_START%" >nul 2>&1
@@ -154,9 +168,9 @@ echo. >> "%LOG%"
 echo.
 echo. >> "%LOG%"
 call :StartTimer S6_START
-echo ^> [%START_HUMAN%] (6/9) DISM /Online /Cleanup-Image /AnalyzeComponentStore
->>"%LOG%" echo ^> [%START_HUMAN%] (6/9) DISM /Online /Cleanup-Image /AnalyzeComponentStore
-DISM /Online /Cleanup-Image /AnalyzeComponentStore > "%OUT%" 2>&1
+echo ^> [%START_HUMAN%] (6/9) %DISM_CMD% /Online /Cleanup-Image /AnalyzeComponentStore
+>>"%LOG%" echo ^> [%START_HUMAN%] (6/9) %DISM_CMD% /Online /Cleanup-Image /AnalyzeComponentStore
+%DISM_CMD% /Online /Cleanup-Image /AnalyzeComponentStore > "%OUT%" 2>&1
 set "S6_RC=%ERRORLEVEL%"
 call :StopTimer "%S6_START%" S6_MS "%TIME%"
 del "%S6_START%" >nul 2>&1
@@ -174,9 +188,9 @@ echo. >> "%LOG%"
 echo.
 echo. >> "%LOG%"
 call :StartTimer S7_START
-echo ^> [%START_HUMAN%] (7/9) DISM /Online /Cleanup-Image /StartComponentCleanup%CLEANUP_SUFFIX%
->>"%LOG%" echo ^> [%START_HUMAN%] (7/9) DISM /Online /Cleanup-Image /StartComponentCleanup%CLEANUP_SUFFIX%
-DISM /Online /Cleanup-Image /StartComponentCleanup%CLEANUP_SUFFIX% > "%OUT%" 2>&1
+echo ^> [%START_HUMAN%] (7/9) %DISM_CMD% /Online /Cleanup-Image /StartComponentCleanup%CLEANUP_SUFFIX%
+>>"%LOG%" echo ^> [%START_HUMAN%] (7/9) %DISM_CMD% /Online /Cleanup-Image /StartComponentCleanup%CLEANUP_SUFFIX%
+%DISM_CMD% /Online /Cleanup-Image /StartComponentCleanup%CLEANUP_SUFFIX% > "%OUT%" 2>&1
 set "S7_RC=%ERRORLEVEL%"
 call :StopTimer "%S7_START%" S7_MS "%TIME%"
 del "%S7_START%" >nul 2>&1
@@ -190,9 +204,9 @@ echo. >> "%LOG%"
 echo.
 echo. >> "%LOG%"
 call :StartTimer S8_START
-echo ^> [%START_HUMAN%] (8/9) sfc /scannow
->>"%LOG%" echo ^> [%START_HUMAN%] (8/9) sfc /scannow
-sfc /scannow > "%OUT%" 2>&1
+echo ^> [%START_HUMAN%] (8/9) %SFC_CMD% /scannow
+>>"%LOG%" echo ^> [%START_HUMAN%] (8/9) %SFC_CMD% /scannow
+%SFC_CMD% /scannow > "%OUT%" 2>&1
 set "S8_RC=%ERRORLEVEL%"
 call :StopTimer "%S8_START%" S8_MS "%TIME%"
 del "%S8_START%" >nul 2>&1
@@ -206,9 +220,9 @@ echo. >> "%LOG%"
 echo.
 echo. >> "%LOG%"
 call :StartTimer S9_START
-echo ^> [%START_HUMAN%] (9/9) DISM /Online /Cleanup-Image /AnalyzeComponentStore
->>"%LOG%" echo ^> [%START_HUMAN%] (9/9) DISM /Online /Cleanup-Image /AnalyzeComponentStore
-DISM /Online /Cleanup-Image /AnalyzeComponentStore > "%OUT%" 2>&1
+echo ^> [%START_HUMAN%] (9/9) %DISM_CMD% /Online /Cleanup-Image /AnalyzeComponentStore
+>>"%LOG%" echo ^> [%START_HUMAN%] (9/9) %DISM_CMD% /Online /Cleanup-Image /AnalyzeComponentStore
+%DISM_CMD% /Online /Cleanup-Image /AnalyzeComponentStore > "%OUT%" 2>&1
 set "S9_RC=%ERRORLEVEL%"
 call :StopTimer "%S9_START%" S9_MS "%TIME%"
 del "%S9_START%" >nul 2>&1
@@ -231,12 +245,12 @@ echo ===== %MSG_SUMMARY% =====
 >>"%LOG%" echo ===== %MSG_SUMMARY% =====
 call :SummaryLine 1 "DISM /CheckHealth" "%S1_MS%" "%S1_RC%" DISM
 call :SummaryLine 2 "DISM /ScanHealth" "%S2_MS%" "%S2_RC%" DISM
-call :SummaryLine 3 "net start wuauserv" "%S3_MS%" "%S3_RC%" NET "%S3_STATE%"
-call :SummaryLine 4 "net start bits" "%S4_MS%" "%S4_RC%" NET "%S4_STATE%"
+call :SummaryLine 3 "%NET_CMD% start %SVC_WUA%" "%S3_MS%" "%S3_RC%" NET "%S3_STATE%"
+call :SummaryLine 4 "%NET_CMD% start %SVC_BITS%" "%S4_MS%" "%S4_RC%" NET "%S4_STATE%"
 call :SummaryLine 5 "DISM /RestoreHealth" "%S5_MS%" "%S5_RC%" DISM
 call :SummaryLine 6 "DISM /AnalyzeComponentStore" "%S6_MS%" "%S6_RC%" DISM "%S6_CLEANUP%"
 call :SummaryLine 7 "DISM /StartComponentCleanup%CLEANUP_SUFFIX%" "%S7_MS%" "%S7_RC%" DISM
-call :SummaryLine 8 "sfc /scannow" "%S8_MS%" "%S8_RC%" SFC
+call :SummaryLine 8 "%SFC_CMD% /scannow" "%S8_MS%" "%S8_RC%" SFC
 call :SummaryLine 9 "DISM /AnalyzeComponentStore" "%S9_MS%" "%S9_RC%" DISM "%S9_CLEANUP%"
 if not defined TOTAL_MS set "TOTAL_MS=NA"
 if "%TOTAL_MS%"=="NA" set /a MISSINGCOUNT+=1
@@ -269,13 +283,13 @@ echo.
 goto :End
 
 :StartTimer
-set "STARTFILE=%TEMP%\rw_start_%RANDOM%_%RANDOM%.tmp"
-set "HUMANFILE=%TEMP%\rw_human_%RANDOM%_%RANDOM%.tmp"
+set "STARTFILE=%TEMP%\%TIMER_PREFIX%start_%RANDOM%_%RANDOM%.tmp"
+set "HUMANFILE=%TEMP%\%TIMER_PREFIX%human_%RANDOM%_%RANDOM%.tmp"
 set "RW_START=%STARTFILE%"
 set "RW_HUMAN=%HUMANFILE%"
 del "%STARTFILE%" >nul 2>&1
 del "%HUMANFILE%" >nul 2>&1
-"%PSEXE%" -NoProfile -Command "$tz=[TimeZoneInfo]::CreateCustomTimeZone('Europe/Istanbul',[TimeSpan]::FromHours(3),'Europe/Istanbul','Europe/Istanbul'); $n=[DateTime]::UtcNow; $local=[TimeZoneInfo]::ConvertTimeFromUtc($n,$tz); [IO.File]::WriteAllText($env:RW_HUMAN,$local.ToString('yyyy-MM-dd HH:mm:ss.fff')); [IO.File]::WriteAllText($env:RW_START,[string]$n.Ticks)" >nul 2>&1
+"%PSEXE%" -NoProfile -Command "$tz=[TimeZoneInfo]::CreateCustomTimeZone($env:TIMER_TZ,[TimeSpan]::FromHours([int]$env:TIMER_UTC_OFFSET_HOURS),$env:TIMER_TZ,$env:TIMER_TZ); $n=[DateTime]::UtcNow; $local=[TimeZoneInfo]::ConvertTimeFromUtc($n,$tz); [IO.File]::WriteAllText($env:RW_HUMAN,$local.ToString($env:HUMAN_FORMAT)); [IO.File]::WriteAllText($env:RW_START,[string]$n.Ticks)" >nul 2>&1
 set "START_HUMAN="
 set /p START_HUMAN=<"%HUMANFILE%" 2>nul
 del "%HUMANFILE%" >nul 2>&1
@@ -286,13 +300,13 @@ exit /b 0
 :StopTimer
 set "RW_START=%~1"
 set "RW_END_CLOCK=%~3"
-set "HUMANFILE=%TEMP%\rw_human_%RANDOM%_%RANDOM%.tmp"
-set "ELAPSEDFILE=%TEMP%\rw_elapsed_%RANDOM%_%RANDOM%.tmp"
+set "HUMANFILE=%TEMP%\%TIMER_PREFIX%human_%RANDOM%_%RANDOM%.tmp"
+set "ELAPSEDFILE=%TEMP%\%TIMER_PREFIX%elapsed_%RANDOM%_%RANDOM%.tmp"
 set "RW_HUMAN=%HUMANFILE%"
 set "RW_ELAPSED=%ELAPSEDFILE%"
 del "%HUMANFILE%" >nul 2>&1
 del "%ELAPSEDFILE%" >nul 2>&1
-"%PSEXE%" -NoProfile -Command "try { $tz=[TimeZoneInfo]::CreateCustomTimeZone('Europe/Istanbul',[TimeSpan]::FromHours(3),'Europe/Istanbul','Europe/Istanbul'); $startTicks=[long]([IO.File]::ReadAllText($env:RW_START)); $startUtc=[DateTime]::new($startTicks,[DateTimeKind]::Utc); $startLocal=[TimeZoneInfo]::ConvertTimeFromUtc($startUtc,$tz); try { $endTime=[TimeSpan]::Parse($env:RW_END_CLOCK,[Globalization.CultureInfo]::CurrentCulture) } catch { $endTime=[DateTime]::Parse($env:RW_END_CLOCK,[Globalization.CultureInfo]::CurrentCulture).TimeOfDay }; $endLocal=$startLocal.Date.Add($endTime); if ($endLocal -lt $startLocal) { $endLocal=$endLocal.AddDays(1) }; $ms=[int64](($endLocal-$startLocal).TotalMilliseconds); [IO.File]::WriteAllText($env:RW_HUMAN,$endLocal.ToString('yyyy-MM-dd HH:mm:ss.fff')); [IO.File]::WriteAllText($env:RW_ELAPSED,[string]$ms) } catch { [IO.File]::WriteAllText($env:RW_HUMAN,$env:MSG_UNKNOWN); [IO.File]::WriteAllText($env:RW_ELAPSED,'NA') }" >nul 2>&1
+"%PSEXE%" -NoProfile -Command "try { $tz=[TimeZoneInfo]::CreateCustomTimeZone($env:TIMER_TZ,[TimeSpan]::FromHours([int]$env:TIMER_UTC_OFFSET_HOURS),$env:TIMER_TZ,$env:TIMER_TZ); $startTicks=[long]([IO.File]::ReadAllText($env:RW_START)); $startUtc=[DateTime]::new($startTicks,[DateTimeKind]::Utc); $startLocal=[TimeZoneInfo]::ConvertTimeFromUtc($startUtc,$tz); try { $endTime=[TimeSpan]::Parse($env:RW_END_CLOCK,[Globalization.CultureInfo]::CurrentCulture) } catch { $endTime=[DateTime]::Parse($env:RW_END_CLOCK,[Globalization.CultureInfo]::CurrentCulture).TimeOfDay }; $endLocal=$startLocal.Date.Add($endTime); if ($endLocal -lt $startLocal) { $endLocal=$endLocal.AddDays(1) }; $ms=[int64](($endLocal-$startLocal).TotalMilliseconds); [IO.File]::WriteAllText($env:RW_HUMAN,$endLocal.ToString($env:HUMAN_FORMAT)); [IO.File]::WriteAllText($env:RW_ELAPSED,[string]$ms) } catch { [IO.File]::WriteAllText($env:RW_HUMAN,$env:MSG_UNKNOWN); [IO.File]::WriteAllText($env:RW_ELAPSED,'NA') }" >nul 2>&1
 set "END_HUMAN="
 set /p END_HUMAN=<"%HUMANFILE%" 2>nul
 set "MS="
@@ -544,13 +558,13 @@ goto :ModeStandard
 :ModeStandard
 set "CLEANUP_MODE=standard"
 set "CLEANUP_SUFFIX="
-set "CLEANUP_DESC=DISM /Online /Cleanup-Image /StartComponentCleanup"
+set "CLEANUP_DESC=%DISM_CMD% /Online /Cleanup-Image /StartComponentCleanup"
 exit /b 0
 
 :ModeResetBase
 set "CLEANUP_MODE=resetbase"
 set "CLEANUP_SUFFIX= /ResetBase"
-set "CLEANUP_DESC=DISM /Online /Cleanup-Image /StartComponentCleanup /ResetBase"
+set "CLEANUP_DESC=%DISM_CMD% /Online /Cleanup-Image /StartComponentCleanup /ResetBase"
 exit /b 0
 
 :End

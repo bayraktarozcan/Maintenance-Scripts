@@ -1,6 +1,10 @@
 @echo off
 chcp 65001 >nul 2>&1
 setlocal EnableExtensions
+set "SCRIPTNAME=Clear-DnsClientCache"
+set "LOGROOT=Logs"
+set "INDEXNAME=index.txt"
+set "TSFORMAT=yyyyMMdd_HHmmss"
 set "EXITCODE=0"
 set "NOPAUSE="
 if /i "%~1"=="/nopause" set "NOPAUSE=1"
@@ -22,24 +26,24 @@ set /p PROJLANG=<"%LANGFILE%"
 del "%LANGFILE%" >nul 2>&1
 if /i not "%PROJLANG%"=="TR" set "PROJLANG=EN"
 set "TSFILE=%TEMP%\ts_%RANDOM%.txt"
-"%PSEXE%" -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss" > "%TSFILE%"
+"%PSEXE%" -NoProfile -Command "Get-Date -Format %TSFORMAT%" > "%TSFILE%"
 set /p TS=<"%TSFILE%"
 del "%TSFILE%" >nul 2>&1
 if not defined TS set "TS=notime"
-for %%I in ("%~dp0..\Logs\Clear-DnsClientCache") do set "LOGDIR=%%~fI"
+for %%I in ("%~dp0..\%LOGROOT%\%SCRIPTNAME%") do set "LOGDIR=%%~fI"
 if not exist "%LOGDIR%" mkdir "%LOGDIR%" >nul 2>&1
-if not exist "%LOGDIR%" set "LOGDIR=%TEMP%\Clear-DnsClientCache"
+if not exist "%LOGDIR%" set "LOGDIR=%TEMP%\%SCRIPTNAME%"
 if not exist "%LOGDIR%" mkdir "%LOGDIR%" >nul 2>&1
-set "LOG=%LOGDIR%\Clear-DnsClientCache_%TS%.txt"
+set "LOG=%LOGDIR%\%SCRIPTNAME%_%TS%.txt"
 "%PSEXE%" -NoProfile -Command "[System.IO.File]::WriteAllBytes($env:LOG, @(0xEF,0xBB,0xBF))" >nul 2>&1
-set "INDEX=%LOGDIR%\index.txt"
-if not exist "%INDEX%" >>"%INDEX%" echo Script: Clear-DnsClientCache - Dir: %LOGDIR% - Created: %TS%
+set "INDEX=%LOGDIR%\%INDEXNAME%"
+if not exist "%INDEX%" >>"%INDEX%" echo Script: %SCRIPTNAME% - Dir: %LOGDIR% - Created: %TS%
 >>"%INDEX%" echo %TS% %LOG%
 rem Visible text: English first; the Turkish line applies when PROJLANG=TR.
 set "MSG_INDEX=Index:"
 if /i "%PROJLANG%"=="TR" set "MSG_INDEX=Dizin:"
-set "MSG_DONE=Clear-DnsClientCache step finished."
-if /i "%PROJLANG%"=="TR" set "MSG_DONE=Clear-DnsClientCache adımı tamamlandı."
+set "MSG_DONE=%SCRIPTNAME% step finished."
+if /i "%PROJLANG%"=="TR" set "MSG_DONE=%SCRIPTNAME% adımı tamamlandı."
 set "MSG_EXITCODE=Exit code:"
 if /i "%PROJLANG%"=="TR" set "MSG_EXITCODE=Çıkış kodu:"
 set "MSG_LOG=Log:"
@@ -53,8 +57,8 @@ echo %MSG_LANGHINT%
 set "OUT=%TEMP%\dns_out.tmp"
 echo.
 echo. >> "%LOG%"
-echo ^> Clear-DnsClientCache
->>"%LOG%" echo ^> Clear-DnsClientCache
+echo ^> %SCRIPTNAME%
+>>"%LOG%" echo ^> %SCRIPTNAME%
 "%PSEXE%" -NoProfile -Command "Clear-DnsClientCache" > "%OUT%" 2>&1
 set "EXITCODE=%ERRORLEVEL%"
 type "%OUT%"

@@ -19,7 +19,8 @@ Describe 'WinGet-Upgrade static hygiene' {
     }
 
     It 'Keeps the established upgrade flags' {
-        $script:Text | Should -Match '--include-unknown --accept-source-agreements --accept-package-agreements'
+        $script:Text | Should -Match ([regex]::Escape('set "UPGRADE_ARGS=--all --include-unknown --accept-source-agreements --accept-package-agreements"'))
+        $script:Text | Should -Match ([regex]::Escape('%WINGET% upgrade %UPGRADE_ARGS% > "%OUT%"'))
     }
 
     It 'Exempts Corsair iCUE from winget upgrades with a blocking pin' {
@@ -28,11 +29,15 @@ Describe 'WinGet-Upgrade static hygiene' {
         # never attempt it. A blocking pin is the winget-native exemption and
         # is ensured before the upgrade step; pin add exits 0 when the pin
         # already exists, so the check is safe on every run.
-        $script:Text | Should -Match ([regex]::Escape('winget pin add --id Corsair.iCUE.5 --exact --blocking'))
+        $script:Text | Should -Match ([regex]::Escape('set "WINGET=winget"'))
+        $script:Text | Should -Match ([regex]::Escape('set "ICUE_FAMILY=Corsair.iCUE"'))
+        $script:Text | Should -Match ([regex]::Escape('set "ICUE_PINNED=%ICUE_FAMILY%.5"'))
+        $script:Text | Should -Match ([regex]::Escape('set "PIN_ARGS=--exact --blocking"'))
+        $script:Text | Should -Match ([regex]::Escape('%WINGET% pin add --id %ICUE_PINNED% %PIN_ARGS%'))
         $script:Text | Should -Match '0xC000041D'
-        $script:Text | Should -Match '>>"%LOG%" echo \^> winget pin add Corsair\.iCUE\.\* --blocking'
-        $pin = $script:Text.IndexOf('winget pin add --id Corsair.iCUE.5 --exact --blocking')
-        $upgrade = $script:Text.IndexOf('winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements > "%OUT%"')
+        $script:Text | Should -Match ([regex]::Escape('>>"%LOG%" echo ^> %WINGET% pin add %ICUE_FAMILY%.* --blocking'))
+        $pin = $script:Text.IndexOf('%WINGET% pin add --id %ICUE_PINNED% %PIN_ARGS%')
+        $upgrade = $script:Text.IndexOf('%WINGET% upgrade %UPGRADE_ARGS% > "%OUT%"')
         $pin | Should -BeGreaterThan 0
         $upgrade | Should -BeGreaterThan $pin
     }
@@ -43,10 +48,10 @@ Describe 'WinGet-Upgrade static hygiene' {
         # major. Pin add only works for installed packages, so the family loop
         # suppresses the not-installed errors and pins any future major that
         # was installed manually, still before the upgrade step runs.
-        $loop = 'for %%V in (3 4 6 7 8 9) do winget pin add --id Corsair.iCUE.%%V --exact --blocking >nul 2>&1'
+        $loop = 'for %%V in (%ICUE_OTHER_MAJORS%) do %WINGET% pin add --id %ICUE_FAMILY%.%%V %PIN_ARGS% >nul 2>&1'
         $script:Text | Should -Match ([regex]::Escape($loop))
         $loopIndex = $script:Text.IndexOf($loop)
-        $upgrade = $script:Text.IndexOf('winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements > "%OUT%"')
+        $upgrade = $script:Text.IndexOf('%WINGET% upgrade %UPGRADE_ARGS% > "%OUT%"')
         $loopIndex | Should -BeGreaterThan 0
         $upgrade | Should -BeGreaterThan $loopIndex
     }
@@ -58,8 +63,8 @@ Describe 'WinGet-Upgrade static hygiene' {
         $upgrade.Success | Should -BeTrue
         $script:Text | Should -Match ([regex]::Escape('set "MSG_SOURCE=Downloading: winget source metadata..."'))
         $script:Text | Should -Match ([regex]::Escape('set "MSG_CHECK=Checking for available winget packages..."'))
-        $script:Text.IndexOf('winget source update > "%OUT%"') | Should -BeGreaterThan $source.Index
-        $script:Text.IndexOf('winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements > "%OUT%"') | Should -BeGreaterThan $upgrade.Index
+        $script:Text.IndexOf('%WINGET% source update > "%OUT%"') | Should -BeGreaterThan $source.Index
+        $script:Text.IndexOf('%WINGET% upgrade %UPGRADE_ARGS% > "%OUT%"') | Should -BeGreaterThan $upgrade.Index
         $script:Text | Should -Match '>>"%LOG%" echo %MSG_SOURCE%'
         $script:Text | Should -Match '>>"%LOG%" echo %MSG_CHECK%'
     }
@@ -88,9 +93,13 @@ Describe 'WinGet-Upgrade log skeleton' {
     }
 
     It 'Keeps the timestamp, log folder, index, and BOM stamp' {
-        $script:Text | Should -Match 'yyyyMMdd_HHmmss'
-        $script:Text | Should -Match 'Logs\\WinGet-Upgrade'
-        $script:Text | Should -Match 'index\.txt'
+        $script:Text | Should -Match 'set "SCRIPTNAME=WinGet-Upgrade"'
+        $script:Text | Should -Match 'set "LOGROOT=Logs"'
+        $script:Text | Should -Match 'set "TSFORMAT=yyyyMMdd_HHmmss"'
+        $script:Text | Should -Match '-Format %TSFORMAT%'
+        $script:Text | Should -Match '%~dp0\.\.\\%LOGROOT%\\%SCRIPTNAME%'
+        $script:Text | Should -Match 'set "INDEXNAME=index\.txt"'
+        $script:Text | Should -Match '%LOGDIR%\\%INDEXNAME%'
         $script:Text | Should -Match '0xEF,0xBB,0xBF'
     }
 }

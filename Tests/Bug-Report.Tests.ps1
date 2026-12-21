@@ -275,7 +275,8 @@ Describe 'Batch static checks' {
     }
     It 'Prints a completion line between a single step and its exit code' {
         $dns = [System.IO.File]::ReadAllText((Join-Path (Join-Path $PSScriptRoot '..\Scripts') 'Clear-DnsClientCache.bat'))
-        $dns | Should -Match ([regex]::Escape('set "MSG_DONE=Clear-DnsClientCache step finished."'))
+        $dns | Should -Match ([regex]::Escape('set "SCRIPTNAME=Clear-DnsClientCache"'))
+        $dns | Should -Match ([regex]::Escape('set "MSG_DONE=%SCRIPTNAME% step finished."'))
         $dns | Should -Match 'echo %MSG_DONE%'
         $dns | Should -Match '>>"%LOG%" echo %MSG_DONE%'
         $done = $dns.IndexOf('echo %MSG_DONE%')
@@ -322,8 +323,9 @@ Describe 'Batch static checks' {
             $lines | Should -Contain 'if "%PSEXE%"=="powershell" where pwsh.exe >nul 2>&1'
             $lines | Should -Contain 'if "%PSEXE%"=="powershell" if not errorlevel 1 pwsh -NoProfile -Command "exit 0" >nul 2>&1'
             $lines | Should -Contain 'if "%PSEXE%"=="powershell" if not errorlevel 1 set "PSEXE=pwsh"'
+            $lines | Should -Contain 'set "TSFORMAT=yyyyMMdd_HHmmss"'
             $lines | Should -Contain 'set "TSFILE=%TEMP%\ts_%RANDOM%.txt"'
-            $lines | Should -Contain '"%PSEXE%" -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss" > "%TSFILE%"'
+            $lines | Should -Contain '"%PSEXE%" -NoProfile -Command "Get-Date -Format %TSFORMAT%" > "%TSFILE%"'
             $lines | Should -Contain 'set /p TS=<"%TSFILE%"'
             $lines | Should -Contain 'del "%TSFILE%" >nul 2>&1'
             @($lines | Where-Object { $_ -match '^for /f .*%PSEXE%' }).Count | Should -Be 0
@@ -334,7 +336,7 @@ Describe 'Batch static checks' {
             $pathProbe = [Array]::IndexOf($lines, 'if "%PSEXE%"=="powershell" where pwsh.exe >nul 2>&1')
             $pathSelect = [Array]::IndexOf($lines, 'if "%PSEXE%"=="powershell" if not errorlevel 1 set "PSEXE=pwsh"')
             $tsFile = [Array]::IndexOf($lines, 'set "TSFILE=%TEMP%\ts_%RANDOM%.txt"')
-            $tsWrite = [Array]::IndexOf($lines, '"%PSEXE%" -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss" > "%TSFILE%"')
+            $tsWrite = [Array]::IndexOf($lines, '"%PSEXE%" -NoProfile -Command "Get-Date -Format %TSFORMAT%" > "%TSFILE%"')
             $tsRead = [Array]::IndexOf($lines, 'set /p TS=<"%TSFILE%"')
             $tsDelete = [Array]::IndexOf($lines, 'del "%TSFILE%" >nul 2>&1')
             $aliasProbe | Should -BeGreaterThan $defaultEngine
