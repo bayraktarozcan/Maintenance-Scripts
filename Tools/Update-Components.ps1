@@ -1874,7 +1874,6 @@ if ($uncheckedRows.Count -gt 0) {
 
 Write-Log ""
 
-$script:ExecutionCompleted = $true
 Write-UpdateComponentsReport -ExecutionCompleted:$true | Out-Null
 
 Write-Log (T 'Summary' 'Özet') 'STEP'
