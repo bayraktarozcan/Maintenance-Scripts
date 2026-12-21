@@ -1,6 +1,10 @@
 @echo off
 chcp 65001 >nul 2>&1
 setlocal EnableExtensions
+set "SCRIPTNAME=Update-Components"
+set "LOGROOT=Logs"
+set "INDEXNAME=index.txt"
+set "TSFORMAT=yyyyMMdd_HHmmss"
 set "PSEXE=powershell"
 set "PW7=%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe"
 if not exist "%PW7%" set "PW7="
@@ -19,18 +23,18 @@ set /p PROJLANG=<"%LANGFILE%"
 del "%LANGFILE%" >nul 2>&1
 if /i not "%PROJLANG%"=="TR" set "PROJLANG=EN"
 set "TSFILE=%TEMP%\ts_%RANDOM%.txt"
-"%PSEXE%" -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss" > "%TSFILE%"
+"%PSEXE%" -NoProfile -Command "Get-Date -Format %TSFORMAT%" > "%TSFILE%"
 set /p TS=<"%TSFILE%"
 del "%TSFILE%" >nul 2>&1
 if not defined TS set "TS=notime"
-for %%I in ("%~dp0..\Logs\Update-Components") do set "LOGDIR=%%~fI"
+for %%I in ("%~dp0..\%LOGROOT%\%SCRIPTNAME%") do set "LOGDIR=%%~fI"
 if not exist "%LOGDIR%" mkdir "%LOGDIR%" >nul 2>&1
 if not exist "%LOGDIR%" set "LOGDIR=%TEMP%\Update-Components"
 if not exist "%LOGDIR%" mkdir "%LOGDIR%" >nul 2>&1
-set "LOG=%LOGDIR%\Update-Components_%TS%.txt"
+set "LOG=%LOGDIR%\%SCRIPTNAME%_%TS%.txt"
 "%PSEXE%" -NoProfile -Command "[System.IO.File]::WriteAllBytes($env:LOG, @(0xEF,0xBB,0xBF))" >nul 2>&1
-set "INDEX=%LOGDIR%\index.txt"
-if not exist "%INDEX%" >>"%INDEX%" echo Script: Update-Components - Dir: %LOGDIR% - Created: %TS%
+set "INDEX=%LOGDIR%\%INDEXNAME%"
+if not exist "%INDEX%" >>"%INDEX%" echo Script: %SCRIPTNAME% - Dir: %LOGDIR% - Created: %TS%
 >>"%INDEX%" echo %TS% %LOG%
 rem Visible text: English first; the Turkish line applies when PROJLANG=TR.
 set "MSG_INDEX=Index:"
@@ -42,14 +46,14 @@ if /i "%PROJLANG%"=="TR" set "MSG_LOG=Günlük:"
 echo %MSG_INDEX% %INDEX%
 >>"%LOG%" echo %MSG_INDEX% %INDEX%
 set "EXITCODE=0"
-set "SCRIPT=%~dp0..\Tools\Update-Components.ps1"
+set "SCRIPT=%~dp0..\Tools\%SCRIPTNAME%.ps1"
 rem Echo the header without a dangling space when no argument was given.
 set "RUNARGS=%*"
 if defined RUNARGS set "RUNARGS= %RUNARGS%"
 echo.
 >>"%LOG%" echo.
-echo ^> Update-Components.ps1%RUNARGS%
->>"%LOG%" echo ^> Update-Components.ps1%RUNARGS%
+echo ^> %SCRIPTNAME%.ps1%RUNARGS%
+>>"%LOG%" echo ^> %SCRIPTNAME%.ps1%RUNARGS%
 "%PSEXE%" -NoProfile -File "%SCRIPT%" -LogPath "%LOG%" %*
 set "EXITCODE=%ERRORLEVEL%"
 echo.
