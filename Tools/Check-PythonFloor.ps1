@@ -17,8 +17,11 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not $Root) { $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path }
 
-function Get-QualityPath { param([string]$RepoRoot) (Join-Path $RepoRoot '.github/workflows/quality.yml') }
-function Get-DocsPath { param([string]$RepoRoot) (Join-Path $RepoRoot 'Docs/Overview-And-Setup.md') }
+$script:QualityWorkflowRelativePath = '.github/workflows/quality.yml'
+$script:OverviewDocsRelativePath = 'Docs/Overview-And-Setup.md'
+
+function Get-QualityPath { param([string]$RepoRoot) (Join-Path $RepoRoot $script:QualityWorkflowRelativePath) }
+function Get-DocsPath { param([string]$RepoRoot) (Join-Path $RepoRoot $script:OverviewDocsRelativePath) }
 
 function Set-TlsPolicy {
     # TLS 1.3 is preferred; TLS 1.2 stays in the allowed set for hosts that
@@ -126,7 +129,7 @@ function Get-SupportedFloor {
 function Get-DeclaredFloor {
     param([string]$Text)
     $match = [regex]::Match($Text, '(?m)^[ \t]*python-version:[ \t]*\|[ \t]*\r?\n[ \t]*(?<v>\d+\.\d+)')
-    if (-not $match.Success) { throw 'python-version floor not found in quality.yml' }
+    if (-not $match.Success) { throw ('python-version floor not found in ' + [IO.Path]::GetFileName($script:QualityWorkflowRelativePath)) }
     return $match.Groups['v'].Value
 }
 
@@ -135,15 +138,16 @@ function Test-FloorParity {
     $problems = @()
     $qualityPath = Get-QualityPath $RepoRoot
     $docsPath = Get-DocsPath $RepoRoot
-    if (-not (Test-Path -LiteralPath $qualityPath)) { return @('quality.yml: missing file') }
-    if (-not (Test-Path -LiteralPath $docsPath)) { return @('Docs/Overview-And-Setup.md: missing file') }
+    if (-not (Test-Path -LiteralPath $qualityPath)) { return @([IO.Path]::GetFileName($script:QualityWorkflowRelativePath) + ': missing file') }
+    if (-not (Test-Path -LiteralPath $docsPath)) { return @($script:OverviewDocsRelativePath + ': missing file') }
     $quality = [IO.File]::ReadAllText($qualityPath)
     $docs = [IO.File]::ReadAllText($docsPath)
     $declared = Get-DeclaredFloor $quality
-    if ($declared -ne $Floor) { $problems += "quality.yml: floor is $declared, expected $Floor" }
-    if ($quality -notmatch '(?m)^[ \t]*3\.x[ \t]*$') { $problems += 'quality.yml: latest 3.x channel missing' }
+    $qualityName = [IO.Path]::GetFileName($script:QualityWorkflowRelativePath)
+    if ($declared -ne $Floor) { $problems += "${qualityName}: floor is $declared, expected $Floor" }
+    if ($quality -notmatch '(?m)^[ \t]*3\.x[ \t]*$') { $problems += "${qualityName}: latest 3.x channel missing" }
     $expectedDoc = "Python $Floor+"
-    if (-not $docs.Contains($expectedDoc)) { $problems += "Docs/Overview-And-Setup.md: missing '$expectedDoc'" }
+    if (-not $docs.Contains($expectedDoc)) { $problems += "$($script:OverviewDocsRelativePath): missing '$expectedDoc'" }
     return $problems
 }
 

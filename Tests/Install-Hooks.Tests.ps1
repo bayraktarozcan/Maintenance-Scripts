@@ -20,11 +20,13 @@ Describe 'Install-Hooks contract' {
         $script:Text | Should -Match "'pre-commit', 'pre-push'"
         $script:Text | Should -Match 'rev-parse --git-common-dir'
         $script:Text | Should -Match 'Join-Path \$commonDir'
-        $script:Text | Should -Match 'Join-Path \(Join-Path \$root ''.githooks''\) \$hookName'
+        $script:Text | Should -Match '\$script:HooksSourceDirName = ''\.githooks'''
+        $script:Text | Should -Match 'Join-Path \(Join-Path \$root \$script:HooksSourceDirName\) \$hookName'
     }
 
     It 'Preserves the previous hook as .bak before replacing it' {
-        $script:Text | Should -Match 'Copy-Item -LiteralPath \$dest -Destination \(\$dest \+ ''.bak''\) -Force'
+        $script:Text | Should -Match '\$script:HookBackupSuffix = ''\.bak'''
+        $script:Text | Should -Match 'Copy-Item -LiteralPath \$dest -Destination \(\$dest \+ \$script:HookBackupSuffix\) -Force'
         $script:Text | Should -Match '\[bak\]'
     }
 
@@ -43,7 +45,9 @@ Describe 'Install-Hooks contract' {
 
     It 'Never points core.hooksPath at .githooks and removes that override' {
         $script:Text | Should -Not -Match 'config\s+(--local\s+)?core\.hooksPath\s+\.githooks'
-        $script:Text | Should -Match 'config --local --unset core\.hooksPath'
+        $script:Text | Should -Match '\$script:HooksPathSetting = ''core\.hooksPath'''
+        $script:Text | Should -Not -Match 'config\s+(--local\s+)?\$script:HooksPathSetting\s+\$script:HooksSourceDirName'
+        $script:Text | Should -Match 'config --local --unset \$script:HooksPathSetting'
     }
 
     It 'Never self-elevates' {

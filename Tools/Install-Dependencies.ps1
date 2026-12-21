@@ -16,6 +16,7 @@ param(
 )
 
 $script:Winget = 'winget'
+$script:Pwsh = 'pwsh'
 $script:Failed = 0
 
 function Test-ModulePresent([string]$Name) {
@@ -29,7 +30,7 @@ function Test-ToolPresent([string]$Command) {
 function Test-Pwsh7OrNewer {
     # PowerShell 7+ is the floor; any current 7.x build satisfies it, so the
     # host is not pinned to a single release that can go end-of-life.
-    $cmd = Get-Command pwsh -ErrorAction SilentlyContinue
+    $cmd = Get-Command $script:Pwsh -ErrorAction SilentlyContinue
     if (-not $cmd) { return $false }
     $out = & $cmd -NoProfile -Command '$PSVersionTable.PSVersion.Major' 2>&1 | Out-String
     $n = 0
@@ -94,7 +95,7 @@ Install-Dependency 'gh' `
     { Install-Winget 'GitHub.cli' }
 
 Install-Dependency 'winget' `
-    { $null -ne (Get-Command winget -ErrorAction SilentlyContinue) } `
+    { $null -ne (Get-Command $script:Winget -ErrorAction SilentlyContinue) } `
     { throw "winget itself is missing; install App Installer from the Microsoft Store" }
 
 if ($script:Failed -ne 0) {

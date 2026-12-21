@@ -13,13 +13,17 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if (-not $ChangelogPath) { $ChangelogPath = Join-Path $PSScriptRoot '..\CHANGELOG.md' }
+$script:ChangelogRelativePath = '..\CHANGELOG.md'
+$script:NoteGeneratorFileName = 'Build-ReleaseNotes.ps1'
+$script:GitHubHost = 'GitHub'
+$script:GitLabHost = 'GitLab'
+if (-not $ChangelogPath) { $ChangelogPath = Join-Path $PSScriptRoot $script:ChangelogRelativePath }
 $script:Repo = 'bayraktarozcan/Maintenance-Scripts'
 $script:GlProject = 'bayraktarozcan%2FMaintenance-Scripts'
 
 function Get-ReleasesFromApi {
     param([string]$HostName)
-    if ($HostName -eq 'GitHub') {
+    if ($HostName -eq $script:GitHubHost) {
         $raw = & gh api --paginate "repos/$script:Repo/releases?per_page=100" 2>&1
         if ($LASTEXITCODE -ne 0) { throw "GitHub API failed: $($raw -join ' ')" }
         return @(($raw | ConvertFrom-Json))
@@ -53,7 +57,7 @@ function Get-ReleasesFromApi {
 }
 
 function Get-CurrentTag {
-    param([string]$ChangelogPath = (Join-Path $PSScriptRoot '..\CHANGELOG.md'))
+    param([string]$ChangelogPath = (Join-Path $PSScriptRoot $script:ChangelogRelativePath))
     $changelog = [IO.File]::ReadAllText($ChangelogPath)
     $match = [regex]::Match($changelog, '(?m)^###\s*V(\d+\.\d+\.\d+\.\d+)\s*[—–-]')
     if (-not $match.Success) { throw 'current version not found in CHANGELOG.md' }
@@ -65,8 +69,8 @@ function Convert-ToRelease {
     return [pscustomobject]@{
         Host  = $HostName
         Tag   = [string]$Raw.tag_name
-        Title = [string]$(if ($HostName -eq 'GitHub') { $Raw.name } else { $Raw.name })
-        Body  = [string]$(if ($HostName -eq 'GitHub') { $Raw.body } else { $Raw.description })
+        Title = [string]$(if ($HostName -eq $script:GitHubHost) { $Raw.name } else { $Raw.name })
+        Body  = [string]$(if ($HostName -eq $script:GitHubHost) { $Raw.body } else { $Raw.description })
     }
 }
 
@@ -133,7 +137,7 @@ function Test-ChangelogCoverage {
 
 function Test-NoteGenerator {
     param([string]$CurrentTag, [string]$GeneratorPath, [string]$RepoRoot)
-    if (-not (Test-Path -LiteralPath $GeneratorPath)) { return @('note-generator: Build-ReleaseNotes.ps1 missing') }
+    if (-not (Test-Path -LiteralPath $GeneratorPath)) { return @('note-generator: ' + $script:NoteGeneratorFileName + ' missing') }
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ('note-gen-' + [guid]::NewGuid().ToString('N') + '.md')
     try {
         $null = & $GeneratorPath -Version $CurrentTag.TrimStart('v', 'V') -Current -Output $tmp -Root $RepoRoot
@@ -226,17 +230,17 @@ function Test-ReleaseSet {
 function Invoke-Main {
     if ($Fixtures) {
         $data = Get-Content -LiteralPath $Fixtures -Raw | ConvertFrom-Json
-        $gh = @($data.gh | ForEach-Object { Convert-ToRelease $_ 'GitHub' })
-        $gl = @($data.gl | ForEach-Object { Convert-ToRelease $_ 'GitLab' })
+        $gh = @($data.gh | ForEach-Object { Convert-ToRelease $_ $script:GitHubHost })
+        $gl = @($data.gl | ForEach-Object { Convert-ToRelease $_ $script:GitLabHost })
         $current = $data.current
     } else {
         $current = Get-CurrentTag -ChangelogPath $ChangelogPath
-        $gh = @(Get-ReleasesFromApi 'GitHub' | ForEach-Object { Convert-ToRelease $_ 'GitHub' })
-        $gl = @(Get-ReleasesFromApi 'GitLab' | ForEach-Object { Convert-ToRelease $_ 'GitLab' })
+        $gh = @(Get-ReleasesFromApi $script:GitHubHost | ForEach-Object { Convert-ToRelease $_ $script:GitHubHost })
+        $gl = @(Get-ReleasesFromApi $script:GitLabHost | ForEach-Object { Convert-ToRelease $_ $script:GitLabHost })
     }
     $problems = @(Test-ReleaseSet -GitHub $gh -GitLab $gl -CurrentTag $current -ChangelogPath $ChangelogPath)
     $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-    $generator = Join-Path $PSScriptRoot 'Build-ReleaseNotes.ps1'
+    $generator = Join-Path $PSScriptRoot $script:NoteGeneratorFileName
     $problems += @(Test-NoteGenerator -CurrentTag $current -GeneratorPath $generator -RepoRoot $repoRoot)
     $names = @('pair-count', 'title-format', 'body-structure', 'no-garbage', 'cross-host', 'changelog-coverage', 'note-generator')
     foreach ($name in $names) {

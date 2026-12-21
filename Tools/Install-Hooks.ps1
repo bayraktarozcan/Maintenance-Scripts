@@ -16,14 +16,18 @@ param(
 )
 
 $script:Failed = 0
+$script:Git = 'git'
+$script:HooksSourceDirName = '.githooks'
+$script:HooksPathSetting = 'core.hooksPath'
+$script:HookBackupSuffix = '.bak'
 
-$root = ((& git rev-parse --show-toplevel 2>$null | Out-String).Trim())
+$root = ((& $script:Git rev-parse --show-toplevel 2>$null | Out-String).Trim())
 if ([string]::IsNullOrEmpty($root)) {
     Write-Output "[FAIL] not inside a git working tree"
     exit 1
 }
 
-$commonDir = ((& git -C $root rev-parse --git-common-dir 2>$null | Out-String).Trim())
+$commonDir = ((& $script:Git -C $root rev-parse --git-common-dir 2>$null | Out-String).Trim())
 if (-not [System.IO.Path]::IsPathRooted($commonDir)) {
     $commonDir = Join-Path $root $commonDir
 }
@@ -36,10 +40,10 @@ function Get-FileHashValue {
 
 $hookNames = @('pre-commit', 'pre-push')
 foreach ($hookName in $hookNames) {
-    $source = Join-Path (Join-Path $root '.githooks') $hookName
+    $source = Join-Path (Join-Path $root $script:HooksSourceDirName) $hookName
     $dest = Join-Path $hooksDir $hookName
     if (-not (Test-Path -LiteralPath $source)) {
-        Write-Output ("[FAIL] tracked hook source missing: .githooks/" + $hookName)
+        Write-Output ("[FAIL] tracked hook source missing: " + $script:HooksSourceDirName + '/' + $hookName)
         $script:Failed = 1
         continue
     }
@@ -50,7 +54,7 @@ foreach ($hookName in $hookNames) {
         } elseif ((Get-FileHashValue $dest) -eq (Get-FileHashValue $source)) {
             Write-Output ("[ok] " + $hookName)
         } else {
-            Write-Output ("[DIFF] " + $hookName + " differs from .githooks/" + $hookName)
+            Write-Output ("[DIFF] " + $hookName + " differs from " + $script:HooksSourceDirName + "/" + $hookName)
             $script:Failed = 1
         }
         continue
@@ -63,8 +67,8 @@ foreach ($hookName in $hookNames) {
             Write-Output ("[ok] " + $hookName + " already current")
             continue
         }
-        Copy-Item -LiteralPath $dest -Destination ($dest + '.bak') -Force
-        Write-Output ("[bak] " + $hookName + " -> " + $hookName + ".bak")
+        Copy-Item -LiteralPath $dest -Destination ($dest + $script:HookBackupSuffix) -Force
+        Write-Output ("[bak] " + $hookName + " -> " + $hookName + $script:HookBackupSuffix)
     }
     Copy-Item -LiteralPath $source -Destination $dest -Force
     if ((Get-FileHashValue $dest) -eq (Get-FileHashValue $source)) {
@@ -75,22 +79,22 @@ foreach ($hookName in $hookNames) {
     }
 }
 
-$localHooksPath = ((& git -C $root config --local --get core.hooksPath 2>$null | Out-String).Trim())
-if ($localHooksPath -eq '.githooks') {
+$localHooksPath = ((& $script:Git -C $root config --local --get $script:HooksPathSetting 2>$null | Out-String).Trim())
+if ($localHooksPath -eq $script:HooksSourceDirName) {
     if ($Check) {
-        Write-Output "[FAIL] local core.hooksPath override points at .githooks and bypasses the global wrapper; run without -Check to remove it"
+        Write-Output ("[FAIL] local " + $script:HooksPathSetting + " override points at " + $script:HooksSourceDirName + " and bypasses the global wrapper; run without -Check to remove it")
         $script:Failed = 1
     } else {
-        & git -C $root config --local --unset core.hooksPath | Out-Null
-        Write-Output "[ok] removed local core.hooksPath override so the global hooksPath applies"
+        & $script:Git -C $root config --local --unset $script:HooksPathSetting | Out-Null
+        Write-Output ("[ok] removed local " + $script:HooksPathSetting + " override so the global hooksPath applies")
     }
 }
 
-$effectiveHooksPath = ((& git -C $root config --get core.hooksPath 2>$null | Out-String).Trim())
+$effectiveHooksPath = ((& $script:Git -C $root config --get $script:HooksPathSetting 2>$null | Out-String).Trim())
 if ([string]::IsNullOrEmpty($effectiveHooksPath)) {
-    Write-Output "[note] no core.hooksPath is set; the copied hooks run directly and no ggshield wrapper chains behind them"
+    Write-Output ("[note] no " + $script:HooksPathSetting + " is set; the copied hooks run directly and no ggshield wrapper chains behind them")
 } else {
-    Write-Output ("[note] effective core.hooksPath: " + $effectiveHooksPath)
+    Write-Output ("[note] effective " + $script:HooksPathSetting + ": " + $effectiveHooksPath)
 }
 
 if ($script:Failed -ne 0) {

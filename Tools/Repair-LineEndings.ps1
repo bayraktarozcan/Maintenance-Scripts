@@ -12,6 +12,8 @@ param(
 Set-StrictMode -Version 2.0
 
 if (-not $Root) { $Root = '.' }
+$script:Git = 'git'
+$script:LfAttributeValue = 'lf'
 try {
     $rootFull = [System.IO.Path]::GetFullPath((Join-Path $Root '.'))
 } catch {
@@ -19,8 +21,8 @@ try {
 }
 
 if ($Path.Count -eq 0) {
-    $changed = @(& git -C $rootFull diff --name-only)
-    $staged = @(& git -C $rootFull diff --cached --name-only --diff-filter=ACMR)
+    $changed = @(& $script:Git -C $rootFull diff --name-only)
+    $staged = @(& $script:Git -C $rootFull diff --cached --name-only --diff-filter=ACMR)
     $Path = @($changed + $staged | Where-Object { $_ } | Sort-Object -Unique)
 }
 
@@ -41,7 +43,7 @@ foreach ($item in $Path) {
         continue
     }
 
-    $attr = @(& git -C $rootFull check-attr eol -- $item)
+    $attr = @(& $script:Git -C $rootFull check-attr eol -- $item)
     $declared = ''
     foreach ($line in $attr) {
         if ($line -match ':\s*eol:\s*(\S+)\s*$') { $declared = $Matches[1] }
@@ -74,7 +76,7 @@ foreach ($item in $Path) {
 
     $normalized = $text -replace "`r`n", "`n"
     $normalized = $normalized -replace "`r", "`n"
-    $ending = if ($declared -eq 'lf') { "`n" } else { "`r`n" }
+    $ending = if ($declared -eq $script:LfAttributeValue) { "`n" } else { "`r`n" }
     $repaired = ($normalized -split "`n") -join $ending
     [System.IO.File]::WriteAllText($full, $repaired, (New-Object System.Text.UTF8Encoding($false)))
     Write-Output ("REPAIRED {0} -> eol={1}" -f $item, $declared)

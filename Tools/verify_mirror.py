@@ -24,8 +24,9 @@ import hashlib
 import re
 import sys
 
-MARKER_RE = re.compile(r'^<!-- mirror-sync: sync-sha=([0-9a-f]+) -->$', re.M)
-MARKER_LINE_RE = re.compile(r'^<!-- mirror-sync: sync-sha=[0-9a-f]+ -->\n?', re.M)
+MARKER_PREFIX = '<!-- mirror-sync: sync-sha='
+MARKER_RE = re.compile(r'^' + re.escape(MARKER_PREFIX) + r'([0-9a-f]+) -->$', re.M)
+MARKER_LINE_RE = re.compile(r'^' + re.escape(MARKER_PREFIX) + r'[0-9a-f]+ -->\n?', re.M)
 CHECKLIST_RE = re.compile(r'^\s*- \[ \] (.+)$')
 TOKEN_RE = re.compile(r'`([^`]+)`')
 HEADING_RE = re.compile(r'^(#{1,6})\s')
@@ -188,7 +189,7 @@ def run_selftest():
     def pair(mirror=mirror_text, canonical=base, canonical_crlf=False,
              mirror_crlf=False, mirror_bom=False):
         sha = Document.from_text(canonical).sync_sha()
-        marker = '<!-- mirror-sync: sync-sha=' + sha + ' -->\n'
+        marker = MARKER_PREFIX + sha + ' -->\n'
         c2 = Document.from_text(canonical + marker, crlf=canonical_crlf)
         m2 = Document.from_text(mirror + marker, crlf=mirror_crlf, bom=mirror_bom)
         return c2, m2
