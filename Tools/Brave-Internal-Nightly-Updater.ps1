@@ -2602,8 +2602,9 @@ function Initialize-NightlyAutoModeStartup {
 }
 
 function Write-NightlyAutoModeAnnouncement {
-    Write-Log (T 'Auto mode is enabled by the saved preference in Scripts\Config.ini; every later question in this run uses its default answer (Yes).' 'Otomatik kip Scripts\Config.ini dosyasındaki kayıtlı tercihle etkin; bu koşudaki sonraki tüm sorular varsayılan cevabını (Evet) kullanır.') 'INFO'
-    Write-Log (T 'To change it, set BraveAutoMode=No in Scripts\Config.ini.' 'Değiştirmek için Scripts\Config.ini dosyasında BraveAutoMode=No yazın.') 'INFO'
+    $configPath = Get-ProjectConfigPath
+    Write-Log ((T 'Auto mode is enabled by the saved preference in ' 'Otomatik kip ') + $configPath + (T '; every later question in this run uses its default answer (Yes).' ' dosyasındaki kayıtlı tercihle etkin; bu koşudaki sonraki tüm sorular varsayılan cevabını (Evet) kullanır.')) 'INFO'
+    Write-Log ((T 'To change it, set BraveAutoMode=No in ' 'Değiştirmek için ') + $configPath + (T '.' ' dosyasında BraveAutoMode=No yazın.')) 'INFO'
 }
 
 function Get-NightlyAutoModeTag {
@@ -2633,9 +2634,12 @@ function Read-NightlyAutoModeConsent {
 
     if ($null -eq $preference) {
         Write-Log (T 'No saved Auto mode preference was found for this tool.' 'Bu araç için kayıtlı Otomatik kip tercihi bulunamadı.') 'INFO'
-        $persistent = Read-NightlyYesNo -Prompt (T `
-            'Should Auto mode always be used for this tool from now on? The answer is saved to Scripts\Config.ini. [Y/N] (Enter=Yes, Backspace=No)' `
-            'Bundan sonra bu araç için her zaman Otomatik kip kullanılsın mı? Cevap Scripts\Config.ini dosyasına kaydedilir. [E/H] (Enter=Evet, Backspace=Hayır)')
+        $configPath = Get-ProjectConfigPath
+        $persistent = Read-NightlyYesNo -Prompt ((T `
+            'Should Auto mode always be used for this tool from now on? The answer is saved to ' `
+            'Bundan sonra bu araç için her zaman Otomatik kip kullanılsın mı? Cevap ') + $configPath + (T `
+            '. [Y/N] (Enter=Yes, Backspace=No)' `
+            ' dosyasına kaydedilir. [E/H] (Enter=Evet, Backspace=Hayır)'))
         if (Save-NightlyAutoModePreference -Enabled $persistent) {
             Write-Log ((T 'The Auto mode preference was saved: ' 'Otomatik kip tercihi kaydedildi: ') + (Get-ProjectConfigPath)) 'OK'
         } else {

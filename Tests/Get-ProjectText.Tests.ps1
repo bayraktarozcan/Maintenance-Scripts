@@ -172,6 +172,16 @@ Describe 'Initialize-ProjectLanguageConfig' {
     }
 }
 
+Describe 'Config path messages' {
+    It 'Derives the language prompt path from the resolved config path' {
+        $text = [IO.File]::ReadAllText($script:HelperPath)
+        $text | Should -Not -Match 'Scripts\\Config\.ini has no language setting'
+        $text | Should -Not -Match 'Scripts\\Config\.ini dosyasında'
+        $text.Contains('Write-Host ($ConfigPath + '' has no language setting.') | Should -BeTrue
+        $text.Contains('Write-Host ($ConfigPath + '' dosyasında dil ayarı yok.') | Should -BeTrue
+    }
+}
+
 Describe 'Project config entries' {
     It 'Reads the last active entry and ignores comments' {
         $p = Join-Path $TestDrive 'entries.ini'

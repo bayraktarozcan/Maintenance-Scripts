@@ -145,12 +145,15 @@ function Test-ProjectLanguageInteractive {
 
 function Read-ProjectLanguageChoice {
     # Bilingual on purpose: no language has been chosen yet.
+    param([string]$ConfigPath)
+
+    if ([string]::IsNullOrWhiteSpace($ConfigPath)) { $ConfigPath = Get-ProjectConfigPath }
     Write-Host ''
     Write-Host 'Language / Dil:'
     Write-Host '  [E] English (default)'
     Write-Host '  [T] Türkçe'
-    Write-Host 'Scripts\Config.ini has no language setting. Choose a language and it is saved with your answer.'
-    Write-Host 'Scripts\Config.ini dosyasında dil ayarı yok. Bir dil seçin; cevabınızla kaydedilecek.'
+    Write-Host ($ConfigPath + ' has no language setting. Choose a language and it is saved with your answer.')
+    Write-Host ($ConfigPath + ' dosyasında dil ayarı yok. Bir dil seçin; cevabınızla kaydedilecek.')
     while ($true) {
         Write-Host 'Select / Seçim [E/T] (Enter=English): ' -NoNewline
         $answer = $null
@@ -194,7 +197,7 @@ function Initialize-ProjectLanguageConfig {
     }
     if (-not (Test-ProjectLanguageInteractive)) { return 'EN' }
 
-    $language = Read-ProjectLanguageChoice
+    $language = Read-ProjectLanguageChoice -ConfigPath $ConfigPath
     $comment = Get-ProjectText `
         -English 'Product language: EN (default) or TR.' `
         -Turkish 'Ürün dili: EN (varsayılan) veya TR.' `

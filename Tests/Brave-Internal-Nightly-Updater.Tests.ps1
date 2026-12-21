@@ -839,23 +839,65 @@ Describe 'Brave-Internal-Nightly-Updater Auto mode startup presentation' {
         Should -Invoke Get-NightlyAutoModePreference -Times 0 -Exactly
     }
 
-    It 'Announces saved Auto mode and how to change it' {
-        Mock Get-NightlyAutoModePreference { return $true }
-        Mock Write-Log { param([string]$Message, [string]$Level = 'INFO') Write-Host ($Level + ': ' + $Message) }
+    It 'Announces saved Auto mode and how to change it from the resolved config path' {
+        $originalConfigPath = $script:ProjectTextConfigPath
+        $script:ProjectTextConfigPath = Join-Path $TestDrive 'Moved-Config.ini'
+        try {
+            Mock Get-NightlyAutoModePreference { return $true }
+            Mock Write-Log { param([string]$Message, [string]$Level = 'INFO') Write-Host ($Level + ': ' + $Message) }
 
-        $output = & {
-            $startup = Initialize-NightlyAutoModeStartup
-            if ($startup) { Write-NightlyAutoModeAnnouncement }
-        } 6>&1
-        $text = (@($output | ForEach-Object { $_.ToString() }) -join "`n")
+            $output = & {
+                $startup = Initialize-NightlyAutoModeStartup
+                if ($startup) { Write-NightlyAutoModeAnnouncement }
+            } 6>&1
+            $text = (@($output | ForEach-Object { $_.ToString() }) -join "`n")
 
-        $text.Contains('Auto mode is enabled by the saved preference in Scripts\Config.ini; every later question in this run uses its default answer (Yes).') | Should -BeTrue
-        $text.Contains('To change it, set BraveAutoMode=No in Scripts\Config.ini.') | Should -BeTrue
+            $text.Contains('Auto mode is enabled by the saved preference in ' + $script:ProjectTextConfigPath + '; every later question in this run uses its default answer (Yes).') | Should -BeTrue
+            $text.Contains('To change it, set BraveAutoMode=No in ' + $script:ProjectTextConfigPath + '.') | Should -BeTrue
+            $text.Contains('Scripts\Config.ini') | Should -BeFalse
+        } finally {
+            $script:ProjectTextConfigPath = $originalConfigPath
+        }
     }
 
     It 'Carries the Auto mode announcement and change hint in both languages' {
-        $script:Text.Contains("Otomatik kip Scripts\Config.ini dosyasındaki kayıtlı tercihle etkin; bu koşudaki sonraki tüm sorular varsayılan cevabını (Evet) kullanır.") | Should -BeTrue
-        $script:Text.Contains('Değiştirmek için Scripts\Config.ini dosyasında BraveAutoMode=No yazın.') | Should -BeTrue
+        $originalConfigPath = $script:ProjectTextConfigPath
+        $script:ProjectTextConfigPath = Join-Path $TestDrive 'Turkish-Config.ini'
+        try {
+            [IO.File]::WriteAllText($script:ProjectTextConfigPath, "Language=TR`r`n")
+            Mock Write-Log { param([string]$Message, [string]$Level = 'INFO') Write-Host ($Level + ': ' + $Message) }
+
+            $output = & { Write-NightlyAutoModeAnnouncement } 6>&1
+            $text = (@($output | ForEach-Object { $_.ToString() }) -join "`n")
+
+            $text.Contains('Otomatik kip ' + $script:ProjectTextConfigPath + ' dosyasındaki kayıtlı tercihle etkin; bu koşudaki sonraki tüm sorular varsayılan cevabını (Evet) kullanır.') | Should -BeTrue
+            $text.Contains('Değiştirmek için ' + $script:ProjectTextConfigPath + ' dosyasında BraveAutoMode=No yazın.') | Should -BeTrue
+            $text.Contains('Scripts\Config.ini') | Should -BeFalse
+        } finally {
+            $script:ProjectTextConfigPath = $originalConfigPath
+        }
+    }
+
+    It 'Never hardcodes the config path in Auto mode messages or prompts' {
+        $script:Text | Should -Not -Match 'Scripts\\Config\.ini'
+        $script:Text.Contains('$configPath = Get-ProjectConfigPath') | Should -BeTrue
+    }
+
+    It 'Names the resolved config path in the permanent Auto mode offer' {
+        $originalConfigPath = $script:ProjectTextConfigPath
+        $script:ProjectTextConfigPath = Join-Path $TestDrive 'Moved-Config.ini'
+        try {
+            Mock Get-NightlyAutoModePreference { return $null }
+            Mock Read-NightlyKey { return [System.ConsoleKeyInfo]::new([char]13, [ConsoleKey]::Enter, $false, $false, $false) }
+            Mock Write-Log { param([string]$Message, [string]$Level = 'INFO') Write-Host ($Level + ': ' + $Message) }
+
+            $output = & { Read-NightlyAutoModeConsent } 6>&1
+            $text = (@($output | ForEach-Object { $_.ToString() }) -join "`n")
+
+            $text.Contains('The answer is saved to ' + $script:ProjectTextConfigPath + '.') | Should -BeTrue
+        } finally {
+            $script:ProjectTextConfigPath = $originalConfigPath
+        }
     }
 
     It 'Adds the Auto mode context tag only while Auto mode is active' {
@@ -917,8 +959,9 @@ Describe 'Brave-Internal-Nightly-Updater Auto mode startup presentation' {
 
         $script:LateAnnouncementAnswer | Should -BeTrue
         $script:NightlyAutoMode | Should -BeTrue
-        $text.Contains('Auto mode is enabled by the saved preference in Scripts\Config.ini; every later question in this run uses its default answer (Yes).') | Should -BeTrue
-        $text.Contains('To change it, set BraveAutoMode=No in Scripts\Config.ini.') | Should -BeTrue
+        $configPath = Get-ProjectConfigPath
+        $text.Contains('Auto mode is enabled by the saved preference in ' + $configPath + '; every later question in this run uses its default answer (Yes).') | Should -BeTrue
+        $text.Contains('To change it, set BraveAutoMode=No in ' + $configPath + '.') | Should -BeTrue
         Should -Invoke Read-NightlyKey -Times 0 -Exactly
         Should -Invoke Save-NightlyAutoModePreference -Times 0 -Exactly
     }
