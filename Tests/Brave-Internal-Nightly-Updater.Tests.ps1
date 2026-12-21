@@ -54,6 +54,16 @@ BeforeAll {
         . ([scriptblock]::Create($definition.Extent.Text))
     }
 
+    # The extracted functions read the script-level configuration constants;
+    # evaluate those top-level assignments before the function bodies run.
+    foreach ($stmt in $script:Ast.EndBlock.Statements) {
+        if ($stmt -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $stmt.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            $stmt.Left.VariablePath.UserPath -like 'script:*') {
+            Invoke-Expression $stmt.Extent.Text
+        }
+    }
+
     # Keep test output quiet; the production Write-Log contract is pinned statically.
     function Write-Log { param([string]$Message, [string]$Level = 'INFO') }
 
@@ -250,9 +260,12 @@ Describe 'Brave-Internal-Nightly-Updater static hygiene' {
 
     It 'Uses a thin launcher log path and a UTF-8 BOM log' {
         $script:Text | Should -Match '\[string\]\$LogPath'
-        $script:Text | Should -Match '0xEF, 0xBB, 0xBF'
-        $script:Text | Should -Match 'index\.txt'
-        $script:Text | Should -Match 'Logs\\Brave-Internal-Nightly-Updater'
+        $script:Text | Should -Match '\$script:Utf8Bom = \[byte\[\]\]\(0xEF, 0xBB, 0xBF\)'
+        $script:Text | Should -Match '\$script:LogIndexFileName = ''index\.txt'''
+        $script:Text | Should -Match '\$indexPath = Join-Path \$logDirectory \$script:LogIndexFileName'
+        $script:Text | Should -Match '\$script:LogFolderName = ''Logs'''
+        $script:Text | Should -Match '\$logDirectory = Join-Path \$projectRoot \(Join-Path \$script:LogFolderName \$script:ScriptName\)'
+        ([regex]::Matches($script:Text, 'WriteAllBytes\([^,]+, \$script:Utf8Bom\)')).Count | Should -Be 2
     }
 
     It 'Runs the installer with -Wait and never with -Verb' {
@@ -1659,15 +1672,20 @@ Describe 'Brave-Internal-Nightly-Updater safety contracts' {
     }
 
     It 'Keeps the full backup in Full-Backup and rotates to the newest copy' {
-        $script:Text | Should -Match 'BraveInternalNightlyUpdater.*Full-Backup'
-        $script:Text | Should -Not -Match 'BraveInternalNightlyUpdater\\Backups'
+        $script:Text | Should -Match '\$script:ToolDataFolderName = ''BraveInternalNightlyUpdater'''
+        $script:Text | Should -Match '\$script:FullBackupFolderName = ''Full-Backup'''
+        $fullBackupRoot = [regex]::Match($script:Text, '(?s)function Get-NightlyFullBackupRoot \{.*?\r?\n\}').Value
+        $fullBackupRoot | Should -Match '\$script:ToolDataFolderName'
+        $fullBackupRoot | Should -Match '\$script:FullBackupFolderName'
+        $script:Text | Should -Not -Match '[\\/]Backups[''"]'
         $script:Text | Should -Match 'function Remove-OldNightlyBackups'
         $createdIndex = $script:Text.IndexOf('if ($backup.Created) {')
         $rotateIndex = $script:Text.IndexOf('Remove-OldNightlyBackups -BackupRoot', $createdIndex)
         $createdIndex | Should -BeGreaterThan 0
         $rotateIndex | Should -BeGreaterThan $createdIndex
         # Rotation touches only timestamped UserData_* folders.
-        $script:Text | Should -Match 'UserData_\\d\{8\}_\\d\{6\}'
+        $script:BackupFolderPattern | Should -Be '^UserData_\d{8}_\d{6}(_\d+)?$'
+        ([regex]::Matches($script:Text, '-cnotmatch \$script:BackupFolderPattern')).Count | Should -Be 2
     }
 
     It 'Keeps a partial backup, reports its skipped list and never rotates on it' {
@@ -1700,7 +1718,10 @@ Describe 'Brave-Internal-Nightly-Updater safety contracts' {
         foreach ($name in @('Bookmarks', 'Bookmarks\.bak', 'Favicons', 'Favicons-journal', 'Preferences', 'Secure Preferences')) {
             $script:Text | Should -Match ("'{0}'" -f $name)
         }
-        $script:Text | Should -Match 'BraveInternalNightlyUpdater\\Temp-Backup'
+        $script:Text | Should -Match '\$script:TempBackupFolderName = ''Temp-Backup'''
+        $criticalBackupRoot = [regex]::Match($script:Text, '(?s)function Get-NightlyCriticalBackupRoot \{.*?\r?\n\}').Value
+        $criticalBackupRoot | Should -Match '\$script:ToolDataFolderName'
+        $criticalBackupRoot | Should -Match '\$script:TempBackupFolderName'
         $script:Text | Should -Match 'function Copy-NightlyCriticalFiles'
         $script:Text | Should -Match 'function Test-NightlyCriticalFilesUnchanged'
         $script:Text | Should -Match 'Get-FileHash -LiteralPath \$sourcePath -Algorithm SHA256'

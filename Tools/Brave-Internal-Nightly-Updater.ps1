@@ -63,11 +63,61 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
+# Changeable values are named once here and used by name below: paths, file
+# and folder names, product executables, registry roots, and formats.
+$script:ScriptName = 'Brave-Internal-Nightly-Updater'
+$script:ProjectTextRelativePath = '..\Scripts\Get-ProjectText.ps1'
+$script:LogFolderName = 'Logs'
+$script:LogIndexFileName = 'index.txt'
+$script:SkippedReportFileName = '_Updater-SkippedFiles.txt'
+
+$script:ToolDataFolderName = 'BraveInternalNightlyUpdater'
+$script:CacheFolderName = 'Cache'
+$script:FullBackupFolderName = 'Full-Backup'
+$script:TempBackupFolderName = 'Temp-Backup'
+$script:BackupFolderPrefix = 'UserData_'
+$script:BackupFolderPattern = '^' + [regex]::Escape($script:BackupFolderPrefix) + '\d{8}_\d{6}(_\d+)?$'
+$script:PartialDownloadSuffix = '.part'
+
+$script:BraveInstallFolder = 'BraveSoftware\Brave-Browser-Nightly'
+$script:BraveExeName = 'brave.exe'
+$script:BraveExeRelativePath = 'Application\brave.exe'
+$script:BraveProcessName = 'brave'
+$script:BraveUserDataFolder = 'User Data'
+$script:BraveDefaultProfileFolder = 'Default'
+$script:CrashpadExeName = 'brave_crashpad_handler.exe'
+$script:CrashpadProcessName = 'brave_crashpad_handler'
+$script:UninstallRegistryRoots = @(
+    'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+    'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
+    'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+)
+
+$script:AutoModeConfigKey = 'BraveAutoMode'
+$script:ProcessClassName = 'Win32_Process'
+$script:RequiredArchitecture = 'x64'
+$script:TimestampFormat = 'yyyyMMdd_HHmmss'
+$script:DisplayTimestampFormat = 'yyyy-MM-dd HH:mm:ss.fff'
+$script:ChromiumTypeSwitch = '--type='
+$script:UserDataDirSwitch = '--user-data-dir='
+$script:Utf8Bom = [byte[]](0xEF, 0xBB, 0xBF)
+
+$script:GitHubRepo = 'brave/brave-browser'
+$script:TagPrefix = 'v'
+$script:Sha256DigestPrefix = 'sha256:'
+$script:VersionUrl = 'https://versions.brave.com/latest/internal/nightly-windows-x64.version'
+$script:GitHubApiBase = 'https://api.github.com/repos/' + $script:GitHubRepo + '/releases/tags/'
+$script:GitHubDownloadPath = '/' + $script:GitHubRepo + '/releases/download/'
+$script:AssetName = 'BraveBrowserStandaloneNightlySetup.exe'
+$script:AssetBaseName = [IO.Path]::GetFileNameWithoutExtension($script:AssetName)
+$script:MainThumbprintUrl = 'https://brave-browser-downloads.s3.brave.com/latest/main-windows-authenticode-cert-thumbprint.txt'
+$script:AltThumbprintUrl = 'https://brave-browser-downloads.s3.brave.com/latest/alt-windows-authenticode-cert-thumbprint.txt'
+
 # Product messages default to English; Scripts/Config.ini with Language=TR
 # switches them to Turkish through the shared resolver. A missing language
 # entry is confirmed at startup: an interactive console is asked once and the
 # answer is saved to the file.
-. (Join-Path $PSScriptRoot '..\Scripts\Get-ProjectText.ps1')
+. (Join-Path $PSScriptRoot $script:ProjectTextRelativePath)
 $null = Initialize-ProjectLanguageConfig
 Write-ProjectStartupHint -Parameters '-Check, -LogPath <path>'
 
@@ -82,12 +132,6 @@ try {
     # PowerShell 7 ignores this setting; failure is not critical.
 }
 
-$script:ScriptName = 'Brave-Internal-Nightly-Updater'
-$script:VersionUrl = 'https://versions.brave.com/latest/internal/nightly-windows-x64.version'
-$script:GitHubApiBase = 'https://api.github.com/repos/brave/brave-browser/releases/tags/'
-$script:AssetName = 'BraveBrowserStandaloneNightlySetup.exe'
-$script:MainThumbprintUrl = 'https://brave-browser-downloads.s3.brave.com/latest/main-windows-authenticode-cert-thumbprint.txt'
-$script:AltThumbprintUrl = 'https://brave-browser-downloads.s3.brave.com/latest/alt-windows-authenticode-cert-thumbprint.txt'
 $script:LogFile = $null
 $script:LogWriteFailed = $false
 $script:NightlyAutoMode = $false
@@ -323,7 +367,7 @@ function Initialize-NightlyLog {
                 $null = New-Item -ItemType Directory -Path $directory -Force
             }
             if (-not (Test-Path -LiteralPath $resolved)) {
-                [IO.File]::WriteAllBytes($resolved, [byte[]](0xEF, 0xBB, 0xBF))
+                [IO.File]::WriteAllBytes($resolved, $script:Utf8Bom)
             }
             $script:LogFile = $resolved
             return
@@ -334,8 +378,8 @@ function Initialize-NightlyLog {
     }
 
     $projectRoot = Split-Path -Parent $PSScriptRoot
-    $logDirectory = Join-Path $projectRoot 'Logs\Brave-Internal-Nightly-Updater'
-    $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+    $logDirectory = Join-Path $projectRoot (Join-Path $script:LogFolderName $script:ScriptName)
+    $stamp = Get-Date -Format $script:TimestampFormat
     $logFile = Join-Path $logDirectory ("{0}_{1}.txt" -f $script:ScriptName, $stamp)
 
     try {
@@ -345,9 +389,9 @@ function Initialize-NightlyLog {
         if (Test-Path -LiteralPath $logFile) {
             $logFile = Join-Path $logDirectory ("{0}_{1}_{2}.txt" -f $script:ScriptName, $stamp, $PID)
         }
-        [IO.File]::WriteAllBytes($logFile, [byte[]](0xEF, 0xBB, 0xBF))
+        [IO.File]::WriteAllBytes($logFile, $script:Utf8Bom)
 
-        $indexPath = Join-Path $logDirectory 'index.txt'
+        $indexPath = Join-Path $logDirectory $script:LogIndexFileName
         if (-not (Test-Path -LiteralPath $indexPath)) {
             [IO.File]::WriteAllText(
                 $indexPath,
@@ -565,7 +609,7 @@ function Get-Sha256FromDigest {
     param([string]$Digest)
 
     if ([string]::IsNullOrWhiteSpace($Digest)) { return $null }
-    $match = [regex]::Match($Digest.Trim(), '^sha256:([0-9a-fA-F]{64})$')
+    $match = [regex]::Match($Digest.Trim(), '^' + [regex]::Escape($script:Sha256DigestPrefix) + '([0-9a-fA-F]{64})$')
     if (-not $match.Success) { return $null }
     return $match.Groups[1].Value.ToLowerInvariant()
 }
@@ -578,7 +622,7 @@ function ConvertFrom-Sha256Sidecar {
     if (-not $match.Success) { return $null }
 
     $fileName = [IO.Path]::GetFileName($match.Groups[2].Value.Trim())
-    if ($fileName -cnotmatch '^BraveBrowserStandaloneNightlySetup(?:_\d+(?:_\d+)*)?\.exe$') { return $null }
+    if ($fileName -cnotmatch ('^' + [regex]::Escape($script:AssetBaseName) + '(?:_\d+(?:_\d+)*)?\.exe$')) { return $null }
 
     return [pscustomobject]@{
         Hash     = $match.Groups[1].Value.ToLowerInvariant()
@@ -606,7 +650,7 @@ function Test-NightlyInstallerUrl {
     if ($uri.Port -ne 443) { return $false }
     if ($uri.UserInfo) { return $false }
 
-    $expectedPath = '/brave/brave-browser/releases/download/v' + $Version + '/' + $AssetName
+    $expectedPath = $script:GitHubDownloadPath + $script:TagPrefix + $Version + '/' + $AssetName
     if ($uri.AbsolutePath -cne $expectedPath) { return $false }
     if ($uri.Query -or $uri.Fragment) { return $false }
 
@@ -739,7 +783,7 @@ function Get-InternalNightlyVersion {
 function Get-NightlyRelease {
     param([string]$Version)
 
-    $uri = $script:GitHubApiBase + 'v' + [Uri]::EscapeDataString($Version)
+    $uri = $script:GitHubApiBase + $script:TagPrefix + [Uri]::EscapeDataString($Version)
     $headers = @{
         Accept                 = 'application/vnd.github+json'
         'User-Agent'           = 'Maintenance-Scripts-Brave-Update'
@@ -776,7 +820,7 @@ function Select-NightlyInstallerAsset {
 
     if ($null -eq $Release) { Stop-Nightly (T 'GitHub release record is empty.' 'GitHub sürüm kaydı boş.') $script:ExitRelease }
 
-    $expectedTag = 'v' + $Version
+    $expectedTag = $script:TagPrefix + $Version
     if ([string]$Release.tag_name -cne $expectedTag) {
         Stop-Nightly (T ("GitHub tag mismatch. Expected: {0}; got: {1}" -f $expectedTag, $Release.tag_name) ("GitHub etiketi uyuşmuyor. Beklenen: {0}; gelen: {1}" -f $expectedTag, $Release.tag_name)) $script:ExitRelease
     }
@@ -1022,7 +1066,7 @@ function Get-NightlyInstaller {
         Stop-Nightly (T 'LOCALAPPDATA was not found; the cache location cannot be determined.' 'LOCALAPPDATA bulunamadı; önbellek konumu belirlenemiyor.') $script:ExitEnvironment
     }
 
-    $script:CacheRoot = $localAppData.TrimEnd('\') + '\BraveInternalNightlyUpdater\Cache'
+    $script:CacheRoot = $localAppData.TrimEnd('\') + '\' + $script:ToolDataFolderName + '\' + $script:CacheFolderName
     try {
         if (-not (Test-Path -LiteralPath $script:CacheRoot)) {
             $null = New-Item -ItemType Directory -Path $script:CacheRoot -Force
@@ -1031,9 +1075,9 @@ function Get-NightlyInstaller {
         Stop-Nightly (T ("The cache folder could not be created: " + $_.Exception.Message) ("Önbellek klasörü oluşturulamadı: " + $_.Exception.Message)) $script:ExitEnvironment
     }
 
-    $fileName = 'BraveBrowserStandaloneNightlySetup_{0}.exe' -f $Version
+    $fileName = $script:AssetBaseName + '_' + $Version + '.exe'
     $finalPath = Join-Path $script:CacheRoot $fileName
-    $partialPath = $finalPath + '.part'
+    $partialPath = $finalPath + $script:PartialDownloadSuffix
 
     if (Test-Path -LiteralPath $partialPath) {
         Remove-Item -LiteralPath $partialPath -Force -ErrorAction SilentlyContinue
@@ -1114,11 +1158,7 @@ function Clear-NightlyCache {
 }
 
 function Get-BraveNightlyRegistryEntries {
-    $roots = @(
-        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
-        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
-        'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
-    )
+    $roots = $script:UninstallRegistryRoots
 
     $entries = @()
     foreach ($root in $roots) {
@@ -1228,7 +1268,7 @@ function Read-BraveNightlyExecutable {
     }
 
     $architecture = Get-PeArchitecture -Path $Path
-    if ($architecture -ne 'x64') {
+    if ($architecture -ne $script:RequiredArchitecture) {
         Stop-Nightly (T ("Brave Nightly is not x64 (architecture: " + $architecture + "); installation stopped.") ("Brave Nightly x64 değil (mimari: " + $architecture + "); kurulum durduruldu.")) $script:ExitDetection
     }
 
@@ -1287,12 +1327,12 @@ function Get-NightlyUserDataDirArgument {
     $value = $null
 
     foreach ($token in @(Split-NightlyCommandLine -CommandLine $CommandLine)) {
-        if ($token -match '^--type=') {
+        if ($token.StartsWith($script:ChromiumTypeSwitch, [StringComparison]::OrdinalIgnoreCase)) {
             $isHelperProcess = $true
             continue
         }
-        if ($token -match '^--user-data-dir=(.+)$') {
-            $candidate = $Matches[1].Trim()
+        if ($token.StartsWith($script:UserDataDirSwitch, [StringComparison]::OrdinalIgnoreCase)) {
+            $candidate = $token.Substring($script:UserDataDirSwitch.Length).Trim()
             if (-not [string]::IsNullOrWhiteSpace($candidate)) { $value = $candidate }
         }
     }
@@ -1311,12 +1351,12 @@ function Get-BraveNightlyProfilePath {
     if ($localAppData) {
         # Backslash-joined by hand: Join-Path would use the host separator,
         # and this string must match a Windows profile path on any runner.
-        $defaultPath = $localAppData.TrimEnd('\') + '\BraveSoftware\Brave-Browser-Nightly\User Data'
+        $defaultPath = $localAppData.TrimEnd('\') + '\' + $script:BraveInstallFolder + '\' + $script:BraveUserDataFolder
     }
 
     $customPaths = @()
     try {
-        $processes = @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'brave.exe'" -ErrorAction Stop)
+        $processes = @(Get-CimInstance -ClassName $script:ProcessClassName -Filter ("Name = '{0}'" -f $script:BraveExeName) -ErrorAction Stop)
         foreach ($process in $processes) {
             if (-not (Test-SameWindowsPath -Left ([string]$process.ExecutablePath) -Right $ExePath)) { continue }
             $value = Get-NightlyUserDataDirArgument -CommandLine ([string]$process.CommandLine)
@@ -1350,7 +1390,7 @@ function Get-BraveNightlyProfilePath {
 function Get-NightlyFullBackupRoot {
     $localAppData = Get-NightlyLocalAppData
     if (-not $localAppData) { return $null }
-    return (Join-Path (Join-Path $localAppData.TrimEnd('\', '/') 'BraveInternalNightlyUpdater') 'Full-Backup')
+    return (Join-Path (Join-Path $localAppData.TrimEnd('\', '/') $script:ToolDataFolderName) $script:FullBackupFolderName)
 }
 
 function Get-BraveNightlyBackupPath {
@@ -1363,7 +1403,7 @@ function Get-BraveNightlyBackupPath {
     $backupRoot = Get-NightlyFullBackupRoot
     if (-not $backupRoot) { return $null }
 
-    $baseName = 'UserData_' + $Timestamp.ToString('yyyyMMdd_HHmmss')
+    $baseName = $script:BackupFolderPrefix + $Timestamp.ToString($script:TimestampFormat)
     $candidate = Join-Path $backupRoot $baseName
     $suffix = 1
     while (Test-Path -LiteralPath $candidate) {
@@ -1563,7 +1603,7 @@ function Copy-BraveNightlyProfileBackup {
 
         $skippedReport = $null
         if ($skipped.Count -gt 0) {
-            $skippedReport = Join-Path $Destination '_Updater-SkippedFiles.txt'
+            $skippedReport = Join-Path $Destination $script:SkippedReportFileName
             try {
                 $reportLines = New-Object System.Collections.Generic.List[string]
                 $reportLines.Add((T 'Skipped profile files (path | reason):' 'Atlanan profil dosyaları (yol | neden):'))
@@ -1628,7 +1668,7 @@ function Remove-OldNightlyBackups {
     try { $currentFullPath = [IO.Path]::GetFullPath($CurrentDestination).TrimEnd('\') } catch { }
 
     foreach ($child in @(Get-ChildItem -LiteralPath $BackupRoot -Directory -Force -ErrorAction SilentlyContinue)) {
-        if ($child.Name -cnotmatch '^UserData_\d{8}_\d{6}(_\d+)?$') { continue }
+        if ($child.Name -cnotmatch $script:BackupFolderPattern) { continue }
         $childFullPath = $child.FullName
         try { $childFullPath = [IO.Path]::GetFullPath($child.FullName).TrimEnd('\') } catch { }
         if ([string]::Equals($childFullPath, $currentFullPath, [StringComparison]::OrdinalIgnoreCase)) { continue }
@@ -1679,7 +1719,7 @@ function Remove-NightlyFullBackup {
     if (-not [string]::Equals($parentKey, $rootKey, [StringComparison]::OrdinalIgnoreCase)) {
         return $refused
     }
-    if ([IO.Path]::GetFileName($targetPath) -cnotmatch '^UserData_\d{8}_\d{6}(_\d+)?$') {
+    if ([IO.Path]::GetFileName($targetPath) -cnotmatch $script:BackupFolderPattern) {
         return $refused
     }
     if (-not (Test-Path -LiteralPath $targetPath -PathType Container)) {
@@ -1728,7 +1768,7 @@ function Get-NightlyCriticalFileNames {
 function Get-NightlyCriticalBackupRoot {
     $localAppData = Get-NightlyLocalAppData
     if (-not $localAppData) { return $null }
-    return ($localAppData.TrimEnd('\') + '\BraveInternalNightlyUpdater\Temp-Backup')
+    return ($localAppData.TrimEnd('\') + '\' + $script:ToolDataFolderName + '\' + $script:TempBackupFolderName)
 }
 
 function Copy-NightlyCriticalFiles {
@@ -1740,7 +1780,7 @@ function Copy-NightlyCriticalFiles {
         return $null
     }
 
-    $sourceDir = Join-Path $ProfilePath 'Default'
+    $sourceDir = Join-Path $ProfilePath $script:BraveDefaultProfileFolder
     if (-not (Test-Path -LiteralPath $sourceDir -PathType Container)) {
         Write-Log ((T 'The Default profile folder was not found; no critical files were copied: ' 'Default profil klasörü bulunamadı; kritik dosyalar kopyalanmadı: ') + $sourceDir) 'WARN'
         return $null
@@ -1922,8 +1962,8 @@ function Complete-NightlyPostInstallVerification {
     Write-Log (T ('Critical profile file summary ({0} of {1} proven unchanged):' -f $provenCount, $totalCount) ('Kritik profil dosyası özeti ({1} dosyadan {0} tanesi değişmedi olarak delillendirildi):' -f $provenCount, $totalCount)) 'STEP'
 
     foreach ($entry in $entries) {
-        $beforeTime = if ($entry.ModifiedBefore) { ([datetime]$entry.ModifiedBefore).ToString('yyyy-MM-dd HH:mm:ss.fff') } else { '-' }
-        $afterTime = if ($entry.ModifiedAfter) { ([datetime]$entry.ModifiedAfter).ToString('yyyy-MM-dd HH:mm:ss.fff') } else { '-' }
+        $beforeTime = if ($entry.ModifiedBefore) { ([datetime]$entry.ModifiedBefore).ToString($script:DisplayTimestampFormat) } else { '-' }
+        $afterTime = if ($entry.ModifiedAfter) { ([datetime]$entry.ModifiedAfter).ToString($script:DisplayTimestampFormat) } else { '-' }
         $beforeSize = if ($null -ne $entry.SizeBefore) { [long]$entry.SizeBefore } else { 0 }
         $afterSize = if ($null -ne $entry.SizeAfter) { [long]$entry.SizeAfter } else { 0 }
 
@@ -2030,8 +2070,8 @@ function Resolve-BraveNightlyInstallation {
         $candidatePaths = @()
         if (-not [string]::IsNullOrWhiteSpace($entry.InstallLocation)) {
             $location = $entry.InstallLocation.Trim().Trim('"')
-            $candidatePaths += (Join-Path $location 'Application\brave.exe')
-            $candidatePaths += (Join-Path $location 'brave.exe')
+            $candidatePaths += (Join-Path $location $script:BraveExeRelativePath)
+            $candidatePaths += (Join-Path $location $script:BraveExeName)
         }
         $icon = Get-ExecutableFromDisplayIcon -DisplayIcon $entry.DisplayIcon
         if ($icon) { $candidatePaths += $icon }
@@ -2054,14 +2094,14 @@ function Resolve-BraveNightlyInstallation {
     $standardPaths = @()
     $localAppData = Get-NightlyLocalAppData
     if ($localAppData) {
-        $standardPaths += (Join-Path $localAppData 'BraveSoftware\Brave-Browser-Nightly\Application\brave.exe')
+        $standardPaths += (Join-Path $localAppData ($script:BraveInstallFolder + '\' + $script:BraveExeRelativePath))
     }
     if ($env:ProgramFiles) {
-        $standardPaths += (Join-Path $env:ProgramFiles 'BraveSoftware\Brave-Browser-Nightly\Application\brave.exe')
+        $standardPaths += (Join-Path $env:ProgramFiles ($script:BraveInstallFolder + '\' + $script:BraveExeRelativePath))
     }
     $programFilesX86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
     if ($programFilesX86) {
-        $standardPaths += (Join-Path $programFilesX86 'BraveSoftware\Brave-Browser-Nightly\Application\brave.exe')
+        $standardPaths += (Join-Path $programFilesX86 ($script:BraveInstallFolder + '\' + $script:BraveExeRelativePath))
     }
 
     foreach ($candidate in $standardPaths) {
@@ -2119,7 +2159,7 @@ function Get-BraveNightlyProcesses {
     $found = @()
 
     try {
-        $processes = @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'brave.exe' OR Name = 'brave_crashpad_handler.exe'" -ErrorAction Stop)
+        $processes = @(Get-CimInstance -ClassName $script:ProcessClassName -Filter ("Name = '{0}' OR Name = '{1}'" -f $script:BraveExeName, $script:CrashpadExeName) -ErrorAction Stop)
         foreach ($process in $processes) {
             $path = [string]$process.ExecutablePath
             if ([string]::IsNullOrWhiteSpace($path)) {
@@ -2141,7 +2181,7 @@ function Get-BraveNightlyProcesses {
             }
         }
     } catch {
-        foreach ($process in @(Get-Process -Name 'brave', 'brave_crashpad_handler' -ErrorAction SilentlyContinue)) {
+        foreach ($process in @(Get-Process -Name $script:BraveProcessName, $script:CrashpadProcessName -ErrorAction SilentlyContinue)) {
             $path = $null
             try { $path = [string]$process.Path } catch { $path = $null }
             if ([string]::IsNullOrWhiteSpace($path)) { continue }
@@ -2256,8 +2296,8 @@ function Test-NightlyCrashpadProcess {
         $leaf = $value.Trim()
         $separator = [Math]::Max($leaf.LastIndexOf('\'), $leaf.LastIndexOf('/'))
         if ($separator -ge 0) { $leaf = $leaf.Substring($separator + 1) }
-        if ([string]::Equals($leaf, 'brave_crashpad_handler.exe', [StringComparison]::OrdinalIgnoreCase) -or
-            [string]::Equals($leaf, 'brave_crashpad_handler', [StringComparison]::OrdinalIgnoreCase)) {
+        if ([string]::Equals($leaf, $script:CrashpadExeName, [StringComparison]::OrdinalIgnoreCase) -or
+            [string]::Equals($leaf, $script:CrashpadProcessName, [StringComparison]::OrdinalIgnoreCase)) {
             return $true
         }
     }
@@ -2565,7 +2605,7 @@ function Read-NightlyConsent {
 function Get-NightlyAutoModePreference {
     # $null: no saved choice (absent, empty, or unrecognized); otherwise the
     # saved Yes/No.
-    $value = Get-ProjectConfigValue -Key 'BraveAutoMode'
+    $value = Get-ProjectConfigValue -Key $script:AutoModeConfigKey
     if ([string]::IsNullOrWhiteSpace($value)) { return $null }
     $normalized = $value.Trim().ToUpperInvariant()
     if ($normalized -in @('YES', 'Y', 'TRUE', '1', 'ON', 'ALWAYS')) { return $true }
@@ -2582,7 +2622,7 @@ function Save-NightlyAutoModePreference {
     $comment = T `
         'Brave updater preference. Applies to: Brave-Internal-Nightly-Updater.' `
         'Brave güncelleyici tercihi. Uygulandığı betik: Brave-Internal-Nightly-Updater.'
-    return (Set-ProjectConfigValue -Key 'BraveAutoMode' -Value $value -Comment $comment)
+    return (Set-ProjectConfigValue -Key $script:AutoModeConfigKey -Value $value -Comment $comment)
 }
 
 function Initialize-NightlyAutoModeStartup {
@@ -2837,7 +2877,7 @@ function Install-NightlyPackage {
         Stop-Nightly (T ('Installation path changed. Before: {0}; after: {1}' -f $Installed.InstallDir, $after.InstallDir) ('Kurulum yolu değişti. Önce: {0}; sonra: {1}' -f $Installed.InstallDir, $after.InstallDir)) $script:ExitPostInstall
     }
 
-    if ($after.Architecture -ne 'x64') {
+    if ($after.Architecture -ne $script:RequiredArchitecture) {
         Stop-Nightly ((T 'Post-install architecture is not x64: ' 'Kurulum sonrası mimari x64 değil: ') + $after.Architecture) $script:ExitPostInstall
     }
 
