@@ -117,6 +117,7 @@ Describe 'Update-Components command patterns' {
                 $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name
             }, $true))[0]
             $func | Should -Not -BeNullOrEmpty
+            $func.Extent.Text | Should -Not -Match 'Python\.PythonInstallManager'
             $func.Extent.Text | Should -Not -Match 'PythonManagerWingetId'
         }
         $reportFunc = @($ast.FindAll({ param($n)
@@ -126,6 +127,7 @@ Describe 'Update-Components command patterns' {
         $reportFunc.Extent.Text | Should -Match '--id., \$script:PythonManagerWingetId, .--exact.'
         $reportFunc.Extent.Text | Should -Not -Match 'Run-Command'
         $script:PythonManagerWingetId | Should -Be 'Python.PythonInstallManager'
+        $script:Text | Should -Not -Match "upgrade.+Python\.PythonInstallManager"
         $script:Text | Should -Not -Match "upgrade.+PythonManagerWingetId"
         $script:Text | Should -Match 'function Resolve-PythonWingetPackage'
         $script:Text | Should -Match 'function Get-PyManagerRuntimeLatest'
@@ -1209,6 +1211,7 @@ Describe 'Update-Components Python inventory' {
         $script:Text | Should -Match "'--id', \`$script:PythonLauncherWingetId, '--exact'"
         $script:Text | Should -Match 'Python Launcher update available'
         $script:Text | Should -Match 'Compare-ToolVersion -Candidate \$pyLauncherAvailable -Current \$pyLauncherVersion'
+        $script:Text | Should -Not -Match "upgrade.+Python\.Launcher"
         $script:Text | Should -Not -Match 'upgrade.+\$script:PythonLauncherWingetId'
     }
 
@@ -1336,6 +1339,7 @@ Describe 'Update-Components pip packages read path' {
         $func = @($script:PipFuncs | Where-Object { $_.Name -eq 'Get-PipOutdated' })[0]
         $func.Extent.Text | Should -Match "Invoke-NativeCapture -Command \`$script:PythonCommand"
         # No bare native call: the piped form was the crash path on 5.1.
+        $func.Extent.Text | Should -Not -Match '(?m)^\s*py -m pip'
         $func.Extent.Text | Should -Not -Match '(?m)^\s*& \$script:PythonCommand -m pip'
         $func.Extent.Text | Should -Not -Match '\| ConvertFrom-Json'
         # The caller must branch on $null before it can say "up to date".
