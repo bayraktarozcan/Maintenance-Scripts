@@ -256,6 +256,53 @@ Describe 'Batch static checks' {
         $bad = Select-String -LiteralPath $_.FullName -Pattern 'set "(TMP|TEMP|PATH|PATHEXT|CD|DATE|TIME|OS|COMSPEC|PROMPT|WINDIR|SYSTEMROOT|SYSTEMDRIVE|APPDATA|LOCALAPPDATA|USERPROFILE|COMPUTERNAME|USERNAME|NUMBER_OF_PROCESSORS)="'
         $bad | Should -BeNullOrEmpty
     }
+    It 'Defines every variable it expands' -ForEach $script:BatFiles {
+        # cmd expands an undefined variable to an empty string without a word
+        # of warning, so a misspelled or never-set name runs the command wrong
+        # silently. Every %NAME% must be set in the same file, supplied by cmd
+        # itself, or assigned by the timer subroutines at their call sites.
+        $sourceText = [System.IO.File]::ReadAllText($_.FullName)
+        $fromCmd = @(
+            'RANDOM', 'ERRORLEVEL', 'TIME', 'TEMP', 'TMP', 'LOCALAPPDATA', 'SystemRoot',
+            'ProgramFiles', 'ProgramFiles(x86)', 'USERNAME', 'COMPUTERNAME', 'DATE', 'CD',
+            'PROMPT', 'CMDEXTVERSION', 'CMDCMDLINE'
+        )
+        $knownNames = @()
+        # CultureInvariant: on a Turkish-locale host, IgnoreCase alone makes
+        # .NET place 'I' outside the ASCII range [A-Za-z], so a name such as
+        # SCRIPTNAME silently matched nothing (measured: 8 of 21 set lines on
+        # Windows PowerShell 5.1 with tr-TR).
+        $defineOptions = [System.Text.RegularExpressions.RegexOptions]::IgnoreCase -bor
+            [System.Text.RegularExpressions.RegexOptions]::Multiline -bor
+            [System.Text.RegularExpressions.RegexOptions]::CultureInvariant
+        foreach ($definePattern in @(
+            '^\s*set\s+"?([A-Za-z_][A-Za-z0-9_]*)\s*=',
+            '^\s*set\s+/(?:a|p)\s+"?([A-Za-z_][A-Za-z0-9_]*)',
+            'do\s+set\s+"?([A-Za-z_][A-Za-z0-9_]*)\s*='
+        )) {
+            foreach ($setMatch in [regex]::Matches($sourceText, $definePattern, $defineOptions)) {
+                $knownNames += $setMatch.Groups[1].Value.ToUpperInvariant()
+            }
+        }
+        # The timer subroutines assign the names their callers pass:
+        # call :StartTimer S1_START / call :StopTimer "%S1_START%" S1_MS "%TIME%".
+        foreach ($timerCall in [regex]::Matches($sourceText, '(?m)^\s*call :(?:StartTimer|StopTimer)\b[^\r\n]*')) {
+            $callWords = @($timerCall.Value.Trim() -split '\s+')
+            foreach ($callWord in @($callWords | Select-Object -Skip 2)) {
+                $timerName = $callWord.Trim('"')
+                if ($timerName -match '^[A-Za-z_][A-Za-z0-9_]*$') { $knownNames += $timerName.ToUpperInvariant() }
+            }
+        }
+
+        $unknownNames = @()
+        foreach ($refMatch in [regex]::Matches($sourceText, '%([A-Za-z_][A-Za-z0-9_]*)%')) {
+            $refName = $refMatch.Groups[1].Value.ToUpperInvariant()
+            if ($knownNames -contains $refName) { continue }
+            if ($fromCmd -contains $refName) { continue }
+            $unknownNames += $refName
+        }
+        ($unknownNames | Sort-Object -Unique) | Should -BeNullOrEmpty -Because ('every expansion in ' + $_.Name + ' needs a definition')
+    }
     It 'Starts with @echo off and ends with a pause guard' -ForEach $script:BatFiles {
         $lines = [System.IO.File]::ReadAllLines($_.FullName) | Where-Object { $_.Trim() -ne '' }
         $lines[0] | Should -Be '@echo off'
