@@ -15,25 +15,28 @@ Describe 'Pre-push gate invariants' {
 
     It 'Runs the local gate after the per-ref mojibake checks' {
         $text = [IO.File]::ReadAllText($script:Hook)
-        $text | Should -Match 'Check-Mojibake\.ps1'
+        $text | Should -Match 'GIT=git'
+        $text | Should -Match 'PS7=pwsh'
+        $text | Should -Match 'PS51=powershell'
+        $text | Should -Match 'MOJIBAKE_CHECK=Tools/Check-Mojibake\.ps1'
         $text | Should -Match '-Commits -CommitRange'
-        $text | Should -Match 'Tools/Invoke-Gate\.ps1'
-        $mojibakeAt = $text.IndexOf('Check-Mojibake.ps1 -Commits')
-        $gateAt = $text.IndexOf('Tools/Invoke-Gate.ps1')
+        $text | Should -Match 'GATE=Tools/Invoke-Gate\.ps1'
+        $mojibakeAt = $text.IndexOf('$MOJIBAKE_CHECK" -Commits')
+        $gateAt = $text.IndexOf('$root/$GATE')
         $gateAt | Should -BeGreaterThan $mojibakeAt
         $text | Should -Match 'pre-push: local gate failed'
     }
 
     It 'Fails the push when the gate fails' {
         $text = [IO.File]::ReadAllText($script:Hook)
-        $text | Should -Match 'if ! "\$PS" -NoProfile -File "\$root/Tools/Invoke-Gate\.ps1"'
+        $text | Should -Match 'if ! "\$PS" -NoProfile -File "\$root/\$GATE"'
         $text | Should -Match 'failed=1'
     }
 
     It 'Rejects an unsigned or lightweight tag push' {
         $text = [IO.File]::ReadAllText($script:Hook)
         $text | Should -Match 'refs/tags/\*'
-        $text | Should -Match 'git tag -v'
+        $text.Contains('"$GIT" tag -v') | Should -BeTrue
         $text | Should -Match 'not an annotated tag'
         $text | Should -Match 'no valid GPG signature'
         $tagAt = $text.IndexOf('refs/tags/*')
@@ -60,8 +63,8 @@ Describe 'Pre-commit secret scan invariants' {
     }
 
     It 'Runs the mojibake staged check before the secret scan' {
-        $mojibakeAt = $script:PreCommitText.IndexOf('Check-Mojibake.ps1" -Files -Staged')
-        $gitleaksAt = $script:PreCommitText.IndexOf('gitleaks git --staged')
+        $mojibakeAt = $script:PreCommitText.IndexOf('$MOJIBAKE_CHECK" -Files -Staged')
+        $gitleaksAt = $script:PreCommitText.IndexOf('"$GITLEAKS" git --staged')
         $mojibakeAt | Should -BeGreaterThan 0
         $gitleaksAt | Should -BeGreaterThan $mojibakeAt
     }
@@ -72,10 +75,13 @@ Describe 'Pre-commit secret scan invariants' {
         # committed unscanned. The staged git mode is the measured one; the
         # dedicated pre-commit mode scanned 0 bytes and passed planted
         # secrets, so it must never appear as a command here.
-        $script:PreCommitText | Should -Match 'gitleaks git --staged --redact=100 --exit-code 1 \.'
+        $script:PreCommitText | Should -Match 'GITLEAKS=gitleaks'
+        $script:PreCommitText.Contains('"$GITLEAKS" git --staged --redact=100 --exit-code 1 .') | Should -BeTrue
         $script:PreCommitText | Should -Match 'gitleaks not found; secret scan cannot run, refusing the commit'
         $script:PreCommitText | Should -Not -Match 'gitleaks\s+git\s+--pre-commit'
+        $script:PreCommitText | Should -Not -Match '\$GITLEAKS"?\s+git\s+--pre-commit'
         $script:PreCommitText | Should -Not -Match 'gitleaks protect'
+        $script:PreCommitText | Should -Not -Match '\$GITLEAKS"?\s+protect'
         $script:PreCommitText | Should -Not -Match 'secret scan skipped'
     }
 }

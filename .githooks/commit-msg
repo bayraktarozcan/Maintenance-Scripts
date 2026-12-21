@@ -3,15 +3,20 @@
 
 set -eu
 
-root=$(git rev-parse --show-toplevel)
+GIT=git
+PS7=pwsh
+PS51=powershell
+MOJIBAKE_CHECK=Tools/Check-Mojibake.ps1
 
-if command -v pwsh >/dev/null 2>&1; then
-  PS=pwsh
+root=$("$GIT" rev-parse --show-toplevel)
+
+if command -v "$PS7" >/dev/null 2>&1; then
+  PS=$PS7
 else
-  PS=powershell
+  PS=$PS51
 fi
 
-if ! "$PS" -NoProfile -File "$root/Tools/Check-Mojibake.ps1" -Message "$1"; then
+if ! "$PS" -NoProfile -File "$root/$MOJIBAKE_CHECK" -Message "$1"; then
   echo "commit-msg: commit message failed the mojibake check." >&2
   exit 1
 fi

@@ -5,15 +5,22 @@
 
 set -eu
 
-root=$(git rev-parse --show-toplevel)
+GIT=git
+PS7=pwsh
+PS51=powershell
+MOJIBAKE_CHECK=Tools/Check-Mojibake.ps1
+GATE=Tools/Invoke-Gate.ps1
+ZERO_SHA=0000000000000000000000000000000000000000
 
-if command -v pwsh >/dev/null 2>&1; then
-  PS=pwsh
+root=$("$GIT" rev-parse --show-toplevel)
+
+if command -v "$PS7" >/dev/null 2>&1; then
+  PS=$PS7
 else
-  PS=powershell
+  PS=$PS51
 fi
 
-z40=0000000000000000000000000000000000000000
+z40=$ZERO_SHA
 failed=0
 
 while read local_ref local_sha remote_ref remote_sha; do
@@ -23,11 +30,11 @@ while read local_ref local_sha remote_ref remote_sha; do
   case "$remote_ref" in
     refs/tags/*)
       tag_name=${remote_ref#refs/tags/}
-      tag_type=$(git cat-file -t "$local_sha" 2>/dev/null || echo missing)
+      tag_type=$("$GIT" cat-file -t "$local_sha" 2>/dev/null || echo missing)
       if [ "$tag_type" != "tag" ]; then
         echo "pre-push: $remote_ref is not an annotated tag; sign releases with git tag -s." >&2
         failed=1
-      elif ! git tag -v "$tag_name" >/dev/null 2>&1; then
+      elif ! "$GIT" tag -v "$tag_name" >/dev/null 2>&1; then
         echo "pre-push: $remote_ref has no valid GPG signature; sign it with git tag -s." >&2
         failed=1
       fi
@@ -38,14 +45,14 @@ while read local_ref local_sha remote_ref remote_sha; do
   else
     range="$remote_sha..$local_sha"
   fi
-  if ! "$PS" -NoProfile -File "$root/Tools/Check-Mojibake.ps1" -Commits -CommitRange "$range"; then
+  if ! "$PS" -NoProfile -File "$root/$MOJIBAKE_CHECK" -Commits -CommitRange "$range"; then
     echo "pre-push: mojibake check failed for $local_ref ($local_sha)." >&2
     failed=1
   fi
 done
 
 printf '%s\n' 'pre-push: running local gate'
-if ! "$PS" -NoProfile -File "$root/Tools/Invoke-Gate.ps1"; then
+if ! "$PS" -NoProfile -File "$root/$GATE"; then
   echo "pre-push: local gate failed." >&2
   failed=1
 fi
