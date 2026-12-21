@@ -146,6 +146,18 @@ Describe 'Update-Components command patterns' {
         $script:PowerShellWingetId | Should -Be 'Microsoft.PowerShell'
     }
 
+    It 'Keeps the plan, result and component vocabulary stable' {
+        $script:StateSkip | Should -Be 'Skip'
+        $script:StateUpdateAvailable | Should -Be 'Update available'
+        $script:StateUpToDate | Should -Be 'Up to date'
+        $script:StateSkipped | Should -Be 'Skipped'
+        $script:StateUnknown | Should -Be 'Unknown'
+        $script:StateUpdated | Should -Be 'Updated'
+        $script:StateError | Should -Be 'Error'
+        $script:StatePartiallyUpdated | Should -Be 'Partially updated'
+        ($script:Components.Values -join ',') | Should -Be 'Python runtime,pip,pip packages,pipx,pipx packages,Node.js runtime,npm,npm packages,gitleaks,actionlint,lychee,PowerShell 7,Pester,PSScriptAnalyzer'
+    }
+
     It 'Upgrades pip via py -m pip install --upgrade pip' {
         $script:Text | Should -Match '@\(.+-m.+pip.+install.+--upgrade.*pip.'
     }
@@ -242,8 +254,8 @@ Describe 'Update-Components host tools' {
         $script:Text | Should -Match 'foreach \(\$tool in \$script:HostTools\)'
         ($script:HostTools -join ',') | Should -Be 'gitleaks,actionlint,lychee'
         (($script:HostToolWingetIds.Keys | Sort-Object) -join ',') | Should -Be (($script:HostTools | Sort-Object) -join ',')
-        $script:Text | Should -Match "Set-Plan 'PowerShell 7'"
-        $script:Text | Should -Match "Set-Plan 'Pester'"
+        $script:Text | Should -Match 'Set-Plan \$script:Components\.PowerShell'
+        $script:Text | Should -Match 'Set-Plan \$script:Components\.Pester'
     }
 
     It 'Covers PSScriptAnalyzer as a PSGallery module row like Pester' {
@@ -251,12 +263,12 @@ Describe 'Update-Components host tools' {
         # updater covered: winget does not know the module and the gate
         # does not invoke it. Its row mirrors the Pester pattern exactly
         # (ListAvailable current, Find-Module latest, Update-Module apply).
-        @([regex]::Matches($script:Text, "Component = 'PSScriptAnalyzer';")).Count | Should -Be 2
+        $script:Text | Should -Match 'PSScriptAnalyzer = ''PSScriptAnalyzer'''
         $script:Text | Should -Match 'Get-Module -ListAvailable PSScriptAnalyzer'
         $script:Text | Should -Match 'Find-Module PSScriptAnalyzer'
-        $script:Text | Should -Match "Set-Plan 'PSScriptAnalyzer'"
+        $script:Text | Should -Match 'Set-Plan \$script:Components\.PSScriptAnalyzer'
         $script:Text | Should -Match 'Update-Module PSScriptAnalyzer -Force'
-        $script:Text | Should -Match "Set-Result 'PSScriptAnalyzer'"
+        $script:Text | Should -Match 'Set-Result \$script:Components\.PSScriptAnalyzer'
     }
 
     It 'Compares versions numerically instead of as raw strings' {
@@ -291,7 +303,7 @@ Describe 'Update-Components Check mode' {
         $script:Text | Should -Match 'Show-PhaseOneTotals'
         $script:Text | Should -Match 'CHECK MODE:'
         $script:Text | Should -Match 'exit \$\(if \(\$script:OverallFailed\) \{ 1 \} else \{ 0 \}\)'
-        $script:Text | Should -Match '\$uncheckedPlan = @\(\$script:Plan \| Where-Object \{ \$_\.Action -eq ''Unknown'' \}\)'
+        $script:Text | Should -Match '\$uncheckedPlan = @\(\$script:Plan \| Where-Object \{ \$_\.Action -eq \$script:StateUnknown \}\)'
     }
 }
 
@@ -317,24 +329,24 @@ Describe 'Update-Components two-phase tables' {
 
     It 'Prints detected package names once, where they are found' {
         $script:Text | Should -Match 'Write-Log "      - \$item"'
-        $script:Text | Should -Match 'Show-PlanItems -Component ''pip packages'''
-        $script:Text | Should -Match 'Show-PlanItems -Component ''pipx packages'''
-        $script:Text | Should -Match 'Show-PlanItems -Component ''npm packages'''
+        $script:Text | Should -Match 'Show-PlanItems -Component \$script:Components\.PipPackages'
+        $script:Text | Should -Match 'Show-PlanItems -Component \$script:Components\.PipxPackages'
+        $script:Text | Should -Match 'Show-PlanItems -Component \$script:Components\.NpmPackages'
         $script:Text | Should -Match '\$planRow\.Items = @\(\$outdated'
         $script:Text | Should -Match '\$planRow\.Items = @\(\$pipxOutdatedPkgs'
         $script:Text | Should -Match '\$planRow\.Items = @\(\$npmOutdated'
     }
 
     It 'Closes phase 1 with a count and the component names' {
-        $script:Text | Should -Match '\$updates = @\(\$script:Plan \| Where-Object \{ \$_.Action -eq ''Update available'' \}\)'
+        $script:Text | Should -Match '\$updates = @\(\$script:Plan \| Where-Object \{ \$_.Action -eq \$script:StateUpdateAvailable \}\)'
         $script:Text | Should -Match '\$names = \(\$updates \| ForEach-Object \{ Get-ComponentLabel \$_\.Component \}\) -join '', '''
         $script:Text | Should -Match '1/2 Found \{0\} update\(s\): \{1\}'
         $script:Text | Should -Match '1/2 \{0\} güncelleme bulundu: \{1\}'
     }
 
     It 'Highlights update-available rows and counts phase 2 successes' {
-        $script:Text | Should -Match '\$liveLevel = if \(\$Action -eq ''Update available''\) \{ ''UPDATE'' \}'
-        $script:Text | Should -Match '\$applied = @\(\$ResultRows \| Where-Object \{ \$plannedNames -contains \$_.Component -and \$_.Status -in @\(''Updated'', ''Up to date''\) \}\)'
+        $script:Text | Should -Match '\$liveLevel = if \(\$Action -eq \$script:StateUpdateAvailable\) \{ ''UPDATE'' \}'
+        $script:Text | Should -Match '\$applied = @\(\$ResultRows \| Where-Object \{ \$plannedNames -contains \$_.Component -and \$_.Status -in @\(\$script:StateUpdated, \$script:StateUpToDate\) \}\)'
         $script:Text | Should -Match '2/2 \{0\} of \{1\} component update\(s\) applied successfully'
     }
 
@@ -347,14 +359,14 @@ Describe 'Update-Components two-phase tables' {
     It 'Streams one live line per component without repeating it at the end' {
         $script:Text | Should -Match 'Write-Log "    \$\(Get-ComponentLabel \$Component\): \$\(Get-ActionLabel \$Action\)\$range\$detail" \$liveLevel'
         $script:Text | Should -Match 'Write-Log "    \$\(Get-ComponentLabel \$Component\): \$\(Get-ActionLabel \$Status\) \[\$after\]\$detail" \$rowLevel'
-        $script:Text | Should -Match '\$planned = @\(\$script:Plan \| Where-Object \{ \$_.Component -eq \$Component -and \$_.Action -eq ''Update available'' \}\)'
+        $script:Text | Should -Match '\$planned = @\(\$script:Plan \| Where-Object \{ \$_.Component -eq \$Component -and \$_.Action -eq \$script:StateUpdateAvailable \}\)'
         $script:Text | Should -Match 'if \(\$planned\.Count -eq 0\) \{ return \}'
         $script:Text | Should -Match 'only per-component line'
         $script:Text | Should -Match 'Everything else was already shown in phase 1; repeating it is noise'
     }
 
     It 'Guards the phase 2 header on a non-empty plan' {
-        $script:Text | Should -Match '\$plannedCount = @\(\$script:Plan \| Where-Object \{ \$_\.Action -eq ''Update available'' \}\)\.Count'
+        $script:Text | Should -Match '\$plannedCount = @\(\$script:Plan \| Where-Object \{ \$_\.Action -eq \$script:StateUpdateAvailable \}\)\.Count'
         $script:Text | Should -Match 'if \(\$plannedCount -gt 0\) \{ Write-Log "" \}'
     }
 
@@ -402,7 +414,7 @@ Describe 'Update-Components two-phase tables' {
                 @{ Component = 'pipx packages'; Items = @('ggshield 1.56.1') }
             )
 
-            Show-PlanItems -Component 'pip packages'
+            Show-PlanItems -Component $script:Components.PipPackages
             $script:CapturedItems.Count | Should -Be 0
             Show-PlanItems -Component 'unknown component'
             $script:CapturedItems.Count | Should -Be 0
@@ -420,18 +432,18 @@ Describe 'Update-Components two-phase tables' {
 
 Describe 'Update-Components pipx reporting' {
     It 'Keeps pipx itself and pipx-managed packages in separate rows' {
-        $script:Text | Should -Match "@\{ Component = 'pipx';\s+Action = 'Skip'"
-        $script:Text | Should -Match "@\{ Component = 'pipx packages';\s+Action = 'Skip'"
-        $script:Text | Should -Match "@\{ Component = 'pipx';\s+Status = 'Skipped'"
-        $script:Text | Should -Match "@\{ Component = 'pipx packages';\s+Status = 'Skipped'"
+        $script:Text | Should -Match 'Pipx\s+= ''pipx'''
+        $script:Text | Should -Match 'PipxPackages\s+= ''pipx packages'''
+        $script:Text | Should -Match '(?s)\$script:Plan = @\(\s*foreach \(\$componentName in \$script:Components\.Values\)'
+        $script:Text | Should -Match '(?s)\$script:Result = @\(\s*foreach \(\$componentName in \$script:Components\.Values\)'
     }
 
     It 'Plans the tool with real versions and its packages with per-package items' {
-        $script:Text | Should -Match 'Set-Plan ''pipx'' ''Update available'' \$pipxCurrent \$pipxLatest'
-        $script:Text | Should -Match 'Set-Plan ''pipx packages'' ''Update available'''
+        $script:Text | Should -Match 'Set-Plan \$script:Components\.Pipx \$script:StateUpdateAvailable \$pipxCurrent \$pipxLatest'
+        $script:Text | Should -Match 'Set-Plan \$script:Components\.PipxPackages \$script:StateUpdateAvailable'
         $script:Text | Should -Match '\$planRow\.Items = @\(\$pipxOutdatedPkgs \| ForEach-Object'
         $script:Text | Should -Match '\$planRow\.Details = \$planRow\.Items -join'
-        $script:Text | Should -Match "Show-PlanItems -Component 'pipx packages'"
+        $script:Text | Should -Match "Show-PlanItems -Component \`$script:Components\.PipxPackages"
         $script:Text | Should -Not -Match 'package\(s\) \+ pipx'
     }
 
@@ -455,22 +467,22 @@ Describe 'Update-Components pipx reporting' {
         # a second command would then fail or do nothing while reporting an error.
         $script:Text | Should -Match '\$pipxInstalledNow = Get-PipxVersion'
         $script:Text | Should -Match 'Resolve-PipxUpgradePlan -Installed \$pipxInstalledNow -Target \$pipxRow\.Target -Mode \(Get-PipxInstallMode\)'
-        $script:Text | Should -Match 'Set-Result ''pipx'' ''Updated'' \$pipxRow\.Current \$pipxInstalledNow'
+        $script:Text | Should -Match 'Set-Result \$script:Components\.Pipx \$script:StateUpdated \$pipxRow\.Current \$pipxInstalledNow'
         $script:Text | Should -Match 'pipx install mode not determined'
-        $script:Text | Should -Match 'Set-Result ''pipx'' ''Skipped'' \$pipxRow\.Current'
+        $script:Text | Should -Match 'Set-Result \$script:Components\.Pipx \$script:StateSkipped \$pipxRow\.Current'
         $script:Text | Should -Match 'upgrade finished without reaching'
     }
 
     It 'Reports the tool and its packages as separate results' {
-        $script:Text | Should -Match 'Set-Result ''pipx'' ''Updated'' \$pipxRow\.Current \$pipxAfter'
-        $script:Text | Should -Match 'Set-Result ''pipx packages'' \$status'
+        $script:Text | Should -Match 'Set-Result \$script:Components\.Pipx \$script:StateUpdated \$pipxRow\.Current \$pipxAfter'
+        $script:Text | Should -Match 'Set-Result \$script:Components\.PipxPackages \$status'
     }
 
     It 'Reports an unreadable pipx list as Unknown instead of up to date' {
         $script:Text | Should -Match 'function Get-PipxList'
         $script:Text | Should -Match 'return \$null'
         $script:Text | Should -Match 'return ,@\(\)'
-        $script:Text | Should -Match "Set-Plan 'pipx packages' 'Unknown'"
+        $script:Text | Should -Match 'Set-Plan \$script:Components\.PipxPackages \$script:StateUnknown'
         $script:Text | Should -Match 'pipx list could not be read'
     }
 
@@ -490,7 +502,7 @@ Describe 'Update-Components pipx reporting' {
         try {
             Invoke-Expression $snippet
             function Write-Log { param([string]$Message, [string]$Level = 'INFO') [void]$script:CapturedPlan.Add($Message) }
-            $script:Plan = @(@{ Component = 'pipx'; Action = 'Skip'; Current = ''; Target = ''; Details = '' })
+            $script:Plan = @(@{ Component = $script:Components.Pipx; Action = $script:StateSkip; Current = ''; Target = ''; Details = '' })
             $cases = @(
                 @{ Action = 'Up to date';       Current = '1.19.1'; Target = '1.19.1'; Expected = '    pipx: Up to date [1.19.1]' }
                 @{ Action = 'Update available'; Current = '1.19.1'; Target = '1.20.0'; Expected = '    pipx: Update available [1.19.1 -> 1.20.0]' }
@@ -498,7 +510,7 @@ Describe 'Update-Components pipx reporting' {
             )
             foreach ($case in $cases) {
                 $script:CapturedPlan = New-Object System.Collections.ArrayList
-                Set-Plan 'pipx' $case.Action $case.Current $case.Target
+                Set-Plan $script:Components.Pipx $case.Action $case.Current $case.Target
                 $script:CapturedPlan.Count | Should -Be 1
                 $script:CapturedPlan[0] | Should -BeExactly $case.Expected
             }
@@ -870,7 +882,7 @@ Describe 'Update-Components logging and structure' {
     It 'Fails the run when a component could not be checked' {
         # Regression: a transient winget source miss printed "Unknown" and the
         # run still ended with "All operations completed successfully", exit 0.
-        $script:Text | Should -Match '\$uncheckedRows = @\(\$script:Result \| Where-Object \{ \$_\.Status -eq ''Unknown'' \}\)'
+        $script:Text | Should -Match '\$uncheckedRows = @\(\$script:Result \| Where-Object \{ \$_\.Status -eq \$script:StateUnknown \}\)'
         $script:Text | Should -Match 'component\(s\) could not be checked'
     }
 
@@ -1184,7 +1196,8 @@ Describe 'Update-Components Python inventory' {
         $blockStart = $script:Text.IndexOf('# --- Python inventory')
         $blockStart | Should -BeGreaterThan 0
         $script:Text.Substring($blockStart, $pipAt - $blockStart) | Should -Not -Match 'Run-Command'
-        @([regex]::Matches($script:Text, "Component = '")).Count | Should -Be 28
+        $script:Components.Count | Should -Be 14
+        $script:ResultComponentNames.Count | Should -Be 14
     }
 
     It 'Detects a Python Launcher update without owning the upgrade' {
@@ -1326,7 +1339,7 @@ Describe 'Update-Components pip packages read path' {
         $func.Extent.Text | Should -Not -Match '(?m)^\s*& \$script:PythonCommand -m pip'
         $func.Extent.Text | Should -Not -Match '\| ConvertFrom-Json'
         # The caller must branch on $null before it can say "up to date".
-        $script:Text | Should -Match "(?s)if \(\`$null -eq \`$outdated\) \{.*?Set-Plan 'pip packages' 'Unknown'"
+        $script:Text | Should -Match '(?s)if \(\$null -eq \$outdated\) \{.*?Set-Plan \$script:Components\.PipPackages \$script:StateUnknown'
         $script:Text | Should -Match "(?s)elseif \(\`$outdated\.Count -gt 0\) \{"
     }
 
@@ -1336,7 +1349,7 @@ Describe 'Update-Components pip packages read path' {
         # empty list, and the row then closes with "0 packages / Up to date".
         @([regex]::Matches($script:Text, '\$null -eq \$outdated')).Count | Should -Be 2
         $script:Text | Should -Not -Match '\$outdated -and'
-        $script:Text | Should -Match "(?s)if \(\`$null -eq \`$outdated\) \{\s+# .*\r?\n\s+# .*\r?\n\s+Set-Result 'pip packages' 'Unknown'"
+        $script:Text | Should -Match '(?s)if \(\$null -eq \$outdated\) \{\s+# .*\r?\n\s+# .*\r?\n\s+Set-Result \$script:Components\.PipPackages \$script:StateUnknown'
     }
 
     It 'Verifies the installed set still reads after an upgrade' {
@@ -1376,8 +1389,8 @@ Describe 'Update-Components pip packages read path' {
 
     It 'Runs the metadata check before the result it can fail' {
         $script:Text | Should -Match '(?s)\$metadataOk = Test-PipMetadataHealth\s+if \(-not \$metadataOk\) \{ \$script:OverallFailed = \$true \}'
-        $script:Text | Should -Match "(?s)\`$status = if \(-not \`$metadataOk\) \{ 'Error' \}"
-        $script:Text | Should -Match "(?s)Set-Result 'pip packages' \`$status"
+        $script:Text | Should -Match "(?s)\`$status = if \(-not \`$metadataOk\) \{ \`$script:StateError \}"
+        $script:Text | Should -Match '(?s)Set-Result \$script:Components\.PipPackages \$status'
         $script:Text | Should -Match 'pip metadata is unreadable after the upgrade'
     }
 }

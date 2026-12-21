@@ -56,6 +56,36 @@ $script:HostToolWingetIds = @{
     'lychee'     = 'lycheeverse.lychee'
 }
 
+# Plan actions and result statuses: one spelling per state, shared by the
+# collectors, the comparisons and the label switch.
+$script:StateSkip = 'Skip'
+$script:StateUpdateAvailable = 'Update available'
+$script:StateUpToDate = 'Up to date'
+$script:StateSkipped = 'Skipped'
+$script:StateUnknown = 'Unknown'
+$script:StateUpdated = 'Updated'
+$script:StateError = 'Error'
+$script:StatePartiallyUpdated = 'Partially updated'
+
+# Component identities in display order: the plan and result collectors and
+# every row lookup use these names, so a row is renamed in one place.
+$script:Components = [ordered]@{
+    PythonRuntime    = 'Python runtime'
+    Pip              = 'pip'
+    PipPackages      = 'pip packages'
+    Pipx             = 'pipx'
+    PipxPackages     = 'pipx packages'
+    NodeRuntime      = 'Node.js runtime'
+    Npm              = 'npm'
+    NpmPackages      = 'npm packages'
+    Gitleaks         = 'gitleaks'
+    Actionlint       = 'actionlint'
+    Lychee           = 'lychee'
+    PowerShell       = 'PowerShell 7'
+    Pester           = 'Pester'
+    PSScriptAnalyzer = 'PSScriptAnalyzer'
+}
+
 # Product text is resolved through the shared language helper. English is the
 # default; Scripts/Config.ini selects Turkish with a Language=TR entry. A
 # missing config is confirmed at startup: an interactive console is asked once
@@ -110,38 +140,16 @@ function Write-UpdateComponentsReport {
 
 # Plan collector (what WILL be updated - detection phase)
 $script:Plan = @(
-    @{ Component = 'Python runtime';     Action = 'Skip';    Current = ''; Target = ''; Details = '' }
-    @{ Component = 'pip';                Action = 'Skip';    Current = ''; Target = ''; Details = '' }
-@{ Component = 'pip packages';       Action = 'Skip';    Current = ''; Target = ''; Details = '' }
-    @{ Component = 'pipx';             Action = 'Skip';    Current = ''; Target = ''; Details = '' }
-    @{ Component = 'pipx packages';    Action = 'Skip';    Current = ''; Target = ''; Details = '' }
-    @{ Component = 'Node.js runtime';    Action = 'Skip';    Current = ''; Target = ''; Details = '' }
-    @{ Component = 'npm';                Action = 'Skip';    Current = ''; Target = ''; Details = '' }
-    @{ Component = 'npm packages';       Action = 'Skip';    Current = ''; Target = ''; Details = '' }
-    @{ Component = 'gitleaks';           Action = 'Skip';    Current = ''; Target = ''; Details = '' }
-    @{ Component = 'actionlint';         Action = 'Skip';    Current = ''; Target = ''; Details = '' }
-    @{ Component = 'lychee';             Action = 'Skip';    Current = ''; Target = ''; Details = '' }
-    @{ Component = 'PowerShell 7';       Action = 'Skip';    Current = ''; Target = ''; Details = '' }
-    @{ Component = 'Pester';             Action = 'Skip';    Current = ''; Target = ''; Details = '' }
-    @{ Component = 'PSScriptAnalyzer';   Action = 'Skip';    Current = ''; Target = ''; Details = '' }
+    foreach ($componentName in $script:Components.Values) {
+        @{ Component = $componentName; Action = $script:StateSkip; Current = ''; Target = ''; Details = '' }
+    }
 )
 
 # Result collector (what WAS updated - execution phase)
 $script:Result = @(
-    @{ Component = 'Python runtime';     Status = 'Skipped'; Before = ''; After = ''; Details = '' }
-    @{ Component = 'pip';                Status = 'Skipped'; Before = ''; After = ''; Details = '' }
-    @{ Component = 'pip packages';       Status = 'Skipped'; Before = ''; After = ''; Details = '' }
-    @{ Component = 'pipx';             Status = 'Skipped'; Before = ''; After = ''; Details = '' }
-    @{ Component = 'pipx packages';    Status = 'Skipped'; Before = ''; After = ''; Details = '' }
-    @{ Component = 'Node.js runtime';    Status = 'Skipped'; Before = ''; After = ''; Details = '' }
-    @{ Component = 'npm';                Status = 'Skipped'; Before = ''; After = ''; Details = '' }
-    @{ Component = 'npm packages';       Status = 'Skipped'; Before = ''; After = ''; Details = '' }
-    @{ Component = 'gitleaks';           Status = 'Skipped'; Before = ''; After = ''; Details = '' }
-    @{ Component = 'actionlint';         Status = 'Skipped'; Before = ''; After = ''; Details = '' }
-    @{ Component = 'lychee';             Status = 'Skipped'; Before = ''; After = ''; Details = '' }
-    @{ Component = 'PowerShell 7';       Status = 'Skipped'; Before = ''; After = ''; Details = '' }
-    @{ Component = 'Pester';             Status = 'Skipped'; Before = ''; After = ''; Details = '' }
-    @{ Component = 'PSScriptAnalyzer';   Status = 'Skipped'; Before = ''; After = ''; Details = '' }
+    foreach ($componentName in $script:Components.Values) {
+        @{ Component = $componentName; Status = $script:StateSkipped; Before = ''; After = ''; Details = '' }
+    }
 )
 
 # Single source of truth for the collector shape. Derived once, before any
@@ -1019,7 +1027,7 @@ function Compare-ToolVersion {
     # component as -1, which makes 7.7.0 smaller than 7.7.0.0.
     # Returns Newer / Same / Older / Unknown.
     $shape = '^\d{1,9}(\.\d{1,9}){0,3}$'
-    if ($Candidate -notmatch $shape -or $Current -notmatch $shape) { return 'Unknown' }
+    if ($Candidate -notmatch $shape -or $Current -notmatch $shape) { return $script:StateUnknown }
     $candidateParts = @($Candidate.Split('.') | ForEach-Object { [int]$_ })
     $currentParts = @($Current.Split('.') | ForEach-Object { [int]$_ })
     $count = [Math]::Max($candidateParts.Count, $currentParts.Count)
@@ -1045,11 +1053,11 @@ function Get-ComponentLabel {
     # JSON report and the internal comparisons keep one stable vocabulary.
     param([string]$Component)
     switch ($Component) {
-        'Python runtime' { return (T 'Python runtime' 'Python çalışma zamanı') }
-        'pip packages' { return (T 'pip packages' 'pip paketleri') }
-        'pipx packages' { return (T 'pipx packages' 'pipx paketleri') }
-        'Node.js runtime' { return (T 'Node.js runtime' 'Node.js çalışma zamanı') }
-        'npm packages' { return (T 'npm packages' 'npm paketleri') }
+        $script:Components.PythonRuntime { return (T $script:Components.PythonRuntime 'Python çalışma zamanı') }
+        $script:Components.PipPackages { return (T $script:Components.PipPackages 'pip paketleri') }
+        $script:Components.PipxPackages { return (T $script:Components.PipxPackages 'pipx paketleri') }
+        $script:Components.NodeRuntime { return (T $script:Components.NodeRuntime 'Node.js çalışma zamanı') }
+        $script:Components.NpmPackages { return (T $script:Components.NpmPackages 'npm paketleri') }
         default { return $Component }
     }
 }
@@ -1059,14 +1067,14 @@ function Get-ActionLabel {
     # values stay English because the phase totals and the JSON report match on them.
     param([string]$Action)
     switch ($Action) {
-        'Update available'  { return (T 'Update available' 'Güncelleme var') }
-        'Up to date'        { return (T 'Up to date' 'Güncel') }
-        'Skipped'           { return (T 'Skipped' 'Atlandı') }
-        'Skip'              { return (T 'Skip' 'Atla') }
-        'Unknown'           { return (T 'Unknown' 'Bilinmiyor') }
-        'Updated'           { return (T 'Updated' 'Güncellendi') }
-        'Partially updated' { return (T 'Partially updated' 'Kısmen güncellendi') }
-        'Error'             { return (T 'Error' 'Hata') }
+        $script:StateUpdateAvailable  { return (T $script:StateUpdateAvailable 'Güncelleme var') }
+        $script:StateUpToDate        { return (T $script:StateUpToDate 'Güncel') }
+        $script:StateSkipped           { return (T $script:StateSkipped 'Atlandı') }
+        $script:StateSkip              { return (T $script:StateSkip 'Atla') }
+        $script:StateUnknown           { return (T $script:StateUnknown 'Bilinmiyor') }
+        $script:StateUpdated           { return (T $script:StateUpdated 'Güncellendi') }
+        $script:StatePartiallyUpdated { return (T $script:StatePartiallyUpdated 'Kısmen güncellendi') }
+        $script:StateError             { return (T $script:StateError 'Hata') }
         default { return $Action }
     }
 }
@@ -1085,7 +1093,7 @@ function Set-Plan {
     # A single value is shown once; equal versions and an empty target never
     # render a dangling or repeated arrow.
     $range = if ($Current -and $Target -and $Target -ne $Current) { " [$Current -> $Target]" } elseif ($Current) { " [$Current]" } else { '' }
-    $liveLevel = if ($Action -eq 'Update available') { 'UPDATE' } else { 'INFO' }
+    $liveLevel = if ($Action -eq $script:StateUpdateAvailable) { 'UPDATE' } else { 'INFO' }
     Write-Log "    $(Get-ComponentLabel $Component): $(Get-ActionLabel $Action)$range$detail" $liveLevel
 }
 
@@ -1130,7 +1138,7 @@ function Set-Result {
     }
     # Only components with a planned update get a second line in phase 2.
     # Everything else was already shown in phase 1; repeating it is noise.
-    $planned = @($script:Plan | Where-Object { $_.Component -eq $Component -and $_.Action -eq 'Update available' })
+    $planned = @($script:Plan | Where-Object { $_.Component -eq $Component -and $_.Action -eq $script:StateUpdateAvailable })
     if ($planned.Count -eq 0) { return }
 
     $after = if ($After) { $After } elseif ($Before) { $Before } else { '' }
@@ -1158,7 +1166,7 @@ function Show-PlanItems {
 function Show-PhaseOneTotals {
 
     # Closing count for phase 1: the number and the names, nothing else.
-    $updates = @($script:Plan | Where-Object { $_.Action -eq 'Update available' })
+    $updates = @($script:Plan | Where-Object { $_.Action -eq $script:StateUpdateAvailable })
     $names = ($updates | ForEach-Object { Get-ComponentLabel $_.Component }) -join ', '
 
     Write-Log ""
@@ -1179,9 +1187,9 @@ function Show-PhaseTotals {
     # Planned rows whose operation finished without an Error or partial state.
     # "Up to date" here means the update was attempted and nothing was left to
     # change; the live component lines above still show the distinction.
-    $planned = @($PlanRows | Where-Object { $_.Action -eq 'Update available' })
+    $planned = @($PlanRows | Where-Object { $_.Action -eq $script:StateUpdateAvailable })
     $plannedNames = @($planned | ForEach-Object { $_.Component })
-    $applied = @($ResultRows | Where-Object { $plannedNames -contains $_.Component -and $_.Status -in @('Updated', 'Up to date') })
+    $applied = @($ResultRows | Where-Object { $plannedNames -contains $_.Component -and $_.Status -in @($script:StateUpdated, $script:StateUpToDate) })
 
     if ($planned.Count -eq 0) {
         Write-Log (T '2/2 No component updates to apply' '2/2 Uygulanacak bileşen güncellemesi yok') 'OK'
@@ -1229,13 +1237,13 @@ if (Test-Command $script:WingetCommand -and (Test-Command $script:PythonCommand)
         if ($pyStatus.Source) { $pyDetail += (T ('; source: {0}' -f $pyStatus.Source) ('; kaynak: {0}' -f $pyStatus.Source)) }
         $pyCmp = Compare-ToolVersion -Candidate $pyStatus.Available -Current $pyCurrent
         if ($pyCmp -eq 'Newer') {
-            Set-Plan 'Python runtime' 'Update available' $pyCurrent $pyStatus.Available $pyDetail
+            Set-Plan $script:Components.PythonRuntime $script:StateUpdateAvailable $pyCurrent $pyStatus.Available $pyDetail
         } elseif ($pyCmp -in @('Same', 'Older') -or ($pyStatus.NoUpgradeMatch -and -not $pyStatus.Available)) {
-            Set-Plan 'Python runtime' 'Up to date' $pyCurrent $pyCurrent $pyDetail
+            Set-Plan $script:Components.PythonRuntime $script:StateUpToDate $pyCurrent $pyCurrent $pyDetail
         } elseif (-not $pyWingetId) {
-            Set-Plan 'Python runtime' 'Skipped' $pyCurrent '' (T 'Version not detected / winget ID not found' 'Sürüm algılanamadı / winget kimliği bulunamadı')
+            Set-Plan $script:Components.PythonRuntime $script:StateSkipped $pyCurrent '' (T 'Version not detected / winget ID not found' 'Sürüm algılanamadı / winget kimliği bulunamadı')
         } else {
-            Set-Plan 'Python runtime' 'Unknown' $pyCurrent '' "$pyDetail; $($pyStatus.Note)"
+            Set-Plan $script:Components.PythonRuntime $script:StateUnknown $pyCurrent '' "$pyDetail; $($pyStatus.Note)"
         }
     } elseif (Test-Command $script:PythonManagerCommand) {
         # Manager-managed (or winget-untracked) runtime: the target version
@@ -1253,19 +1261,19 @@ if (Test-Command $script:WingetCommand -and (Test-Command $script:PythonCommand)
         if ($pyCmp -eq 'Newer') {
             $script:PyUpdateVia = $script:PythonManagerCommand
             $script:PyManagerTag = $pyMgr.Tag
-            Set-Plan 'Python runtime' 'Update available' $pyCurrent $pyMgr.Version $pyDetail
+            Set-Plan $script:Components.PythonRuntime $script:StateUpdateAvailable $pyCurrent $pyMgr.Version $pyDetail
         } elseif ($pyCmp -in @('Same', 'Older')) {
-            Set-Plan 'Python runtime' 'Up to date' $pyCurrent $pyCurrent $pyDetail
+            Set-Plan $script:Components.PythonRuntime $script:StateUpToDate $pyCurrent $pyCurrent $pyDetail
         } else {
-            Set-Plan 'Python runtime' 'Unknown' $pyCurrent '' $pyDetail
+            Set-Plan $script:Components.PythonRuntime $script:StateUnknown $pyCurrent '' $pyDetail
         }
     } elseif (-not $pyWingetId) {
-        Set-Plan 'Python runtime' 'Skipped' $pyCurrent '' (T 'Version not detected / winget ID not found' 'Sürüm algılanamadı / winget kimliği bulunamadı')
+        Set-Plan $script:Components.PythonRuntime $script:StateSkipped $pyCurrent '' (T 'Version not detected / winget ID not found' 'Sürüm algılanamadı / winget kimliği bulunamadı')
     } else {
-        Set-Plan 'Python runtime' 'Unknown' $pyCurrent '' "winget: $pyWingetId"
+        Set-Plan $script:Components.PythonRuntime $script:StateUnknown $pyCurrent '' "winget: $pyWingetId"
     }
 } else {
-    Set-Plan 'Python runtime' 'Skipped' '' '' $(if (-not (Test-Command $script:WingetCommand)) { T 'winget not found' 'winget bulunamadı' } else { T 'py not found' 'py bulunamadı' })
+    Set-Plan $script:Components.PythonRuntime $script:StateSkipped '' '' $(if (-not (Test-Command $script:WingetCommand)) { T 'winget not found' 'winget bulunamadı' } else { T 'py not found' 'py bulunamadı' })
 }
 
 # --- Python inventory (read-only audit of every registered interpreter) ---
@@ -1324,14 +1332,14 @@ if (Test-Command $script:PythonCommand) {
     }
     $pipDetail = if ($pipLatestSource) { T ('source: {0}' -f $pipLatestSource) ('kaynak: {0}' -f $pipLatestSource) } else { T 'pip target version not determined' 'pip hedef sürümü belirlenemedi' }
     if ($pipLatest -and $pipLatest -ne $pipCurrent) {
-        Set-Plan 'pip' 'Update available' $pipCurrent $pipLatest $pipDetail
+        Set-Plan $script:Components.Pip $script:StateUpdateAvailable $pipCurrent $pipLatest $pipDetail
     } elseif ($pipLatest) {
-        Set-Plan 'pip' 'Up to date' $pipCurrent $pipCurrent $pipDetail
+        Set-Plan $script:Components.Pip $script:StateUpToDate $pipCurrent $pipCurrent $pipDetail
     } else {
-        Set-Plan 'pip' 'Unknown' $pipCurrent '' $pipDetail
+        Set-Plan $script:Components.Pip $script:StateUnknown $pipCurrent '' $pipDetail
     }
 } else {
-    Set-Plan 'pip' 'Skipped' '' '' (T 'py not found' 'py bulunamadı')
+    Set-Plan $script:Components.Pip $script:StateSkipped '' '' (T 'py not found' 'py bulunamadı')
 }
 
 # --- pip packages ---
@@ -1340,20 +1348,20 @@ if (Test-Command $script:PythonCommand) {
     if ($null -eq $outdated) {
         # The list could not be read; that is a gap in the check, not an
         # up-to-date result, so it is planned as Unknown and named.
-        Set-Plan 'pip packages' 'Unknown' '' '' (T 'outdated list could not be read' 'eski paket listesi okunamadı')
+        Set-Plan $script:Components.PipPackages $script:StateUnknown '' '' (T 'outdated list could not be read' 'eski paket listesi okunamadı')
     } elseif ($outdated.Count -gt 0) {
         $details = ($outdated | ForEach-Object { "$($_.name) $($_.version) -> $($_.latest_version)" }) -join ', '
         $countLabel = T ('{0} package(s)' -f $outdated.Count) ('{0} paket' -f $outdated.Count)
-        Set-Plan 'pip packages' 'Update available' $countLabel $countLabel $details
-        $planRow = $script:Plan | Where-Object { $_.Component -eq 'pip packages' }
+        Set-Plan $script:Components.PipPackages $script:StateUpdateAvailable $countLabel $countLabel $details
+        $planRow = $script:Plan | Where-Object { $_.Component -eq $script:Components.PipPackages }
         $planRow.Items = @($outdated | ForEach-Object { "$($_.name) $($_.version) -> $($_.latest_version)" })
-        Show-PlanItems -Component 'pip packages'
+        Show-PlanItems -Component $script:Components.PipPackages
     } else {
         $zeroLabel = T '0 packages' '0 paket'
-        Set-Plan 'pip packages' 'Up to date' $zeroLabel $zeroLabel
+        Set-Plan $script:Components.PipPackages $script:StateUpToDate $zeroLabel $zeroLabel
     }
 } else {
-    Set-Plan 'pip packages' 'Skipped' '' '' (T 'py not found' 'py bulunamadı')
+    Set-Plan $script:Components.PipPackages $script:StateSkipped '' '' (T 'py not found' 'py bulunamadı')
 }
 
 # --- pipx ---
@@ -1366,14 +1374,14 @@ if (Test-Command $script:PythonCommand) {
     $pipxCurrent = Get-PipxVersion
     $pipxLatest = Get-PipxLatestVersion -Package 'pipx'
     if ($pipxLatest -and $pipxLatest -ne $pipxCurrent) {
-        Set-Plan 'pipx' 'Update available' $pipxCurrent $pipxLatest
+        Set-Plan $script:Components.Pipx $script:StateUpdateAvailable $pipxCurrent $pipxLatest
     } elseif ($pipxLatest) {
-        Set-Plan 'pipx' 'Up to date' $pipxCurrent $pipxCurrent
+        Set-Plan $script:Components.Pipx $script:StateUpToDate $pipxCurrent $pipxCurrent
     } else {
-        Set-Plan 'pipx' 'Unknown' $pipxCurrent '' (T 'latest version not determined' 'en son sürüm belirlenemedi')
+        Set-Plan $script:Components.Pipx $script:StateUnknown $pipxCurrent '' (T 'latest version not determined' 'en son sürüm belirlenemedi')
     }
 } else {
-    Set-Plan 'pipx' 'Skipped' '' '' (T 'py not found' 'py bulunamadı')
+    Set-Plan $script:Components.Pipx $script:StateSkipped '' '' (T 'py not found' 'py bulunamadı')
 }
 
 # --- pipx packages ---
@@ -1385,7 +1393,7 @@ if (Test-Command $script:PythonCommand) {
     if ($null -eq $pipxPkgs) {
         # A list that could not be read proves nothing; reporting it as
         # "up to date" would be a quiet lie.
-        Set-Plan 'pipx packages' 'Unknown' '' '' (T 'pipx list could not be read' 'pipx listesi okunamadı')
+        Set-Plan $script:Components.PipxPackages $script:StateUnknown '' '' (T 'pipx list could not be read' 'pipx listesi okunamadı')
     } else {
         foreach ($pkg in @($pipxPkgs)) {
             $latest = Get-PipxLatestVersion -Package $pkg.Name
@@ -1400,19 +1408,19 @@ if (Test-Command $script:PythonCommand) {
         if ($pipxOutdatedPkgs.Count -gt 0) {
             # Each outdated package gets its own line, with both versions. The
             # header carries no count and no package list, so nothing is repeated.
-            Set-Plan 'pipx packages' 'Update available'
-            $planRow = $script:Plan | Where-Object { $_.Component -eq 'pipx packages' }
+            Set-Plan $script:Components.PipxPackages $script:StateUpdateAvailable
+            $planRow = $script:Plan | Where-Object { $_.Component -eq $script:Components.PipxPackages }
             $planRow.Items = @($pipxOutdatedPkgs | ForEach-Object { "$($_.name) $($_.version) -> $($_.latest)" })
             # The JSON report carries no Items field, so the same list is recorded
             # in Details; Set-Plan already ran, so the console is not repeated.
             $planRow.Details = $planRow.Items -join ', '
-            Show-PlanItems -Component 'pipx packages'
+            Show-PlanItems -Component $script:Components.PipxPackages
         } else {
-            Set-Plan 'pipx packages' 'Up to date'
+            Set-Plan $script:Components.PipxPackages $script:StateUpToDate
         }
     }
 } else {
-    Set-Plan 'pipx packages' 'Skipped' '' '' (T 'py not found' 'py bulunamadı')
+    Set-Plan $script:Components.PipxPackages $script:StateSkipped '' '' (T 'py not found' 'py bulunamadı')
 }
 
 # --- Node.js runtime ---
@@ -1428,14 +1436,14 @@ if (Test-Command $script:WingetCommand -and (Test-Command $script:NodeCommand)) 
     if ($nodeStatus.Source) { $nodeDetail += (T ('; source: {0}' -f $nodeStatus.Source) ('; kaynak: {0}' -f $nodeStatus.Source)) }
     $nodeCmp = Compare-ToolVersion -Candidate $nodeStatus.Available -Current $nodeCurrent
     if ($nodeCmp -eq 'Newer') {
-        Set-Plan 'Node.js runtime' 'Update available' $nodeCurrent $nodeStatus.Available $nodeDetail
+        Set-Plan $script:Components.NodeRuntime $script:StateUpdateAvailable $nodeCurrent $nodeStatus.Available $nodeDetail
     } elseif ($nodeCmp -in @('Same', 'Older') -or ($nodeStatus.NoUpgradeMatch -and -not $nodeStatus.Available)) {
-        Set-Plan 'Node.js runtime' 'Up to date' $nodeCurrent $nodeCurrent $nodeDetail
+        Set-Plan $script:Components.NodeRuntime $script:StateUpToDate $nodeCurrent $nodeCurrent $nodeDetail
     } else {
-        Set-Plan 'Node.js runtime' 'Unknown' $nodeCurrent '' "$nodeDetail; $($nodeStatus.Note)"
+        Set-Plan $script:Components.NodeRuntime $script:StateUnknown $nodeCurrent '' "$nodeDetail; $($nodeStatus.Note)"
     }
 } else {
-    Set-Plan 'Node.js runtime' 'Skipped' '' '' $(if (-not (Test-Command $script:WingetCommand)) { T 'winget not found' 'winget bulunamadı' } else { T 'node not found' 'node bulunamadı' })
+    Set-Plan $script:Components.NodeRuntime $script:StateSkipped '' '' $(if (-not (Test-Command $script:WingetCommand)) { T 'winget not found' 'winget bulunamadı' } else { T 'node not found' 'node bulunamadı' })
 }
 
 # --- npm ---
@@ -1450,12 +1458,12 @@ if (Test-Command $script:NpmCommand) {
         if ($out) { $npmLatest = $out.Trim() }
     } catch { }
     if ($npmLatest -and $npmLatest -ne $npmCurrent) {
-        Set-Plan 'npm' 'Update available' $npmCurrent $npmLatest
+        Set-Plan $script:Components.Npm $script:StateUpdateAvailable $npmCurrent $npmLatest
     } else {
-        Set-Plan 'npm' 'Up to date' $npmCurrent $npmCurrent
+        Set-Plan $script:Components.Npm $script:StateUpToDate $npmCurrent $npmCurrent
     }
 } else {
-    Set-Plan 'npm' 'Skipped' '' '' (T 'npm not found' 'npm bulunamadı')
+    Set-Plan $script:Components.Npm $script:StateSkipped '' '' (T 'npm not found' 'npm bulunamadı')
 }
 
 # --- npm packages ---
@@ -1464,16 +1472,16 @@ if (Test-Command $script:NpmCommand) {
     if ($npmOutdated -and $npmOutdated.Count -gt 0) {
         $details = ($npmOutdated | ForEach-Object { "$($_.name) $($_.current) -> $($_.latest)" }) -join ', '
         $countLabel = T ('{0} package(s)' -f $npmOutdated.Count) ('{0} paket' -f $npmOutdated.Count)
-        Set-Plan 'npm packages' 'Update available' $countLabel $countLabel $details
-        $planRow = $script:Plan | Where-Object { $_.Component -eq 'npm packages' }
+        Set-Plan $script:Components.NpmPackages $script:StateUpdateAvailable $countLabel $countLabel $details
+        $planRow = $script:Plan | Where-Object { $_.Component -eq $script:Components.NpmPackages }
         $planRow.Items = @($npmOutdated | ForEach-Object { "$($_.name) $($_.current) -> $($_.latest)" })
-        Show-PlanItems -Component 'npm packages'
+        Show-PlanItems -Component $script:Components.NpmPackages
     } else {
         $zeroLabel = T '0 packages' '0 paket'
-        Set-Plan 'npm packages' 'Up to date' $zeroLabel $zeroLabel
+        Set-Plan $script:Components.NpmPackages $script:StateUpToDate $zeroLabel $zeroLabel
     }
 } else {
-    Set-Plan 'npm packages' 'Skipped' '' '' (T 'npm not found' 'npm bulunamadı')
+    Set-Plan $script:Components.NpmPackages $script:StateSkipped '' '' (T 'npm not found' 'npm bulunamadı')
 }
 
 # --- Host tools (winget: gitleaks, actionlint, lychee, PowerShell 7) ---
@@ -1482,7 +1490,7 @@ Write-Log (T '  - host tools (winget)' '  - yerel araçlar (winget)') 'INFO'
 foreach ($tool in $script:HostTools) {
     $tid = $script:HostToolWingetIds[$tool]
     if (-not (Test-Command $script:WingetCommand) -or -not (Test-Command $tool)) {
-        Set-Plan $tool 'Skipped' '' '' $(if (-not (Test-Command $script:WingetCommand)) { T 'winget not found' 'winget bulunamadı' } else { T ('{0} not found' -f $tool) ('{0} bulunamadı' -f $tool) })
+        Set-Plan $tool $script:StateSkipped '' '' $(if (-not (Test-Command $script:WingetCommand)) { T 'winget not found' 'winget bulunamadı' } else { T ('{0} not found' -f $tool) ('{0} bulunamadı' -f $tool) })
         continue
     }
     $tCur = & $tool @('--version') 2>&1 | Out-String
@@ -1490,11 +1498,11 @@ foreach ($tool in $script:HostTools) {
     $tStatus = Get-WingetPackageStatus -CandidateIds @($tid) -ExpectedVersion $tCur
     $tCmp = Compare-ToolVersion -Candidate $tStatus.Available -Current $tCur
     if ($tCmp -eq 'Newer') {
-        Set-Plan $tool 'Update available' $tCur $tStatus.Available "winget: $tid"
+        Set-Plan $tool $script:StateUpdateAvailable $tCur $tStatus.Available "winget: $tid"
     } elseif ($tCmp -in @('Same', 'Older') -or ($tStatus.NoUpgradeMatch -and -not $tStatus.Available)) {
-        Set-Plan $tool 'Up to date' $tCur $tCur "winget: $tid"
+        Set-Plan $tool $script:StateUpToDate $tCur $tCur "winget: $tid"
     } else {
-        Set-Plan $tool 'Unknown' $tCur '' "winget: $tid; $($tStatus.Note)"
+        Set-Plan $tool $script:StateUnknown $tCur '' "winget: $tid; $($tStatus.Note)"
     }
 }
 
@@ -1504,14 +1512,14 @@ if (Test-Command $script:WingetCommand) {
     $pwshStatus = Get-WingetPackageStatus -CandidateIds @($script:PowerShellWingetId) -ExpectedVersion $pwshCur
     $pwshCmp = Compare-ToolVersion -Candidate $pwshStatus.Available -Current $pwshCur
     if ($pwshCmp -eq 'Newer') {
-        Set-Plan 'PowerShell 7' 'Update available' $pwshCur $pwshStatus.Available "winget: $($script:PowerShellWingetId)"
+        Set-Plan $script:Components.PowerShell $script:StateUpdateAvailable $pwshCur $pwshStatus.Available "winget: $($script:PowerShellWingetId)"
     } elseif ($pwshCmp -in @('Same', 'Older') -or ($pwshStatus.NoUpgradeMatch -and -not $pwshStatus.Available)) {
-        Set-Plan 'PowerShell 7' 'Up to date' $pwshCur $pwshCur "winget: $($script:PowerShellWingetId)"
+        Set-Plan $script:Components.PowerShell $script:StateUpToDate $pwshCur $pwshCur "winget: $($script:PowerShellWingetId)"
     } else {
-        Set-Plan 'PowerShell 7' 'Unknown' $pwshCur '' "winget: $($script:PowerShellWingetId); $($pwshStatus.Note)"
+        Set-Plan $script:Components.PowerShell $script:StateUnknown $pwshCur '' "winget: $($script:PowerShellWingetId); $($pwshStatus.Note)"
     }
 } else {
-    Set-Plan 'PowerShell 7' 'Skipped' '' '' (T 'winget not found' 'winget bulunamadı')
+    Set-Plan $script:Components.PowerShell $script:StateSkipped '' '' (T 'winget not found' 'winget bulunamadı')
 }
 
 # --- Pester (PowerShell module, latest from PSGallery) ---
@@ -1521,14 +1529,14 @@ if (Test-Command $script:PwshCommand) {
     if (-not $pesterCur) { $pesterCur = T 'not installed' 'kurulu değil' }
     $pesterLatest = (& $script:PwshCommand -NoProfile -Command "(Find-Module Pester -ErrorAction SilentlyContinue).Version.ToString()" 2>&1 | Out-String).Trim()
     if ($pesterLatest -and $pesterLatest -ne $pesterCur) {
-        Set-Plan 'Pester' 'Update available' $pesterCur $pesterLatest (T 'PSGallery latest' 'PSGallery en son sürüm')
+        Set-Plan $script:Components.Pester $script:StateUpdateAvailable $pesterCur $pesterLatest (T 'PSGallery latest' 'PSGallery en son sürüm')
     } elseif ($pesterLatest) {
-        Set-Plan 'Pester' 'Up to date' $pesterCur $pesterCur (T 'PSGallery latest' 'PSGallery en son sürüm')
+        Set-Plan $script:Components.Pester $script:StateUpToDate $pesterCur $pesterCur (T 'PSGallery latest' 'PSGallery en son sürüm')
     } else {
-        Set-Plan 'Pester' 'Unknown' $pesterCur '' (T 'PSGallery lookup failed' 'PSGallery sorgusu başarısız')
+        Set-Plan $script:Components.Pester $script:StateUnknown $pesterCur '' (T 'PSGallery lookup failed' 'PSGallery sorgusu başarısız')
     }
 } else {
-    Set-Plan 'Pester' 'Skipped' '' '' (T 'pwsh not found' 'pwsh bulunamadı')
+    Set-Plan $script:Components.Pester $script:StateSkipped '' '' (T 'pwsh not found' 'pwsh bulunamadı')
 }
 
 # --- PSScriptAnalyzer (PowerShell module, latest from PSGallery) ---
@@ -1538,14 +1546,14 @@ if (Test-Command $script:PwshCommand) {
     if (-not $scriptAnalyzerCur) { $scriptAnalyzerCur = T 'not installed' 'kurulu değil' }
     $scriptAnalyzerLatest = (& $script:PwshCommand -NoProfile -Command "(Find-Module PSScriptAnalyzer -ErrorAction SilentlyContinue).Version.ToString()" 2>&1 | Out-String).Trim()
     if ($scriptAnalyzerLatest -and $scriptAnalyzerLatest -ne $scriptAnalyzerCur) {
-        Set-Plan 'PSScriptAnalyzer' 'Update available' $scriptAnalyzerCur $scriptAnalyzerLatest (T 'PSGallery latest' 'PSGallery en son sürüm')
+        Set-Plan $script:Components.PSScriptAnalyzer $script:StateUpdateAvailable $scriptAnalyzerCur $scriptAnalyzerLatest (T 'PSGallery latest' 'PSGallery en son sürüm')
     } elseif ($scriptAnalyzerLatest) {
-        Set-Plan 'PSScriptAnalyzer' 'Up to date' $scriptAnalyzerCur $scriptAnalyzerCur (T 'PSGallery latest' 'PSGallery en son sürüm')
+        Set-Plan $script:Components.PSScriptAnalyzer $script:StateUpToDate $scriptAnalyzerCur $scriptAnalyzerCur (T 'PSGallery latest' 'PSGallery en son sürüm')
     } else {
-        Set-Plan 'PSScriptAnalyzer' 'Unknown' $scriptAnalyzerCur '' (T 'PSGallery lookup failed' 'PSGallery sorgusu başarısız')
+        Set-Plan $script:Components.PSScriptAnalyzer $script:StateUnknown $scriptAnalyzerCur '' (T 'PSGallery lookup failed' 'PSGallery sorgusu başarısız')
     }
 } else {
-    Set-Plan 'PSScriptAnalyzer' 'Skipped' '' '' (T 'pwsh not found' 'pwsh bulunamadı')
+    Set-Plan $script:Components.PSScriptAnalyzer $script:StateSkipped '' '' (T 'pwsh not found' 'pwsh bulunamadı')
 }
 
 # Close phase 1 with the total; per-component lines were already streamed.
@@ -1555,7 +1563,7 @@ if ($Check) {
     # A component whose target version could not be determined was not checked.
     # That is a gap in the check, so the report and the exit code carry it
     # instead of a quiet 0.
-    $uncheckedPlan = @($script:Plan | Where-Object { $_.Action -eq 'Unknown' })
+    $uncheckedPlan = @($script:Plan | Where-Object { $_.Action -eq $script:StateUnknown })
     if ($uncheckedPlan.Count -gt 0) {
         $script:OverallFailed = $true
         $uncheckedNames = ($uncheckedPlan | ForEach-Object { Get-ComponentLabel $_.Component }) -join ', '
@@ -1571,7 +1579,7 @@ if ($Check) {
 # ============================================================
 # Only claim an execution phase when there is something to apply.
 # With an empty plan the closing total below is the whole phase.
-$plannedCount = @($script:Plan | Where-Object { $_.Action -eq 'Update available' }).Count
+$plannedCount = @($script:Plan | Where-Object { $_.Action -eq $script:StateUpdateAvailable }).Count
 if ($plannedCount -gt 0) {
     Write-Log (T '2/2 Applying...' '2/2 Uygulanıyor...') 'STEP'
 }
@@ -1579,61 +1587,61 @@ if ($plannedCount -gt 0) {
 $script:OverallFailed = $false
 
 # --- Python runtime ---
-$pyRow = $script:Plan | Where-Object { $_.Component -eq 'Python runtime' }
-if ($pyRow.Action -eq 'Update available') {
+$pyRow = $script:Plan | Where-Object { $_.Component -eq $script:Components.PythonRuntime }
+if ($pyRow.Action -eq $script:StateUpdateAvailable) {
     if ($script:PyUpdateVia -eq $script:PythonManagerCommand) {
         Write-Log (T ('Updating Python runtime via pymanager ({0})...' -f $script:PyManagerTag) ('Python çalışma zamanı pymanager ile güncelleniyor ({0})...' -f $script:PyManagerTag)) 'STEP'
-        $pyDescription = (T 'Python runtime' 'Python çalışma zamanı') + " ($($script:PyManagerTag))"
+        $pyDescription = (T $script:Components.PythonRuntime 'Python çalışma zamanı') + " ($($script:PyManagerTag))"
         $pyUpgrade = Run-Command $script:PythonManagerCommand @('install', '--update', $script:PyManagerTag) $pyDescription
     } else {
         $pyExecId = if ($pyWingetId) { $pyWingetId } else { $script:PythonWingetIdFamily }
         Write-Log (T ('Updating Python runtime via winget ({0})...' -f $pyExecId) ('Python çalışma zamanı winget ile güncelleniyor ({0})...' -f $pyExecId)) 'STEP'
-        $pyDescription = (T 'Python runtime' 'Python çalışma zamanı') + " ($pyExecId)"
+        $pyDescription = (T $script:Components.PythonRuntime 'Python çalışma zamanı') + " ($pyExecId)"
         $pyUpgrade = Run-Command $script:WingetCommand @('upgrade', '--id', $pyExecId, '--exact', '--accept-source-agreements', '--accept-package-agreements') $pyDescription
     }
     $pyAfter = Get-PythonVersion
     if ($pyUpgrade -eq 0) {
-        $status = if ($pyCurrent -eq $pyAfter) { 'Up to date' } else { 'Updated' }
+        $status = if ($pyCurrent -eq $pyAfter) { $script:StateUpToDate } else { $script:StateUpdated }
         if ($script:PyUpdateVia -eq $script:PythonManagerCommand -and $pyCurrent -eq $pyAfter) {
-            Set-Result 'Python runtime' $status $pyCurrent $pyAfter (T 'runtime updated; default py launcher still reports the previous version' 'çalışma zamanı güncellendi; varsayılan py başlatıcısı önceki sürümü bildiriyor')
+            Set-Result $script:Components.PythonRuntime $status $pyCurrent $pyAfter (T 'runtime updated; default py launcher still reports the previous version' 'çalışma zamanı güncellendi; varsayılan py başlatıcısı önceki sürümü bildiriyor')
         } else {
-            Set-Result 'Python runtime' $status $pyCurrent $pyAfter
+            Set-Result $script:Components.PythonRuntime $status $pyCurrent $pyAfter
         }
     } else {
-        Set-Result 'Python runtime' 'Error' $pyCurrent '' (T 'runtime update failed' 'çalışma zamanı güncellemesi başarısız')
+        Set-Result $script:Components.PythonRuntime $script:StateError $pyCurrent '' (T 'runtime update failed' 'çalışma zamanı güncellemesi başarısız')
         $script:OverallFailed = $true
     }
 } else {
-    Set-Result 'Python runtime' $pyRow.Action $pyCurrent $pyCurrent $pyRow.Details
+    Set-Result $script:Components.PythonRuntime $pyRow.Action $pyCurrent $pyCurrent $pyRow.Details
 }
 
 # --- pip ---
-$pipRow = $script:Plan | Where-Object { $_.Component -eq 'pip' }
-if ($pipRow.Action -eq 'Update available') {
+$pipRow = $script:Plan | Where-Object { $_.Component -eq $script:Components.Pip }
+if ($pipRow.Action -eq $script:StateUpdateAvailable) {
     Write-Log (T 'Upgrading pip...' 'pip yükseltiliyor...') 'STEP'
     $pipUpgrade = Run-Command $script:PythonCommand @('-m', 'pip', 'install', '--upgrade', 'pip') (T 'pip upgrade' 'pip yükseltmesi')
     $pipAfter = Get-PipVersion
     if ($pipUpgrade -eq 0) {
-        $status = if ($pipCurrent -eq $pipAfter) { 'Up to date' } else { 'Updated' }
-        Set-Result 'pip' $status $pipCurrent $pipAfter
+        $status = if ($pipCurrent -eq $pipAfter) { $script:StateUpToDate } else { $script:StateUpdated }
+        Set-Result $script:Components.Pip $status $pipCurrent $pipAfter
     } else {
-        Set-Result 'pip' 'Error' $pipCurrent '' (T 'pip upgrade failed' 'pip yükseltmesi başarısız')
+        Set-Result $script:Components.Pip $script:StateError $pipCurrent '' (T 'pip upgrade failed' 'pip yükseltmesi başarısız')
         $script:OverallFailed = $true
     }
 } else {
-    Set-Result 'pip' $pipRow.Action $pipCurrent $pipCurrent $pipRow.Details
+    Set-Result $script:Components.Pip $pipRow.Action $pipCurrent $pipCurrent $pipRow.Details
 }
 
 # --- pip packages ---
-$pipPkgRow = $script:Plan | Where-Object { $_.Component -eq 'pip packages' }
-if ($pipPkgRow.Action -eq 'Update available') {
+$pipPkgRow = $script:Plan | Where-Object { $_.Component -eq $script:Components.PipPackages }
+if ($pipPkgRow.Action -eq $script:StateUpdateAvailable) {
     Write-Log (T 'Checking for outdated pip packages...' 'Güncelliği eskimiş pip paketleri denetleniyor...') 'STEP'
     $outdated = Get-PipOutdated
     if ($null -eq $outdated) {
         # The list was readable when the plan was built and is not now. An
         # empty result here would report "0 packages / Up to date" for a read
         # that failed, so the failure is named and fails the run.
-        Set-Result 'pip packages' 'Unknown' '' '' (T 'outdated list could not be read' 'eski paket listesi okunamadı')
+        Set-Result $script:Components.PipPackages $script:StateUnknown '' '' (T 'outdated list could not be read' 'eski paket listesi okunamadı')
         $script:OverallFailed = $true
     } elseif ($outdated.Count -gt 0) {
         $pipPkgDetails = @()
@@ -1658,20 +1666,20 @@ if ($pipPkgRow.Action -eq 'Update available') {
         # metadata read then fails, which is what hid the 12 December damage.
         $metadataOk = Test-PipMetadataHealth
         if (-not $metadataOk) { $script:OverallFailed = $true }
-        $status = if (-not $metadataOk) { 'Error' } elseif ($pipPkgFailed) { 'Partially updated' } else { 'Updated' }
+        $status = if (-not $metadataOk) { $script:StateError } elseif ($pipPkgFailed) { $script:StatePartiallyUpdated } else { $script:StateUpdated }
         $beforeLabel = T ('{0} package(s)' -f $outdated.Count) ('{0} paket' -f $outdated.Count)
         $afterLabel = T ('{0} processed' -f $pipPkgDetails.Count) ('{0} işlendi' -f $pipPkgDetails.Count)
         $detailsText = $pipPkgDetails -join ', '
         if (-not $metadataOk) {
             $detailsText = (T 'pip metadata is unreadable after the upgrade' 'yükseltmeden sonra pip metadata okunamıyor') + '; ' + $detailsText
         }
-        Set-Result 'pip packages' $status $beforeLabel $afterLabel $detailsText
+        Set-Result $script:Components.PipPackages $status $beforeLabel $afterLabel $detailsText
     } else {
         $zeroLabel = T '0 packages' '0 paket'
-        Set-Result 'pip packages' 'Up to date' $zeroLabel $zeroLabel
+        Set-Result $script:Components.PipPackages $script:StateUpToDate $zeroLabel $zeroLabel
     }
 } else {
-    Set-Result 'pip packages' $pipPkgRow.Action "$($pipPkgRow.Current)" "$($pipPkgRow.Target)" $pipPkgRow.Details
+    Set-Result $script:Components.PipPackages $pipPkgRow.Action "$($pipPkgRow.Current)" "$($pipPkgRow.Target)" $pipPkgRow.Details
 }
 
 # --- pipx ---
@@ -1679,16 +1687,16 @@ if ($pipPkgRow.Action -eq 'Update available') {
 # "pipx upgrade pipx"; the documented "py -m pip install pipx" setup is upgraded
 # by pip. The pip packages step runs first and may already have upgraded pipx,
 # so the installed version is re-read before any command runs.
-$pipxRow = $script:Plan | Where-Object { $_.Component -eq 'pipx' }
-if ($pipxRow.Action -eq 'Update available') {
+$pipxRow = $script:Plan | Where-Object { $_.Component -eq $script:Components.Pipx }
+if ($pipxRow.Action -eq $script:StateUpdateAvailable) {
     $pipxInstalledNow = Get-PipxVersion
     $pipxUpgrade = Resolve-PipxUpgradePlan -Installed $pipxInstalledNow -Target $pipxRow.Target -Mode (Get-PipxInstallMode)
     if ($pipxUpgrade.Kind -eq 'done') {
         # The pip packages step reached the target; no second command is needed
         # and the finished update is reported once.
-        Set-Result 'pipx' 'Updated' $pipxRow.Current $pipxInstalledNow
+        Set-Result $script:Components.Pipx $script:StateUpdated $pipxRow.Current $pipxInstalledNow
     } elseif ($pipxUpgrade.Kind -eq 'unknown') {
-        Set-Result 'pipx' 'Skipped' $pipxRow.Current '' (T 'pipx install mode not determined; upgrade it manually' 'pipx kurulum biçimi belirlenemedi; elle yükseltilmeli')
+        Set-Result $script:Components.Pipx $script:StateSkipped $pipxRow.Current '' (T 'pipx install mode not determined; upgrade it manually' 'pipx kurulum biçimi belirlenemedi; elle yükseltilmeli')
         $script:OverallFailed = $true
     } else {
         Write-Log (T ('Upgrading pipx {0} -> {1}...' -f $pipxRow.Current, $pipxRow.Target) ('pipx yükseltiliyor {0} -> {1}...' -f $pipxRow.Current, $pipxRow.Target)) 'STEP'
@@ -1696,24 +1704,24 @@ if ($pipxRow.Action -eq 'Update available') {
         $commandExit = Run-Command $script:PythonCommand $pipxUpgrade.Arguments $pipxDescription
         $pipxAfter = Get-PipxVersion
         if ($commandExit -eq 0 -and $pipxAfter -eq $pipxRow.Target) {
-            Set-Result 'pipx' 'Updated' $pipxRow.Current $pipxAfter
+            Set-Result $script:Components.Pipx $script:StateUpdated $pipxRow.Current $pipxAfter
         } elseif ($commandExit -eq 0) {
             # A command that reports success without moving the version proves
             # nothing; the target version is the evidence.
-            Set-Result 'pipx' 'Error' $pipxRow.Current $pipxAfter (T ('upgrade finished without reaching {0}' -f $pipxRow.Target) ('yükseltme {0} sürümüne ulaşmadan bitti' -f $pipxRow.Target))
+            Set-Result $script:Components.Pipx $script:StateError $pipxRow.Current $pipxAfter (T ('upgrade finished without reaching {0}' -f $pipxRow.Target) ('yükseltme {0} sürümüne ulaşmadan bitti' -f $pipxRow.Target))
             $script:OverallFailed = $true
         } else {
-            Set-Result 'pipx' 'Error' $pipxRow.Current '' (T 'pipx upgrade failed' 'pipx yükseltmesi başarısız')
+            Set-Result $script:Components.Pipx $script:StateError $pipxRow.Current '' (T 'pipx upgrade failed' 'pipx yükseltmesi başarısız')
             $script:OverallFailed = $true
         }
     }
 } else {
-    Set-Result 'pipx' $pipxRow.Action $pipxRow.Current $pipxRow.Target $pipxRow.Details
+    Set-Result $script:Components.Pipx $pipxRow.Action $pipxRow.Current $pipxRow.Target $pipxRow.Details
 }
 
 # --- pipx packages ---
-$pipxPkgRow = $script:Plan | Where-Object { $_.Component -eq 'pipx packages' }
-if ($pipxPkgRow.Action -eq 'Update available') {
+$pipxPkgRow = $script:Plan | Where-Object { $_.Component -eq $script:Components.PipxPackages }
+if ($pipxPkgRow.Action -eq $script:StateUpdateAvailable) {
     # Each package is upgraded on its own so a failure names the package it
     # belongs to and the successful ones stay applied.
     $pipxPkgDetails = @()
@@ -1730,53 +1738,53 @@ if ($pipxPkgRow.Action -eq 'Update available') {
         }
     }
     if ($pipxPkgDetails.Count -eq 0) {
-        Set-Result 'pipx packages' 'Up to date'
+        Set-Result $script:Components.PipxPackages $script:StateUpToDate
     } else {
-        $status = if ($pipxPkgFailed) { 'Partially updated' } else { 'Updated' }
-        Set-Result 'pipx packages' $status '' '' ($pipxPkgDetails -join ', ')
+        $status = if ($pipxPkgFailed) { $script:StatePartiallyUpdated } else { $script:StateUpdated }
+        Set-Result $script:Components.PipxPackages $status '' '' ($pipxPkgDetails -join ', ')
     }
 } else {
-    Set-Result 'pipx packages' $pipxPkgRow.Action $pipxPkgRow.Current $pipxPkgRow.Target $pipxPkgRow.Details
+    Set-Result $script:Components.PipxPackages $pipxPkgRow.Action $pipxPkgRow.Current $pipxPkgRow.Target $pipxPkgRow.Details
 }
 
 # --- Node.js runtime ---
-$nodeRow = $script:Plan | Where-Object { $_.Component -eq 'Node.js runtime' }
-if ($nodeRow.Action -eq 'Update available') {
+$nodeRow = $script:Plan | Where-Object { $_.Component -eq $script:Components.NodeRuntime }
+if ($nodeRow.Action -eq $script:StateUpdateAvailable) {
     $nodeExecId = if ($nodeWingetId) { $nodeWingetId } else { $script:NodeJsWingetId }
     Write-Log (T ('Checking for Node.js LTS update via winget ({0})...' -f $nodeExecId) ('Node.js LTS güncellemesi winget ile denetleniyor ({0})...' -f $nodeExecId)) 'STEP'
     $wingetUpgrade = Run-Command $script:WingetCommand @('upgrade', '--id', $nodeExecId, '--exact', '--accept-source-agreements', '--accept-package-agreements') (T 'Node.js LTS winget upgrade' 'Node.js LTS winget yükseltmesi')
     $nodeAfter = Get-NodeVersion
     if ($wingetUpgrade -eq 0) {
-        $status = if ($nodeCurrent -eq $nodeAfter) { 'Up to date' } else { 'Updated' }
-        Set-Result 'Node.js runtime' $status $nodeCurrent $nodeAfter
+        $status = if ($nodeCurrent -eq $nodeAfter) { $script:StateUpToDate } else { $script:StateUpdated }
+        Set-Result $script:Components.NodeRuntime $status $nodeCurrent $nodeAfter
     } else {
-        Set-Result 'Node.js runtime' 'Error' $nodeCurrent '' (T 'winget upgrade failed' 'winget yükseltmesi başarısız')
+        Set-Result $script:Components.NodeRuntime $script:StateError $nodeCurrent '' (T 'winget upgrade failed' 'winget yükseltmesi başarısız')
         $script:OverallFailed = $true
     }
 } else {
-    Set-Result 'Node.js runtime' $nodeRow.Action $nodeCurrent $nodeCurrent $nodeRow.Details
+    Set-Result $script:Components.NodeRuntime $nodeRow.Action $nodeCurrent $nodeCurrent $nodeRow.Details
 }
 
 # --- npm ---
-$npmRow = $script:Plan | Where-Object { $_.Component -eq 'npm' }
-if ($npmRow.Action -eq 'Update available') {
+$npmRow = $script:Plan | Where-Object { $_.Component -eq $script:Components.Npm }
+if ($npmRow.Action -eq $script:StateUpdateAvailable) {
     Write-Log (T 'Upgrading npm...' 'npm yükseltiliyor...') 'STEP'
     $npmUpgrade = Run-Command $script:NpmCommand @('install', '--global', 'npm@latest', '--allow-scripts=npm') (T 'npm self-upgrade' 'npm kendini yükseltme')
     $npmAfter = Get-NpmVersion
     if ($npmUpgrade -eq 0) {
-        $status = if ($npmCurrent -eq $npmAfter) { 'Up to date' } else { 'Updated' }
-        Set-Result 'npm' $status $npmCurrent $npmAfter
+        $status = if ($npmCurrent -eq $npmAfter) { $script:StateUpToDate } else { $script:StateUpdated }
+        Set-Result $script:Components.Npm $status $npmCurrent $npmAfter
     } else {
-        Set-Result 'npm' 'Error' $npmCurrent '' (T 'npm upgrade failed' 'npm yükseltmesi başarısız')
+        Set-Result $script:Components.Npm $script:StateError $npmCurrent '' (T 'npm upgrade failed' 'npm yükseltmesi başarısız')
         $script:OverallFailed = $true
     }
 } else {
-    Set-Result 'npm' $npmRow.Action $npmCurrent $npmCurrent $npmRow.Details
+    Set-Result $script:Components.Npm $npmRow.Action $npmCurrent $npmCurrent $npmRow.Details
 }
 
 # --- npm packages ---
-$npmPkgRow = $script:Plan | Where-Object { $_.Component -eq 'npm packages' }
-if ($npmPkgRow.Action -eq 'Update available') {
+$npmPkgRow = $script:Plan | Where-Object { $_.Component -eq $script:Components.NpmPackages }
+if ($npmPkgRow.Action -eq $script:StateUpdateAvailable) {
     Write-Log (T 'Updating global npm packages to latest...' 'Genel npm paketleri en son sürüme güncelleniyor...') 'STEP'
     $npmOutdatedNow = Get-NpmOutdatedGlobal
     $npmPkgDetails = @()
@@ -1797,62 +1805,62 @@ if ($npmPkgRow.Action -eq 'Update available') {
     $npmAfterCount = if ($npmAfterList) { @($npmAfterList).Count } else { 0 }
     $afterDetails = if ($npmAfterCount -gt 0) { ($npmAfterList | ForEach-Object { "$($_.name) $($_.current) -> $($_.latest)" }) -join ', ' } else { ($npmPkgDetails -join ', ') }
     if ($npmAfterCount -eq 0 -and -not $npmPkgFailed) {
-        Set-Result 'npm packages' 'Updated' "$($npmPkgRow.Current)" (T '0 packages' '0 paket') $afterDetails
+        Set-Result $script:Components.NpmPackages $script:StateUpdated "$($npmPkgRow.Current)" (T '0 packages' '0 paket') $afterDetails
     } elseif ($npmAfterCount -gt 0) {
-        Set-Result 'npm packages' 'Partially updated' "$($npmPkgRow.Current)" (T ('{0} package(s) left' -f $npmAfterCount) ('{0} paket kaldı' -f $npmAfterCount)) $(if ($afterDetails) { $afterDetails } else { T 'run npm outdated -g for details' 'ayrıntılar için npm outdated -g çalıştırın' })
+        Set-Result $script:Components.NpmPackages $script:StatePartiallyUpdated "$($npmPkgRow.Current)" (T ('{0} package(s) left' -f $npmAfterCount) ('{0} paket kaldı' -f $npmAfterCount)) $(if ($afterDetails) { $afterDetails } else { T 'run npm outdated -g for details' 'ayrıntılar için npm outdated -g çalıştırın' })
     } else {
-        Set-Result 'npm packages' 'Error' "$($npmPkgRow.Current)" '' $(if ($afterDetails) { $afterDetails } else { T 'npm package upgrade failed' 'npm paket yükseltmesi başarısız' })
+        Set-Result $script:Components.NpmPackages $script:StateError "$($npmPkgRow.Current)" '' $(if ($afterDetails) { $afterDetails } else { T 'npm package upgrade failed' 'npm paket yükseltmesi başarısız' })
     }
 } else {
-    Set-Result 'npm packages' $npmPkgRow.Action "$($npmPkgRow.Current)" "$($npmPkgRow.Target)" $npmPkgRow.Details
+    Set-Result $script:Components.NpmPackages $npmPkgRow.Action "$($npmPkgRow.Current)" "$($npmPkgRow.Target)" $npmPkgRow.Details
 }
 
 # --- Host tools (winget upgrade to latest) ---
-foreach ($tool in @('gitleaks', 'actionlint', 'lychee', 'PowerShell 7')) {
+foreach ($tool in @($script:HostTools + $script:Components.PowerShell)) {
     $hRow = $script:Plan | Where-Object { $_.Component -eq $tool }
-    if ($hRow.Action -ne 'Update available') {
+    if ($hRow.Action -ne $script:StateUpdateAvailable) {
         Set-Result $tool $hRow.Action $hRow.Current $hRow.Current $hRow.Details
         continue
     }
-    $hid = if ($tool -eq 'PowerShell 7') { $script:PowerShellWingetId } else { $script:HostToolWingetIds[$tool] }
+    $hid = if ($tool -eq $script:Components.PowerShell) { $script:PowerShellWingetId } else { $script:HostToolWingetIds[$tool] }
     Write-Log (T ('Upgrading {0} via winget ({1})...' -f $tool, $hid) ('{0} winget ile yükseltiliyor ({1})...' -f $tool, $hid)) 'STEP'
     $hUpgrade = Run-Command $script:WingetCommand @('upgrade', '--id', $hid, '--exact', '--accept-source-agreements', '--accept-package-agreements') (T ('{0} winget upgrade' -f $tool) ('{0} winget yükseltmesi' -f $tool))
     if ($hUpgrade -eq 0) {
-        Set-Result $tool 'Updated' $hRow.Current $hRow.Target
+        Set-Result $tool $script:StateUpdated $hRow.Current $hRow.Target
     } else {
-        Set-Result $tool 'Error' $hRow.Current '' (T 'winget upgrade failed' 'winget yükseltmesi başarısız')
+        Set-Result $tool $script:StateError $hRow.Current '' (T 'winget upgrade failed' 'winget yükseltmesi başarısız')
         $script:OverallFailed = $true
     }
 }
 
 # --- Pester (Update-Module to latest) ---
-$pesterRow = $script:Plan | Where-Object { $_.Component -eq 'Pester' }
-if ($pesterRow.Action -eq 'Update available') {
+$pesterRow = $script:Plan | Where-Object { $_.Component -eq $script:Components.Pester }
+if ($pesterRow.Action -eq $script:StateUpdateAvailable) {
     Write-Log (T 'Updating Pester to latest from PSGallery...' 'Pester PSGallery üzerinden en son sürüme güncelleniyor...') 'STEP'
     $pesterUpgrade = Run-Command $script:PwshCommand @('-NoProfile', '-Command', 'Update-Module Pester -Force -ErrorAction Stop') 'Pester Update-Module'
     if ($pesterUpgrade -eq 0) {
-        Set-Result 'Pester' 'Updated' $pesterRow.Current $pesterRow.Target
+        Set-Result $script:Components.Pester $script:StateUpdated $pesterRow.Current $pesterRow.Target
     } else {
-        Set-Result 'Pester' 'Error' $pesterRow.Current '' (T 'Update-Module failed' 'Update-Module başarısız')
+        Set-Result $script:Components.Pester $script:StateError $pesterRow.Current '' (T 'Update-Module failed' 'Update-Module başarısız')
         $script:OverallFailed = $true
     }
 } else {
-    Set-Result 'Pester' $pesterRow.Action $pesterRow.Current $pesterRow.Current $pesterRow.Details
+    Set-Result $script:Components.Pester $pesterRow.Action $pesterRow.Current $pesterRow.Current $pesterRow.Details
 }
 
 # --- PSScriptAnalyzer (Update-Module to latest) ---
-$scriptAnalyzerRow = $script:Plan | Where-Object { $_.Component -eq 'PSScriptAnalyzer' }
-if ($scriptAnalyzerRow.Action -eq 'Update available') {
+$scriptAnalyzerRow = $script:Plan | Where-Object { $_.Component -eq $script:Components.PSScriptAnalyzer }
+if ($scriptAnalyzerRow.Action -eq $script:StateUpdateAvailable) {
     Write-Log (T 'Updating PSScriptAnalyzer to latest from PSGallery...' 'PSScriptAnalyzer PSGallery üzerinden en son sürüme güncelleniyor...') 'STEP'
     $scriptAnalyzerUpgrade = Run-Command $script:PwshCommand @('-NoProfile', '-Command', 'Update-Module PSScriptAnalyzer -Force -ErrorAction Stop') 'PSScriptAnalyzer Update-Module'
     if ($scriptAnalyzerUpgrade -eq 0) {
-        Set-Result 'PSScriptAnalyzer' 'Updated' $scriptAnalyzerRow.Current $scriptAnalyzerRow.Target
+        Set-Result $script:Components.PSScriptAnalyzer $script:StateUpdated $scriptAnalyzerRow.Current $scriptAnalyzerRow.Target
     } else {
-        Set-Result 'PSScriptAnalyzer' 'Error' $scriptAnalyzerRow.Current '' (T 'Update-Module failed' 'Update-Module başarısız')
+        Set-Result $script:Components.PSScriptAnalyzer $script:StateError $scriptAnalyzerRow.Current '' (T 'Update-Module failed' 'Update-Module başarısız')
         $script:OverallFailed = $true
     }
 } else {
-    Set-Result 'PSScriptAnalyzer' $scriptAnalyzerRow.Action $scriptAnalyzerRow.Current $scriptAnalyzerRow.Current $scriptAnalyzerRow.Details
+    Set-Result $script:Components.PSScriptAnalyzer $scriptAnalyzerRow.Action $scriptAnalyzerRow.Current $scriptAnalyzerRow.Current $scriptAnalyzerRow.Details
 }
 
 # ============================================================
@@ -1865,7 +1873,7 @@ Show-PhaseTotals -PlanRows $script:Plan -ResultRows $script:Result
 # A component whose target version could not be determined was not checked.
 # That is a gap in the run, not a success, so the report and the exit code carry
 # it instead of a quiet "all successful" line.
-$uncheckedRows = @($script:Result | Where-Object { $_.Status -eq 'Unknown' })
+$uncheckedRows = @($script:Result | Where-Object { $_.Status -eq $script:StateUnknown })
 if ($uncheckedRows.Count -gt 0) {
     $uncheckedNames = ($uncheckedRows | ForEach-Object { Get-ComponentLabel $_.Component }) -join ', '
     Write-Log (T ('{0} component(s) could not be checked: {1}' -f $uncheckedRows.Count, $uncheckedNames) ('{0} bileşen denetlenemedi: {1}' -f $uncheckedRows.Count, $uncheckedNames)) 'WARN'
