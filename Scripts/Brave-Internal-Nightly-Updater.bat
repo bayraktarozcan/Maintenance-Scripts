@@ -6,6 +6,7 @@ set "LOGROOT=Logs"
 set "INDEXNAME=index.txt"
 set "TSFORMAT=yyyyMMdd_HHmmss"
 set "TEXTSCRIPT=..\Tools\Get-ProjectText.ps1"
+set "LOGRETENTION=..\Tools\Invoke-LogRetention.ps1"
 set "PSEXE=powershell"
 set "PW7=%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe"
 if not exist "%PW7%" set "PW7="
@@ -36,6 +37,8 @@ if not exist "%LOGDIR%" (
     echo         %MSG_LOGFAIL_HINT%
     exit /b 1
 )
+if not exist "%LOGDIR%\Old-Logs" mkdir "%LOGDIR%\Old-Logs" >nul 2>&1
+"%PSEXE%" -NoProfile -File "%~dp0%LOGRETENTION%" -LogDir "%LOGDIR%" >nul 2>&1
 set "TSFILE=%TEMP%\ts_%RANDOM%.txt"
 "%PSEXE%" -NoProfile -Command "Get-Date -Format %TSFORMAT%" > "%TSFILE%"
 set /p TS=<"%TSFILE%"
@@ -74,5 +77,6 @@ echo %MSG_LOG% %LOG%
 >>"%LOG%" echo %MSG_LOG% %LOG%
 echo.
 >>"%LOG%" echo.
+"%PSEXE%" -NoProfile -File "%~dp0%LOGRETENTION%" -LogDir "%LOGDIR%" >>"%LOG%" 2>&1
 pause
 exit /b %EXITCODE%

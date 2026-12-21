@@ -134,6 +134,7 @@ try {
 }
 
 $script:LogFile = $null
+$script:OwnLogDirectory = $null
 $script:LogWriteFailed = $false
 $script:NightlyAutoMode = $false
 $script:NightlyAutoModeStartup = $false
@@ -407,6 +408,7 @@ function Initialize-NightlyLog {
         )
 
         $script:LogFile = $logFile
+        $script:OwnLogDirectory = $logDirectory
     } catch {
         Write-NightlyConsoleLine -Prefix '[ERROR] ' -Message (T "Log folder could not be created: $($_.Exception.Message)" "Günlük klasörü oluşturulamadı: $($_.Exception.Message)") -ForegroundColor Red
         exit $script:ExitEnvironment
@@ -3167,6 +3169,16 @@ $exitCode = Invoke-BraveInternalNightlyUpdate -CheckMode:$Check
 if ($script:LogWriteFailed -and $exitCode -eq 0) {
     $exitCode = $script:ExitEnvironment
     Write-NightlyConsoleLine -Prefix '[WARN] ' -Message (T 'The operation completed, but the log was written incompletely.' 'İşlem tamamlandı ancak günlük eksik yazıldı.') -ForegroundColor Yellow
+}
+
+# A launcher passes its own -LogPath and owns that folder's retention; a direct
+# run created this log folder itself, so it keeps it bounded here.
+if ($script:OwnLogDirectory) {
+    try {
+        & (Join-Path $PSScriptRoot 'Invoke-LogRetention.ps1') -LogDir $script:OwnLogDirectory
+    } catch {
+        Write-NightlyConsoleLine -Prefix '[WARN] ' -Message (T "Log retention failed: $($_.Exception.Message)" "Günlük saklama başarısız: $($_.Exception.Message)") -ForegroundColor Yellow
+    }
 }
 
 exit $exitCode

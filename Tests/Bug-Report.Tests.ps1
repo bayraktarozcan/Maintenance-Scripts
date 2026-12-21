@@ -311,6 +311,19 @@ Describe 'Batch static checks' {
         }
         ($unknownNames | Sort-Object -Unique) | Should -BeNullOrEmpty -Because ('every expansion in ' + $_.Name + ' needs a definition')
     }
+    It 'Keeps the log folder bounded through the shared retention helper' -ForEach $script:BatFiles {
+        $text = [System.IO.File]::ReadAllText($_.FullName)
+        $text | Should -Match 'set "LOGRETENTION=\.\.\\Tools\\Invoke-LogRetention\.ps1"'
+        # Named once, called at startup and at the end.
+        ([regex]::Matches($text, 'Invoke-LogRetention\.ps1')).Count | Should -Be 1
+        ([regex]::Matches($text, [regex]::Escape('-File "%~dp0%LOGRETENTION%"'))).Count | Should -Be 2
+        $text | Should -Match 'if not exist "%LOGDIR%\\Old-Logs" mkdir "%LOGDIR%\\Old-Logs"'
+        $lastWrite = $text.LastIndexOf('>>"%LOG%" echo.')
+        $endCall = $text.LastIndexOf('-File "%~dp0%LOGRETENTION%"')
+        $pause = $text.LastIndexOf('pause')
+        $lastWrite | Should -BeLessThan $endCall
+        $endCall | Should -BeLessThan $pause
+    }
     It 'Starts with @echo off and ends with a pause guard' -ForEach $script:BatFiles {
         $lines = [System.IO.File]::ReadAllLines($_.FullName) | Where-Object { $_.Trim() -ne '' }
         $lines[0] | Should -Be '@echo off'

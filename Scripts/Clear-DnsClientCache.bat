@@ -6,6 +6,7 @@ set "LOGROOT=Logs"
 set "INDEXNAME=index.txt"
 set "TSFORMAT=yyyyMMdd_HHmmss"
 set "TEXTSCRIPT=..\Tools\Get-ProjectText.ps1"
+set "LOGRETENTION=..\Tools\Invoke-LogRetention.ps1"
 set "EXITCODE=0"
 set "NOPAUSE="
 if /i "%~1"=="/nopause" set "NOPAUSE=1"
@@ -35,6 +36,8 @@ for %%I in ("%~dp0..\%LOGROOT%\%SCRIPTNAME%") do set "LOGDIR=%%~fI"
 if not exist "%LOGDIR%" mkdir "%LOGDIR%" >nul 2>&1
 if not exist "%LOGDIR%" set "LOGDIR=%TEMP%\%SCRIPTNAME%"
 if not exist "%LOGDIR%" mkdir "%LOGDIR%" >nul 2>&1
+if not exist "%LOGDIR%\Old-Logs" mkdir "%LOGDIR%\Old-Logs" >nul 2>&1
+"%PSEXE%" -NoProfile -File "%~dp0%LOGRETENTION%" -LogDir "%LOGDIR%" >nul 2>&1
 set "LOG=%LOGDIR%\%SCRIPTNAME%_%TS%.txt"
 "%PSEXE%" -NoProfile -Command "[System.IO.File]::WriteAllBytes($env:LOG, @(0xEF,0xBB,0xBF))" >nul 2>&1
 set "INDEX=%LOGDIR%\%INDEXNAME%"
@@ -76,5 +79,6 @@ echo %MSG_LOG% %LOG%
 >>"%LOG%" echo %MSG_LOG% %LOG%
 echo.
 >>"%LOG%" echo.
+"%PSEXE%" -NoProfile -File "%~dp0%LOGRETENTION%" -LogDir "%LOGDIR%" >>"%LOG%" 2>&1
 if not defined NOPAUSE pause
 exit /b %EXITCODE%
