@@ -69,6 +69,7 @@ if (-not (Test-Path -LiteralPath $LogDir)) {
 }
 $logRoot = (Resolve-Path -LiteralPath $LogDir).Path.TrimEnd('\', '/')
 $oldRoot = Join-Path $logRoot $script:OldFolderName
+$oldPrefix = $oldRoot + [IO.Path]::DirectorySeparatorChar
 if (-not (Test-Path -LiteralPath $oldRoot)) {
     $null = New-Item -ItemType Directory -Path $oldRoot -Force
 }
@@ -118,7 +119,6 @@ foreach ($entry in $entries) {
     $normalized = Get-NormalizedPath $entry.Path
     if ($normalized) {
         $entry.Path = $normalized
-        $oldPrefix = $oldRoot + '\'
         if (-not $normalized.StartsWith($oldPrefix, [StringComparison]::OrdinalIgnoreCase)) {
             $leaf = [IO.Path]::GetFileName($normalized)
             $recordedParent = [IO.Path]::GetDirectoryName($normalized)
@@ -136,9 +136,8 @@ $sortProperties = @(
     @{ Expression = { $_.Stamp }; Descending = $true },
     @{ Expression = { $_.Order }; Descending = $false }
 )
-$oldPrefixForSort = $oldRoot + '\'
-$activeEntries = @($entries | Where-Object { -not $_.Path.StartsWith($oldPrefixForSort, [StringComparison]::OrdinalIgnoreCase) } | Sort-Object -Property $sortProperties)
-$archivedEntries = @($entries | Where-Object { $_.Path.StartsWith($oldPrefixForSort, [StringComparison]::OrdinalIgnoreCase) } | Sort-Object -Property $sortProperties)
+$activeEntries = @($entries | Where-Object { -not $_.Path.StartsWith($oldPrefix, [StringComparison]::OrdinalIgnoreCase) } | Sort-Object -Property $sortProperties)
+$archivedEntries = @($entries | Where-Object { $_.Path.StartsWith($oldPrefix, [StringComparison]::OrdinalIgnoreCase) } | Sort-Object -Property $sortProperties)
 
 $output = New-Object System.Collections.Generic.List[string]
 if ($header) { $output.Add($header) }
