@@ -230,6 +230,21 @@ function Get-ProjectText {
     return $English
 }
 
+function Write-ProjectStartupHint {
+    param([string]$Parameters = '')
+
+    $configPath = Get-ProjectConfigPath
+    $language = Get-ProjectLanguage -ConfigPath $configPath
+    $key = $script:ProjectLanguageKey
+    $english = 'Language: {0} | Change: open {1} and set {2}=EN or TR' -f $language, $configPath, $key
+    $turkish = 'Dil: {0} | Değiştirme: {1} dosyasını açıp {2}=EN veya TR yazın' -f $language, $configPath, $key
+    if (-not [string]::IsNullOrWhiteSpace($Parameters)) {
+        $english += ' | Parameters: ' + $Parameters
+        $turkish += ' | Parametreler: ' + $Parameters
+    }
+    Write-Host (Get-ProjectText -English $english -Turkish $turkish -Language $language)
+}
+
 function T {
     param(
         [Parameter(Mandatory = $true, Position = 0)][string]$English,

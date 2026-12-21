@@ -48,6 +48,7 @@ if ([string]::IsNullOrWhiteSpace($BasePath)) {
 # and the file is created with the answer.
 . (Join-Path $PSScriptRoot $script:ReportLanguageHelperFile)
 $null = Initialize-ProjectLanguageConfig
+Write-ProjectStartupHint -Parameters '-Period Daily|Weekly|Monthly, -BasePath <path>'
 
 if (-not (Test-Path -LiteralPath $BasePath -PathType Container)) {
     $null = New-Item -ItemType Directory -Force -Path $BasePath

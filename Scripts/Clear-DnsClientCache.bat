@@ -44,8 +44,12 @@ set "MSG_EXITCODE=Exit code:"
 if /i "%PROJLANG%"=="TR" set "MSG_EXITCODE=Çıkış kodu:"
 set "MSG_LOG=Log:"
 if /i "%PROJLANG%"=="TR" set "MSG_LOG=Günlük:"
+set "MSG_LANGHINT=Language: %PROJLANG% | Change: open %PROJDIR%Config.ini and set Language=EN or TR | Parameters: /nopause"
+if /i "%PROJLANG%"=="TR" set "MSG_LANGHINT=Dil: %PROJLANG% | Değiştirme: %PROJDIR%Config.ini dosyasını açıp Language=EN veya TR yazın | Parametreler: /nopause"
 echo %MSG_INDEX% %INDEX%
 >>"%LOG%" echo %MSG_INDEX% %INDEX%
+echo %MSG_LANGHINT%
+>>"%LOG%" echo %MSG_LANGHINT%
 set "OUT=%TEMP%\dns_out.tmp"
 echo.
 echo. >> "%LOG%"

@@ -182,6 +182,40 @@ Describe 'Config path messages' {
     }
 }
 
+Describe 'Startup language hint' {
+    It 'Shows the language, config file, change instruction, and parameters in English' {
+        $p = Join-Path $TestDrive 'hint-en.ini'
+        [IO.File]::WriteAllText($p, "Language=EN`r`n")
+        $original = $script:ProjectTextConfigPath
+        try {
+            $script:ProjectTextConfigPath = $p
+            $output = (& { Write-ProjectStartupHint -Parameters '-Check' } 6>&1 | Out-String)
+            $output | Should -Match 'Language: EN'
+            $output | Should -Match ([regex]::Escape($p))
+            $output | Should -Match 'Language=EN or TR'
+            $output | Should -Match 'Parameters: -Check'
+        } finally {
+            $script:ProjectTextConfigPath = $original
+        }
+    }
+
+    It 'Switches the hint to Turkish and omits empty parameters' {
+        $p = Join-Path $TestDrive 'hint-tr.ini'
+        [IO.File]::WriteAllText($p, "Language=TR`r`n")
+        $original = $script:ProjectTextConfigPath
+        try {
+            $script:ProjectTextConfigPath = $p
+            $output = (& { Write-ProjectStartupHint } 6>&1 | Out-String)
+            $output | Should -Match 'Dil: TR'
+            $output | Should -Match ([regex]::Escape($p))
+            $output | Should -Match 'Language=EN veya TR'
+            $output | Should -Not -Match 'Parametreler|Parameters'
+        } finally {
+            $script:ProjectTextConfigPath = $original
+        }
+    }
+}
+
 Describe 'Project config entries' {
     It 'Reads the last active entry and ignores comments' {
         $p = Join-Path $TestDrive 'entries.ini'
@@ -324,6 +358,29 @@ Describe 'Project language contract' {
             $initIndex = $text.IndexOf('Initialize-ProjectLanguageConfig')
             $sourceIndex | Should -BeGreaterThan -1 -Because "$relative sources the helper"
             $initIndex | Should -BeGreaterThan $sourceIndex -Because "$relative confirms the config at startup"
+        }
+    }
+
+    It 'Points to the language change and parameters at startup in every user-facing script' {
+        $scripts = @(
+            @{ Path = 'Scripts\Bug-Report.ps1'; Params = '-Period Daily|Weekly|Monthly, -BasePath <path>' },
+            @{ Path = 'Tools\Update-Components.ps1'; Params = '-Check, -ReportPath <path>, -LogPath <path>' },
+            @{ Path = 'Tools\Brave-Internal-Nightly-Updater.ps1'; Params = '-Check, -LogPath <path>' }
+        )
+        foreach ($entry in $scripts) {
+            $text = [IO.File]::ReadAllText((Join-Path $script:RepoRoot $entry.Path))
+            $initIndex = $text.IndexOf('Initialize-ProjectLanguageConfig')
+            $hintIndex = $text.IndexOf('Write-ProjectStartupHint -Parameters ''' + $entry.Params + '''')
+            $initIndex | Should -BeGreaterThan -1 -Because $entry.Path
+            $hintIndex | Should -BeGreaterThan $initIndex -Because "$($entry.Path) shows the hint after resolving the language"
+        }
+    }
+
+    It 'Shows the startup language hint in every launcher that does not start an engine' {
+        foreach ($name in @('Clear-DnsClientCache.bat', 'Repair-Windows.bat', 'Reset-Windows-Update.bat', 'WinGet-Upgrade.bat')) {
+            $text = [IO.File]::ReadAllText((Join-Path $script:RepoRoot ('Scripts\' + $name)))
+            $text | Should -Match '(?m)^set "MSG_LANGHINT=Language: %PROJLANG%.*Config\.ini.*Language=EN or TR.*\| Parameters:' -Because $name
+            $text | Should -Match '(?m)^echo %MSG_LANGHINT%\r?$' -Because $name
         }
     }
 

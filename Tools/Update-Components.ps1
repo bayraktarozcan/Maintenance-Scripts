@@ -39,6 +39,7 @@ $ErrorActionPreference = 'Stop'
 # and the file is created with the answer.
 . (Join-Path $PSScriptRoot '..\Scripts\Get-ProjectText.ps1')
 $null = Initialize-ProjectLanguageConfig
+Write-ProjectStartupHint -Parameters '-Check, -ReportPath <path>, -LogPath <path>'
 
 function Get-LatestFromIndexVersions {
     param([string]$Text)

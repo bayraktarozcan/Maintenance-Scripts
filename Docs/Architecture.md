@@ -55,7 +55,10 @@ every visible line. Each launcher runs `Initialize-ProjectLanguageConfig`
 first on its own unredirected visible line, so a startup question is never
 lost in the redirected probe; the engines dot-source the same file, call the
 same initializer, and route their strings through `T`, so both surfaces share
-one language source. A missing language entry (no file, or no `Language` line)
+one language source. Every user-facing script prints a short startup line with
+the active language, the resolved config file, how to change it, and the
+parameters it accepts; launchers that start an engine let the engine print it.
+A missing language entry (no file, or no `Language` line)
 is confirmed with one bilingual question when a console is attached and saved
 with the answer without losing other settings; a config that exists without
 `Language` is therefore still prompted for. A noninteractive session writes
@@ -433,7 +436,10 @@ Dil, motor seçiminden sonra ve günlük klasörü açılmadan önce bir kez
 görünür satırında çalıştırır; böylece açılış sorusu yönlendirilen probda
 kaybolmaz. Motorlar aynı dosyayı dot-source eder, aynı başlatıcıyı çağırır ve
 dizgilerini `T` üzerinden geçirir; böylece iki yüzey tek bir dil kaynağını
-paylaşır. Eksik dil girdisi (dosya yoksa veya `Language` satırı yoksa) konsol
+paylaşır. Her kullanıcıya dönük betik etkin dili, çözümlenen yapılandırma
+dosyasını, nasıl değiştirileceğini ve kabul ettiği parametreleri kısa bir
+açılış satırıyla yazar; motor başlatan başlatıcılarda bu satırı motor basar.
+Eksik dil girdisi (dosya yoksa veya `Language` satırı yoksa) konsol
 bağlıysa iki dilli tek bir soruyla teyit edilir ve cevap diğer ayarlar
 kaybolmadan kaydedilir; bu yüzden `Language` olmadan var olan bir yapılandırma
 da soru alır. Etkileşimsiz oturum hiçbir şey yazmaz ve İngilizce kalır. Var

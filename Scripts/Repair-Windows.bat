@@ -35,6 +35,8 @@ if not exist "%INDEX%" >>"%INDEX%" echo Script: Repair-Windows - Dir: %LOGDIR% -
 >>"%INDEX%" echo %TS% %LOG%
 echo %MSG_INDEX% %INDEX%
 >>"%LOG%" echo %MSG_INDEX% %INDEX%
+echo %MSG_LANGHINT%
+>>"%LOG%" echo %MSG_LANGHINT%
 set "OUT=%TEMP%\rw_sc_%RANDOM%_%RANDOM%.tmp"
 set /a FAILCOUNT=0
 set /a REVIEWCOUNT=0
@@ -444,6 +446,8 @@ if not defined PROJLANG set "PROJLANG=EN"
 rem Visible text: English first; the Turkish line applies when PROJLANG=TR.
 set "MSG_INDEX=Index:"
 if /i "%PROJLANG%"=="TR" set "MSG_INDEX=Dizin:"
+set "MSG_LANGHINT=Language: %PROJLANG% | Change: open %PROJDIR%Config.ini and set Language=EN or TR | Parameters: none"
+if /i "%PROJLANG%"=="TR" set "MSG_LANGHINT=Dil: %PROJLANG% | Değiştirme: %PROJDIR%Config.ini dosyasını açıp Language=EN veya TR yazın | Parametreler: yok"
 set "MSG_MODE_HEADER=Component store cleanup mode:"
 if /i "%PROJLANG%"=="TR" set "MSG_MODE_HEADER=Bileşen deposu temizlik modu:"
 set "MSG_MODE1=  [1] Standard - DISM /StartComponentCleanup - keeps update uninstall capability"

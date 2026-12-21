@@ -69,6 +69,7 @@ $ProgressPreference = 'SilentlyContinue'
 # answer is saved to the file.
 . (Join-Path $PSScriptRoot '..\Scripts\Get-ProjectText.ps1')
 $null = Initialize-ProjectLanguageConfig
+Write-ProjectStartupHint -Parameters '-Check, -LogPath <path>'
 
 # Windows PowerShell 5.1 can pick legacy TLS versions by default.
 # Enable TLS 1.2 at process level only; do not touch system settings.
