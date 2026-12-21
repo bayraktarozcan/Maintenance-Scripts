@@ -150,7 +150,7 @@ function Read-ProjectLanguageChoice {
     Write-Host '  [E] English (default)'
     Write-Host '  [T] Türkçe'
     Write-Host 'Scripts\Config.ini has no language setting. Choose a language and it is saved with your answer.'
-    Write-Host 'Scripts\Config.ini dosyasında dil ayarı yok. Bir dil seçin; yanıtınızla kaydedilecek.'
+    Write-Host 'Scripts\Config.ini dosyasında dil ayarı yok. Bir dil seçin; cevabınızla kaydedilecek.'
     while ($true) {
         Write-Host 'Select / Seçim [E/T] (Enter=English): ' -NoNewline
         $answer = $null

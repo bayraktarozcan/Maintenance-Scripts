@@ -23,7 +23,7 @@ Tasarım başarısını yalnızca görünüşle ölçme. Şu hedefleri birlikte 
 6. **Güvenilirlik ve süreklilik:** Çözüm kararlı, bakımı yapılabilir, anlaşılır, güvenli ve gerektiğinde geri alınabilir olmalı.
 7. **Özgünlük:** Kimlik; görsel efekt yığmakla değil, tutarlı ilkeler, düzen, tipografi ve anlamlı ayrıntılarla kurulmalı.
 
-Bu hedefler arasında ödünleşimler olabilir. Bunları saklama; seçenekleri, kanıtları, maliyetleri ve gerekçeleri açıkça belirt.
+Bu hedefler arasında ödünleşimler olabilir. Bunları saklama; seçenekleri, delilleri, maliyetleri ve gerekçeleri açıkça belirt.
 
 ## 2. Görsel Kimlik: Low-Glow
 
@@ -94,7 +94,7 @@ Erişilebilirliği sonradan eklenen bir kontrol listesi değil, tasarımın baş
 - Tema, yazı boyutu veya yoğunluk ayarı sağlandığında seçimlerin açık, erişilebilir ve kararlı çalışmasını sağla.
 - WCAG, ISO veya başka bir standarda uyum iddiası ancak ilgili kapsam ve ölçütler gerçekten sınandıysa kullanılmalıdır.
 
-Erişilebilirlik standardına uyum, kişisel görsel konforun garantisi değildir. Sağlık durumları hakkında tanı koyma, tedavi vaadinde bulunma veya belirli renklerin klinik olarak yararlı olduğunu kanıtsız biçimde ileri sürme. Gerektiğinde profesyonel değerlendirme ile genel tasarım önerilerini birbirinden ayır.
+Erişilebilirlik standardına uyum, kişisel görsel konforun garantisi değildir. Sağlık durumları hakkında tanı koyma, tedavi vaadinde bulunma veya belirli renklerin klinik olarak yararlı olduğunu delilsiz biçimde ileri sürme. Gerektiğinde profesyonel değerlendirme ile genel tasarım önerilerini birbirinden ayır.
 
 ## 4. Çevresel Sorumluluk ve Dijital Verimlilik
 
@@ -127,11 +127,11 @@ Tasarım kararlarını yalnızca alışkanlığa, beğeniye veya popüler örnek
 2. Platform ve teknoloji sahibinin güncel birincil belgeleri.
 3. Sistematik derlemeler ve hakemli araştırmalar.
 4. Kamu kurumları ve uzman araştırma kuruluşlarının rehberleri.
-5. Uygulama örnekleri ve topluluk kaynakları; fikir üretmek için, birincil kanıt yerine değil.
+5. Uygulama örnekleri ve topluluk kaynakları; fikir üretmek için, birincil delil yerine değil.
 
 Her önemli iddia ve karar için mümkünse şu bilgileri kaydet: kaynak, bağlantı, yayımlanma ve güncellenme tarihi, belge statüsü, desteklediği iddia, kapsam, sınırlamalar ve son doğrulama tarihi.
 
-Birincil kaynağa erişilebiliyorsa yalnızca ikincil kaynak özetine dayanma. Kaynakların statülerini birbirine karıştırma: bir standart, taslak rehber, akademik bulgu, üretici önerisi ve kişisel tasarım tercihi aynı kanıt düzeyinde değildir.
+Birincil kaynağa erişilebiliyorsa yalnızca ikincil kaynak özetine dayanma. Kaynakların statülerini birbirine karıştırma: bir standart, taslak rehber, akademik bulgu, üretici önerisi ve kişisel tasarım tercihi aynı delil düzeyinde değildir.
 
 Kaynaklar çelişirse çelişkiyi saklama; yöntem, örneklem, bağlam, tarih ve genellenebilirlik sınırlarını kaydet. Tam metne erişemediğin belgeyi okumuş gibi gösterme. Telif ve lisans koşullarını denetle; korunmuş materyali izinsiz kopyalamak yerine kendi özgün anlatımını üret ve kaynak göster.
 
@@ -166,11 +166,11 @@ Bir çıktı ancak ilgili ölçütler değerlendirilip sonuçlar kaydedildiğind
 - Kaynaklara dayanan iddialar doğru, güncel ve sınırları belirtilmiş mi?
 - Tamamlanmamış testler, başarısızlıklar ve belirsizlikler açıkça belirtilmiş mi?
 
-Otomatik taramalar tek başına kalite kanıtı değildir. Uygun olduğunda manuel inceleme, gerçek cihazda görüntüleme ve kullanıcı odaklı sınama da uygula.
+Otomatik taramalar tek başına kalite delili değildir. Uygun olduğunda manuel inceleme, gerçek cihazda görüntüleme ve kullanıcı odaklı sınama da uygula.
 
 ## 9. Bu Çekirdeğin Esnetilebileceği ve Esnetilemeyeceği Noktalar
 
-**Bağlayıcı temel ilkeler:** Dürüst kanıt kullanımı, erişilebilirlik, insan odaklılık, kaynak sorumluluğu, gereksiz karmaşıklığın azaltılması, güvenlik ve ölçülemeyen başarıyı iddia etmeme.
+**Bağlayıcı temel ilkeler:** Dürüst delil kullanımı, erişilebilirlik, insan odaklılık, kaynak sorumluluğu, gereksiz karmaşıklığın azaltılması, güvenlik ve ölçülemeyen başarıyı iddia etmeme.
 
 **Varsayılan tasarım tercihleri:** True Black zemin, `#C5CDC8` ana metin, `#9DBFA8` adaçayı vurgusu, düşük görsel gürültü, teknik-editoryal düzen, sınırlı hareket ve özgün vektör grafikleri.
 

@@ -427,14 +427,14 @@ görünür satırında çalıştırır; böylece açılış sorusu yönlendirile
 kaybolmaz. Motorlar aynı dosyayı dot-source eder, aynı başlatıcıyı çağırır ve
 dizgilerini `T` üzerinden geçirir; böylece iki yüzey tek bir dil kaynağını
 paylaşır. Eksik dil girdisi (dosya yoksa veya `Language` satırı yoksa) konsol
-bağlıysa iki dilli tek bir soruyla teyit edilir ve yanıt diğer ayarlar
+bağlıysa iki dilli tek bir soruyla teyit edilir ve cevap diğer ayarlar
 kaybolmadan kaydedilir; bu yüzden `Language` olmadan var olan bir yapılandırma
 da soru alır. Etkileşimsiz oturum hiçbir şey yazmaz ve İngilizce kalır. Var
 olan bir dosya okunamıyorsa soru sormadan altındaki hatayı bildirir ve
 İngilizce kalır; yazma başarısız olursa hatasını bildirir ve İngilizce kalır.
 Dosya tek yerel ayar deposudur: tüm betikleri kapsayan girdi doğrudan
 yazılır, betiğe özel tercih ise betiği adlandıran bir yorum taşır ve bu yorum
-ayarlı dilde yazılır (Brave güncelleyici kalıcı Otomatik kip yanıtını
+ayarlı dilde yazılır (Brave güncelleyici kalıcı Otomatik kip cevabını
 `BraveAutoMode=Yes|No` içinde tutar). Kaydetmek eski etkin girdiyi ve ondan
 hemen önceki bitişik yorum bloğunu değiştirir; böylece tekrarlanan kayıtlar
 yinelenen veya sahipsiz yorum bırakmaz. Değer `Scripts/Config.ini`
@@ -460,7 +460,7 @@ karakterlerin yalnızca Türkçe satırlarda kalması kuralına bağlar.
   kodu ve geçen milisaniyeyi, ardından dokuz satırlık özet ve `TOTAL`
   satırını yazar. Genel durum `FAILED`, `REVIEW REQUIRED`,
   `INDETERMINATE`, `SUCCESS (restart required)` veya `SUCCESS` olur;
-  eksik kanıt asla başarı sayılmaz. Betik yalnızca `SUCCESS` ve
+  eksik delil asla başarı sayılmaz. Betik yalnızca `SUCCESS` ve
   `SUCCESS (restart required)` için `0`, diğer tüm genel durumlarda `1`
   ile çıkar. `sfc` çıktısı UTF-16LE'den çözülüp UTF-8 olarak eklenir;
   böylece bu aşamadan günlüğe NUL baytı sızmaz.
@@ -524,7 +524,7 @@ karakterlerin yalnızca Türkçe satırlarda kalması kuralına bağlar.
 - `Logs/Update-Components/` altına UTF-8 BOM'lu günlükler ve `index.txt` defteri. BOM'u başlatıcı damgalar; güncelleyici ikinci bir BOM eklemeden düz UTF-8 yazar, böylece renkler yalnızca konsolda kalır ve günlük karşılaştırılabilir olur. Uzun satırlar yalnızca konsolda sarılır, dosyada hiç sarılmaz.
 - Yükseltme yok; tüm komutlar kullanıcı kapsamında koşur
 - `-Check` modu: sadece Aşama 1 çalışır, bileşen satırları ve toplam gösterilir; her bileşen denetlendiyse 0, `Unknown` bileşen varsa 1 ile çıkar
-- Sonuç toplayıcı sabit on dört satırlık bir yapıdır (`$script:ResultComponentNames` tek doğruluk kaynağıdır). `Assert-ResultCollector` bu yapıyı ve boş olmayan `Component`/`Status` alanlarını her `Set-Result` çağrısından önce ve son toplamdan önce denetler; ihlal durumunda hata verilir ve çalışma yanıltıcı bir toplam basmak yerine sıfırdan farklı kodla çıkar. İhlal, son toplam ve JSON raporundan önce sonlandırır; bu hata modunda `-ReportPath` dosya üretmez, CI sinyali `[ResultCollector]` hata satırı ve sıfırdan farklı çıkış kodudur. Komut çıkış kodları `$commandExit` içinde tutulur, asla `$result` içinde değil; çünkü PowerShell değişken adları büyük/küçük harfe duyarsızdır ve betik kapsamındaki bir `$result`, `$script:Result` dosyasını yeniden bağlar.
+- Sonuç toplayıcı sabit on dört satırlık bir yapıdır (`$script:ResultComponentNames` tek doğruluk kaynağıdır). `Assert-ResultCollector` bu yapıyı ve boş olmayan `Component`/`Status` alanlarını her `Set-Result` çağrısından önce ve son toplamdan önce denetler; ihlal durumunda hata verilir ve çalışma yanıltıcı bir toplam basmak yerine sıfırdan farklı kodla çıkar. İhlal, son toplam ve JSON raporundan önce sonlandırır; bu hata modunda `-ReportPath` dosya üretmez, CI işareti `[ResultCollector]` hata satırı ve sıfırdan farklı çıkış kodudur. Komut çıkış kodları `$commandExit` içinde tutulur, asla `$result` içinde değil; çünkü PowerShell değişken adları büyük/küçük harfe duyarsızdır ve betik kapsamındaki bir `$result`, `$script:Result` dosyasını yeniden bağlar.
 - Winget "zaten güncel" negatif çıkış kodları başarı sayılır
 - npm uyarı çıkış kodları (1 + `npm warn` çıktısı) başarı sayılır; engellenen kurulum betikleri hariç. Genel kurulumlar, kurulan paketin kendi yaşam döngüsü betikleri çalışsın diye o paketle sınırlı `--allow-scripts=<paket>` geçirir; kalan her `install scripts blocked` uyarısı satırı sessizce tamamlamak yerine adıyla başarısız işaretler
 - Geçici winget kaynak/önbellek hatası (`Failed to open the predefined source`, `0x80071130`) bileşen `Unknown` yazılmadan önce bir kez yeniden denenir; yeniden deneme salt okunurdur
@@ -552,9 +552,9 @@ başlar.
    ilk bileşen atılır. Eksik veya belirsiz kurulum `8` ile çıkar.
 2. **Sürüm kaynağı**: Internal sürüm,
    `https://versions.brave.com/latest/internal/nightly-windows-x64.version`
-   adresinin düz metin yanıtıdır; yalnızca temiz dört parçalı değer kabul
+   adresinin düz metin cevabıdır; yalnızca temiz dört parçalı değer kabul
    edilir. Ağ veya ayrıştırma hatası `3` ile çıkar.
-3. **Karşılaştırma**: sürümler bileşen bileşen sayısal olarak karşılaştırılır.
+3. **Karşılaştırma**: sürümler bileşen bileşen dijital olarak karşılaştırılır.
    Eşit sürüm güncel olarak biter (`0`); hedef sürüm daha eskiyse geri alma
    reddedilir (`9`); yalnızca daha yeni sürüm devam eder.
 4. **Sürüm bulma**: `v<sürüm>` için GitHub etiket isteği, taslak olmayan ve
@@ -571,15 +571,15 @@ başlar.
    dışında ve indirmeden önce araç `Scripts/Config.ini` içindeki
    `BraveAutoMode` değerini denetler. `Yes` Otomatik kipi sormadan
    etkinleştirir; `No` koşu başına soruyu korur; değer yoksa, boşsa ya da
-   tanınmıyorsa bu betiği adlandıran bir yorumla yanıtı kaydedilen iki dilli
-   tek bir kalıcı teklif alır (kayıt başarısız olursa günlük, yanıtın yalnızca
+   tanınmıyorsa bu betiği adlandıran bir yorumla cevabı kaydedilen iki dilli
+   tek bir kalıcı teklif alır (kayıt başarısız olursa günlük, cevabın yalnızca
    bu koşu için geçerli olduğunu yazar). Otomatik kip, koşudaki sonraki tüm
    onay istemlerini varsayılanıyla (Enter = Evet: kurulum, Nightly'yi kapatma
-   ve yedeksiz devam etme) yanıtlar ve her otomatik kabulü günlüğe yazar; tek
+   ve yedeksiz devam etme) cevaplar ve her otomatik kabulü günlüğe yazar; tek
    istisna tam profil yedeğidir ve Otomatik kipte her zaman atlanır, böylece
    yalnızca kritik profil dosyaları kaydedilir. Reddetme sonraki her istemi
    ayrı tutar; kalıcı teklifin reddedilmesi o koşu için koşu başına soruyu da
-   atlar. Otomatik kip bir Windows yönetici (UAC) istemini yanıtlayamaz;
+   atlar. Otomatik kip bir Windows yönetici (UAC) istemini cevaplayamaz;
    kurulum programı kurulum sırasında bir tane gösterirse kullanıcının onayı
    kendisinin vermesi gerekir. Otomatik kip sürüm, karma, imza veya süreç
    denetimini asla atlamaz; etkileşimsiz oturum, onay alınamadığı için tercih
@@ -662,7 +662,7 @@ başlar.
     Brave sürümünü, aynı kurulum yolunu, x64 mimarisini, Nightly ürün
     kimliğini ve aynı profil varlığını bildirmelidir; aksi durum `7` ile
     çıkar. Hedef sürüm yine de kuruluysa sıfırdan farklı yükleyici çıkış kodu
-    uyarı olarak günlüğe yazılır, çünkü kanıt sürüm denetimidir. Omaha
+    uyarı olarak günlüğe yazılır, çünkü delil sürüm denetimidir. Omaha
     satırından sonra araç tarayıcı durumunu beklemeden önce kurulum sonrası
     denetim işaretini günlüğe yazar. Brave
     yükleyicisi işini bitirince tarayıcıyı kendisi başlatır; bu yüzden
@@ -672,10 +672,10 @@ başlar.
     kaydedilen SHA-256, boyut, zaman damgası ve varlık bilgisiyle
     karşılaştırır (dosyalar paylaşımlı kipte okunur ve özet her dosyayı
     değişmedi, değişti, yok, belirdi veya okunamadı olarak adlandırır; konsolda
-    her kanıt kendi rengini taşır, eşleşen değer yeşil, farklı olan kırmızı
+    her delil kendi rengini taşır, eşleşen değer yeşil, farklı olan kırmızı
     veya sarı, günlük ise dosya başına tek düz kayıt tutar). Her dosyanın
     değişmediği (veya hâlâ olmadığı) ve tarayıcının çalışmadığı
-    kanıtlanırsa `Temp-Backup` klasörü kaldırılır; tarayıcı çalışırken, eşleşen
+    delillendirilirse `Temp-Backup` klasörü kaldırılır; tarayıcı çalışırken, eşleşen
     bir karşılaştırmadan sonra bile korunur, çünkü tarayıcı sonrasında bir
     dosyayı yeniden yazabilir. Aksi durumda her fark uyarı olarak, çalışan
     tarayıcının da yazmış olabileceği notuyla bildirilir ve geçici kopya elle

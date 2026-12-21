@@ -63,7 +63,7 @@ Güvenlik sorunu bulursanız herkese açık issue açmayın:
 - [GitHub Security Advisory](https://github.com/bayraktarozcan/Maintenance-Scripts/security/advisories/new) üzerinden gizli bildirin.
 - Kritik olmayan konular için `security` etiketli issue açabilirsiniz.
 
-Hedef: 48 saat içinde ilk yanıt, 14 gün içinde düzeltme veya açıklama.
+Hedef: 48 saat içinde ilk cevap, 14 gün içinde düzeltme veya açıklama.
 
 ### Kapsam Dışı
 

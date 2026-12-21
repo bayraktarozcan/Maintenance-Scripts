@@ -166,7 +166,7 @@ konsollarda çıktıyı günlük dosyasına yönlendirip oradan okuyun.
 
 ### Çıktı İngilizce Kalıyor
 
-`Scripts/Config.ini` dosyasının başlatıcıların yanında bulunduğunu, okunabildiğini ve bir `Language=TR` girdisi içerdiğini denetleyin. Her başlatıcı ve motor yapılandırmayı açılışta teyit eder: dosya veya `Language` girdisi yoksa ve konsol etkileşimliyse tek bir iki dilli soru dili sorar ve diğer ayarları kaybetmeden yanıtı kaydeder; bu yüzden `Language` girdisi olmadan var olan bir yapılandırmada da soru sorulur. Etkileşimsiz oturum (CI, zamanlanmış görev) hiçbir şey yazmaz ve tasarım gereği İngilizce kalır. Var olan bir dosya okunamıyorsa soru sormadan altındaki hatayı bildirir ve İngilizce kalır; yazma başarısız olursa hatasını bildirir ve İngilizce kalır. Anahtar büyük/küçük harfe duyarsızdır ve son `Language` girdisi geçerlidir; girdi yoksa, okunamıyorsa, bozuksa ya da bilinmeyen bir değer taşıyorsa İngilizce kalır. `Scripts/Get-ProjectText.ps1` içindeki `Get-ProjectLanguage` tek okuyucudur; aynı yapılandırma tüm başlatıcıları ve tüm PowerShell motorlarını yönetir.
+`Scripts/Config.ini` dosyasının başlatıcıların yanında bulunduğunu, okunabildiğini ve bir `Language=TR` girdisi içerdiğini denetleyin. Her başlatıcı ve motor yapılandırmayı açılışta teyit eder: dosya veya `Language` girdisi yoksa ve konsol etkileşimliyse tek bir iki dilli soru dili sorar ve diğer ayarları kaybetmeden cevabı kaydeder; bu yüzden `Language` girdisi olmadan var olan bir yapılandırmada da soru sorulur. Etkileşimsiz oturum (CI, zamanlanmış görev) hiçbir şey yazmaz ve tasarım gereği İngilizce kalır. Var olan bir dosya okunamıyorsa soru sormadan altındaki hatayı bildirir ve İngilizce kalır; yazma başarısız olursa hatasını bildirir ve İngilizce kalır. Anahtar büyük/küçük harfe duyarsızdır ve son `Language` girdisi geçerlidir; girdi yoksa, okunamıyorsa, bozuksa ya da bilinmeyen bir değer taşıyorsa İngilizce kalır. `Scripts/Get-ProjectText.ps1` içindeki `Get-ProjectLanguage` tek okuyucudur; aynı yapılandırma tüm başlatıcıları ve tüm PowerShell motorlarını yönetir.
 
 ### `winget` Bulunamıyor
 
@@ -206,7 +206,7 @@ yakalanır.
 
 - Çıkış `1`: günlük veya önbellek klasörü oluşturulamadı ya da `LOCALAPPDATA` yok. Klasör izinlerini denetleyin; diğer başlatıcıların aksine bu araç `%TEMP%` altına yazmak yerine başarısız olur.
 - Çıkış `2`: kurulum veya kapatma onayını reddettiniz ya da onayınıza rağmen Brave Nightly kapatılamadı. Etkileşimsiz oturum da onay alınamadığı için Otomatik kip tercihi okunmadan veya kaydedilmeden `2` ile iptal eder. Hiçbir şey kurulmadı; onayınızla kapatıldıysa tarayıcı kendiliğinden yeniden açılır. Doğrulanmış kurulum paketi `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Cache` altında kalır. Günlük, kalan ana tarayıcı sürecinin mi yoksa kalan yardımcı süreçlerin mi sonlandırıldığını adlandırır; sınırlı doğrulama beklemesinden sonra hâlâ çalışan bir Nightly süreci varsa ya da kapatma istemi yeniden geliyorsa Nightly'yi elle kapatıp yeniden çalıştırın.
-- Çıkış `3`: `versions.brave.com` erişilemedi veya yanıt temiz dört parçalı sürüm değildi. Bağlantıyı denetleyip yeniden deneyin.
+- Çıkış `3`: `versions.brave.com` erişilemedi veya cevap temiz dört parçalı sürüm değildi. Bağlantıyı denetleyip yeniden deneyin.
 - Çıkış `4`: GitHub, eşleşen `v<sürüm>` Nightly sürümünü tam olarak bir adet `BraveBrowserStandaloneNightlySetup.exe` ile sunmuyor. Bu yayımcı tarafındaki eksikliktir; atlatmayın.
 - Çıkış `5`: SHA-256 veya Authenticode denetimi başarısız oldu ya da Brave parmak izi kaynaklarına erişilemedi. Hiçbir şey kurulmadı; doğrulamadan geçmeyen önbellek kopyasını kullanmayın.
 - Çıkış `6`: kurulum programı başlatılamadı. Yeniden çalıştırın; yükleyici Windows onayını kendisi isteyebilir.
@@ -235,7 +235,7 @@ Eksiksiz bir Brave Nightly güncelleyici günlüğü toplam süre, günlük yolu
 toplu iş sonu (`Exit code:` ve `Log:`) satırlarıyla biter. Daha önce biten
 bir günlük — örneğin `Omaha kayıtları değiştirilmedi.` satırından hemen sonra
 ve son bölüm olmadan — betik bitmeden konsolun veya süreç ağacının dışarıdan
-sonlandırıldığını gösterir; betik hatasının kanıtı değildir. Betik Omaha
+sonlandırıldığını gösterir; betik hatasının delili değildir. Betik Omaha
 satırından hemen sonra ve tarayıcı durumunu beklemeden önce
 `Kurulum sonrası tarayıcı durumu ve kritik profil dosyaları denetleniyor.`
 işaretini günlüğe yazar; böylece son tamamlanan adım görünür olur.

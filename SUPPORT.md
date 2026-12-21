@@ -59,8 +59,8 @@ bir destektir.
 
 1. [README.md](README.md) dosyasını okuyun — betiklerin ne işe yaradığı, nasıl
    çalıştırılacağı ve günlüklerin nasıl işlediği hakkındaki soruların çoğunu
-   yanıtlar.
-2. Sorunuzun daha önce sorulup yanıtlanmadığını görmek için
+   cevaplar.
+2. Sorunuzun daha önce sorulup cevaplanmadığını görmek için
    [issues](https://github.com/bayraktarozcan/Maintenance-Scripts/issues)
    bölümünde arama yapın.
 3. Hâlâ yardım gerekiyorsa `question` etiketiyle yeni bir issue açın.
@@ -87,6 +87,6 @@ bir destektir.
 
 ### Yanıt Süresi
 
-Bu projenin bir SLA'sı yoktur. Depo sahibinin vakti olduğunda yanıt bekleyin.
+Bu projenin bir SLA'sı yoktur. Depo sahibinin vakti olduğunda cevap bekleyin.
 Güvenilir ve hızlı desteğe ihtiyacınız varsa, bu koleksiyonu bir garanti değil,
 referans kod olarak değerlendirin.

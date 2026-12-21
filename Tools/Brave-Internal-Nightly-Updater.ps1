@@ -728,7 +728,7 @@ function Get-InternalNightlyVersion {
     if (-not $version) {
         $preview = ([string]$response.Content).Trim()
         if ($preview.Length -gt 120) { $preview = $preview.Substring(0, 120) + '...' }
-        Stop-Nightly (T ("Internal version response is invalid: '" + $preview + "'") ("Internal sürüm yanıtı geçersiz: '" + $preview + "'")) $script:ExitNetwork
+        Stop-Nightly (T ("Internal version response is invalid: '" + $preview + "'") ("Internal sürüm cevabı geçersiz: '" + $preview + "'")) $script:ExitNetwork
     }
 
     return $version
@@ -761,7 +761,7 @@ function Get-NightlyRelease {
     try {
         return ($response.Content | ConvertFrom-Json)
     } catch {
-        Stop-Nightly (T ("GitHub release response could not be read as JSON: " + $_.Exception.Message) ("GitHub sürüm yanıtı JSON olarak okunamadı: " + $_.Exception.Message)) $script:ExitRelease
+        Stop-Nightly (T ("GitHub release response could not be read as JSON: " + $_.Exception.Message) ("GitHub sürüm cevabı JSON olarak okunamadı: " + $_.Exception.Message)) $script:ExitRelease
     }
 }
 
@@ -1917,7 +1917,7 @@ function Complete-NightlyPostInstallVerification {
     $entries = @($criticalCheck.Entries | Where-Object { $null -ne $_ })
     $provenCount = @($entries | Where-Object { $_.Status -eq 'unchanged' -or $_.Status -eq 'absent' }).Count
     $totalCount = $entries.Count
-    Write-Log (T ('Critical profile file summary ({0} of {1} proven unchanged):' -f $provenCount, $totalCount) ('Kritik profil dosyası özeti ({1} dosyadan {0} tanesi değişmedi olarak kanıtlandı):' -f $provenCount, $totalCount)) 'STEP'
+    Write-Log (T ('Critical profile file summary ({0} of {1} proven unchanged):' -f $provenCount, $totalCount) ('Kritik profil dosyası özeti ({1} dosyadan {0} tanesi değişmedi olarak delillendirildi):' -f $provenCount, $totalCount)) 'STEP'
 
     foreach ($entry in $entries) {
         $beforeTime = if ($entry.ModifiedBefore) { ([datetime]$entry.ModifiedBefore).ToString('yyyy-MM-dd HH:mm:ss.fff') } else { '-' }
@@ -2016,7 +2016,7 @@ function Complete-NightlyPostInstallVerification {
     if ($browserRunning) {
         Write-Log (T 'Brave Nightly is running after the install, which the installer starts by itself. A difference above may come from the installer or from the browser it started; the timestamps help tell them apart.' 'Kurulumdan sonra Brave Nightly çalışıyor; yükleyici tarayıcıyı kendisi başlatır. Yukarıdaki bir fark yükleyiciden de onun başlattığı tarayıcıdan da gelmiş olabilir; zaman damgaları ikisini ayırmaya yardımcı olur.') 'WARN'
     }
-    Write-Log ((T 'The critical profile files could not be proven unchanged; the temporary backup was kept for manual comparison at: ' 'Kritik profil dosyalarının değişmediği kanıtlanamadı; geçici yedek elle karşılaştırma için şu konumda tutuldu: ') + (Get-NightlyCriticalBackupRoot)) 'WARN'
+    Write-Log ((T 'The critical profile files could not be proven unchanged; the temporary backup was kept for manual comparison at: ' 'Kritik profil dosyalarının değişmediği delillendirilemedi; geçici yedek elle karşılaştırma için şu konumda tutuldu: ') + (Get-NightlyCriticalBackupRoot)) 'WARN'
 }
 
 function Resolve-BraveNightlyInstallation {
@@ -2538,7 +2538,7 @@ function Read-NightlyYesNo {
     if ($script:NightlyAutoMode) {
         Write-NightlyPrompt -Prompt $Prompt
         Write-Host (': ' + (T 'Yes (Auto mode)' 'Evet (Otomatik kip)')) -ForegroundColor Green
-        Write-Log ((T 'Auto mode accepted the default answer for: ' 'Otomatik kip varsayılan yanıtı kabul etti: ') + $Prompt) 'INFO'
+        Write-Log ((T 'Auto mode accepted the default answer for: ' 'Otomatik kip varsayılan cevabı kabul etti: ') + $Prompt) 'INFO'
         return $true
     }
     return (Read-NightlyChoice -Prompt $Prompt)
@@ -2593,7 +2593,7 @@ function Read-NightlyAutoModeConsent {
     $preference = Get-NightlyAutoModePreference
     if ($preference -eq $true) {
         $script:NightlyAutoMode = $true
-        Write-Log (T 'Auto mode is enabled by the saved preference in Scripts\Config.ini; every later question in this run uses its default answer (Yes).' 'Otomatik kip Scripts\Config.ini dosyasındaki kayıtlı tercihle etkin; bu koşudaki sonraki tüm sorular varsayılan yanıtını (Evet) kullanır.') 'INFO'
+        Write-Log (T 'Auto mode is enabled by the saved preference in Scripts\Config.ini; every later question in this run uses its default answer (Yes).' 'Otomatik kip Scripts\Config.ini dosyasındaki kayıtlı tercihle etkin; bu koşudaki sonraki tüm sorular varsayılan cevabını (Evet) kullanır.') 'INFO'
         return $true
     }
 
@@ -2601,11 +2601,11 @@ function Read-NightlyAutoModeConsent {
         Write-Log (T 'No saved Auto mode preference was found for this tool.' 'Bu araç için kayıtlı Otomatik kip tercihi bulunamadı.') 'INFO'
         $persistent = Read-NightlyYesNo -Prompt (T `
             'Should Auto mode always be used for this tool from now on? The answer is saved to Scripts\Config.ini. [Y/N] (Enter=Yes, Backspace=No)' `
-            'Bundan sonra bu araç için her zaman Otomatik kip kullanılsın mı? Yanıt Scripts\Config.ini dosyasına kaydedilir. [E/H] (Enter=Evet, Backspace=Hayır)')
+            'Bundan sonra bu araç için her zaman Otomatik kip kullanılsın mı? Cevap Scripts\Config.ini dosyasına kaydedilir. [E/H] (Enter=Evet, Backspace=Hayır)')
         if (Save-NightlyAutoModePreference -Enabled $persistent) {
             Write-Log ((T 'The Auto mode preference was saved: ' 'Otomatik kip tercihi kaydedildi: ') + (Get-ProjectConfigPath)) 'OK'
         } else {
-            Write-Log (T 'The Auto mode preference could not be saved; the answer applies to this run only.' 'Otomatik kip tercihi kaydedilemedi; yanıt yalnızca bu koşu için geçerli.') 'WARN'
+            Write-Log (T 'The Auto mode preference could not be saved; the answer applies to this run only.' 'Otomatik kip tercihi kaydedilemedi; cevap yalnızca bu koşu için geçerli.') 'WARN'
         }
         if ($persistent) {
             $script:NightlyAutoMode = $true
@@ -2618,13 +2618,13 @@ function Read-NightlyAutoModeConsent {
 
     Write-Log (T `
         'Auto mode answers every later question from this tool in this run with its default (Enter = Yes), including installing the update and closing Brave Nightly. In Auto mode the full profile backup is skipped and only the critical profile files are saved. Auto mode cannot answer a Windows administrator (UAC) prompt: if the installer shows one during installation, you must approve it yourself.' `
-        'Otomatik kip bu aracın bu çalışmadaki sonraki tüm sorularını varsayılan yanıtıyla (Enter = Evet) yanıtlar; güncellemeyi kurma ve Brave Nightly uygulamasını kapatma dahil. Otomatik kipte tam profil yedeği atlanır ve yalnızca kritik profil dosyaları kaydedilir. Otomatik kip bir Windows yönetici (UAC) istemini yanıtlayamaz: kurulum programı kurulum sırasında bir tane gösterirse onayı kendiniz vermelisiniz.') 'STEP'
+        'Otomatik kip bu aracın bu çalışmadaki sonraki tüm sorularını varsayılan cevabıyla (Enter = Evet) cevaplar; güncellemeyi kurma ve Brave Nightly uygulamasını kapatma dahil. Otomatik kipte tam profil yedeği atlanır ve yalnızca kritik profil dosyaları kaydedilir. Otomatik kip bir Windows yönetici (UAC) istemini cevaplayamaz: kurulum programı kurulum sırasında bir tane gösterirse onayı kendiniz vermelisiniz.') 'STEP'
     $enabled = Read-NightlyYesNo -Prompt (T `
         'Enable Auto mode for this run? [Y/N] (Enter=Yes, Backspace=No)' `
         'Bu çalışma için Otomatik kip etkinleştirilsin mi? [E/H] (Enter=Evet, Backspace=Hayır)')
     if ($enabled) {
         $script:NightlyAutoMode = $true
-        Write-Log (T 'Auto mode enabled: every later question from this tool in this run uses the default answer (Yes).' 'Otomatik kip etkin: bu aracın bu çalışmadaki sonraki tüm soruları varsayılan yanıtı (Evet) kullanır.') 'INFO'
+        Write-Log (T 'Auto mode enabled: every later question from this tool in this run uses the default answer (Yes).' 'Otomatik kip etkin: bu aracın bu çalışmadaki sonraki tüm soruları varsayılan cevabı (Evet) kullanır.') 'INFO'
         return $true
     }
     Write-Log (T 'Auto mode was declined; every later question is asked separately.' 'Otomatik kip reddedildi; sonraki tüm sorular ayrı ayrı sorulur.') 'INFO'
@@ -2826,7 +2826,7 @@ function Install-NightlyPackage {
                     Write-Log ((T 'Post-install profile measurement failed: ' 'Kurulum sonrası profil ölçümü alınamadı: ') + $_.Exception.Message) 'WARN'
                 }
             }
-            Write-Log (T 'The immutability of the profile content cannot be fully proven; this tool did not write to the profile folder.' 'Profil içeriğinin değişmezliği tam olarak kanıtlanamaz; bu araç profil klasörüne yazmadı.') 'INFO'
+            Write-Log (T 'The immutability of the profile content cannot be fully proven; this tool did not write to the profile folder.' 'Profil içeriğinin değişmezliği tam olarak delillendirilemez; bu araç profil klasörüne yazmadı.') 'INFO'
         }
     }
 
