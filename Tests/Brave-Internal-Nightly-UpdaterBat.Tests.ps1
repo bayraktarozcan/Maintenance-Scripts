@@ -39,9 +39,13 @@ Describe 'Brave-Internal-Nightly-Updater.bat log skeleton' {
     }
 
     It 'Keeps the timestamp, log folder, index and BOM stamp' {
-        $script:Text | Should -Match 'yyyyMMdd_HHmmss'
-        $script:Text | Should -Match 'Logs\\Brave-Internal-Nightly-Updater'
-        $script:Text | Should -Match 'index\.txt'
+        $script:Text | Should -Match 'set "SCRIPTNAME=Brave-Internal-Nightly-Updater"'
+        $script:Text | Should -Match 'set "LOGROOT=Logs"'
+        $script:Text | Should -Match 'set "TSFORMAT=yyyyMMdd_HHmmss"'
+        $script:Text | Should -Match '-Format %TSFORMAT%'
+        $script:Text | Should -Match '%~dp0\.\.\\%LOGROOT%\\%SCRIPTNAME%'
+        $script:Text | Should -Match 'set "INDEXNAME=index\.txt"'
+        $script:Text | Should -Match '%LOGDIR%\\%INDEXNAME%'
         $script:Text | Should -Match '0xEF,0xBB,0xBF'
     }
 
@@ -63,11 +67,11 @@ Describe 'Brave-Internal-Nightly-Updater.bat log skeleton' {
     It 'Echoes the command header without a trailing space' {
         # Without arguments the old line ended in a space and the log kept it.
         $script:Text | Should -Match '(?m)^set "RUNARGS=%\*"$'
-        $script:Text | Should -Match '(?m)^>>"%LOG%" echo \^> Brave-Internal-Nightly-Updater\.ps1%RUNARGS%$'
+        $script:Text | Should -Match '(?m)^>>"%LOG%" echo \^> %SCRIPTNAME%\.ps1%RUNARGS%$'
     }
 
     It 'Forwards arguments to Tools/Brave-Internal-Nightly-Updater.ps1' {
-        $script:Text | Should -Match 'Tools\\Brave-Internal-Nightly-Updater\.ps1'
+        $script:Text | Should -Match 'set "SCRIPT=%~dp0\.\.\\Tools\\%SCRIPTNAME%\.ps1"'
         $script:Text | Should -Match '-File "%SCRIPT%" -LogPath "%LOG%" %\*'
     }
 
