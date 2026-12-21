@@ -6,13 +6,18 @@
 # its new path, and an unrecognized line is preserved verbatim.
 # Runs on Windows PowerShell 5.1 and PowerShell 7+. The index keeps its original
 # encoding and line ending; it is replaced atomically through a temp file.
+# A log's age comes from its trailing timestamp name when present, otherwise
+# from its last write time; an impossible future value is treated as now.
+# A lock file serializes concurrent runs of the same folder: a run that cannot
+# take the lock within -LockTimeoutSeconds leaves everything to the holder.
 # Usage: powershell -NoProfile -File Tools/Invoke-LogRetention.ps1 -LogDir Logs\WinGet-Upgrade
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
     [string]$LogDir,
     [int]$Keep = 10,
-    [int]$MaxAgeDays = 10
+    [int]$MaxAgeDays = 10,
+    [int]$LockTimeoutSeconds = 30
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,8 +27,29 @@ $script:OldFolderName = 'Old-Logs'
 $script:OldSectionLine = 'Old-Logs'
 $script:IndexEntryPattern = '^(\d{8}_\d{6})\s+(.+)$'
 $script:IndexHeaderPattern = '^Script:'
+$script:LockFileName = '.retention.lock'
+$script:StampPattern = '_(\d{8}_\d{6})$'
+$script:StampFormat = 'yyyyMMdd_HHmmss'
+$script:ClockSkewTolerance = [TimeSpan]::FromMinutes(5)
 $script:Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $script:Utf8Bom = New-Object System.Text.UTF8Encoding($true)
+
+function Get-LogTimestamp {
+    # The trailing stamp in the name is the logical creation time and survives
+    # a later touch; an unparseable name falls back to the file time. A value
+    # ahead of the clock is skew, not evidence of newness, so it reads as now.
+    param([IO.FileInfo]$File, [datetime]$Now)
+    $value = $File.LastWriteTime
+    $stampMatch = [regex]::Match($File.BaseName, $script:StampPattern)
+    if ($stampMatch.Success) {
+        $parsed = [datetime]::MinValue
+        if ([datetime]::TryParseExact($stampMatch.Groups[1].Value, $script:StampFormat, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$parsed)) {
+            $value = $parsed
+        }
+    }
+    if ($value -gt $Now.Add($script:ClockSkewTolerance)) { return $Now }
+    return $value
+}
 
 function Get-NormalizedPath {
     param([string]$Path)
@@ -74,28 +100,55 @@ if (-not (Test-Path -LiteralPath $oldRoot)) {
     $null = New-Item -ItemType Directory -Path $oldRoot -Force
 }
 
-# --- move the logs that fall outside the keep window ------------------------
-$indexPath = Join-Path $logRoot $script:IndexFileName
-$logs = @(Get-ChildItem -LiteralPath $logRoot -File |
-    Where-Object { $_.Name -ne $script:IndexFileName -and $_.Extension -eq '.txt' } |
-    Sort-Object -Property @{ Expression = 'LastWriteTime'; Descending = $true }, @{ Expression = 'Name'; Descending = $true })
-$cutoff = (Get-Date).AddDays(-$MaxAgeDays)
-$kept = 0
-$movedByLeaf = @{}
-foreach ($log in $logs) {
-    $tooOld = ($log.LastWriteTime -lt $cutoff)
-    if ($kept -ge $Keep -or $tooOld) {
-        $destination = Get-UniqueDestination -Directory $oldRoot -Name $log.Name
-        Move-Item -LiteralPath $log.FullName -Destination $destination
-        $movedByLeaf[$log.Name] = $destination
-        continue
+# --- take the folder lock, then move the logs outside the keep window ------
+$lockPath = Join-Path $oldRoot $script:LockFileName
+$lock = $null
+$lockDeadline = (Get-Date).AddSeconds([Math]::Max(0, $LockTimeoutSeconds))
+while ($true) {
+    try {
+        $lock = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        break
+    } catch [System.IO.IOException] {
+        if ((Get-Date) -ge $lockDeadline) {
+            Write-Warning ("Another log retention run holds " + $logRoot + "; leaving the folder to it.")
+            return
+        }
+        Start-Sleep -Milliseconds 200
     }
-    $kept++
 }
 
-# --- rebuild the index without losing a record -----------------------------
-$index = Read-IndexFile -Path $indexPath
-if ($null -eq $index) { return }
+try {
+    $indexPath = Join-Path $logRoot $script:IndexFileName
+    $now = Get-Date
+    $cutoff = $now.AddDays(-$MaxAgeDays)
+    $logs = @(Get-ChildItem -LiteralPath $logRoot -File |
+        Where-Object { $_.Name -ne $script:IndexFileName -and $_.Extension -eq '.txt' } |
+        ForEach-Object { [pscustomobject]@{ File = $_; When = (Get-LogTimestamp -File $_ -Now $now) } } |
+        Sort-Object -Property @{ Expression = 'When'; Descending = $true }, @{ Expression = { $_.File.Name }; Descending = $true })
+    $kept = 0
+    $movedByLeaf = @{}
+    foreach ($record in $logs) {
+        $log = $record.File
+        $tooOld = ($record.When -lt $cutoff)
+        if ($kept -ge $Keep -or $tooOld) {
+            $destination = Get-UniqueDestination -Directory $oldRoot -Name $log.Name
+            try {
+                Move-Item -LiteralPath $log.FullName -Destination $destination
+            } catch {
+                # A file that vanished meanwhile was moved by another run; the
+                # lock makes this rare, and a real failure still surfaces.
+                if (-not (Test-Path -LiteralPath $log.FullName)) { continue }
+                throw
+            }
+            $movedByLeaf[$log.Name] = $destination
+            continue
+        }
+        $kept++
+    }
+
+    # --- rebuild the index without losing a record -------------------------
+    $index = Read-IndexFile -Path $indexPath
+    if ($null -eq $index) { return }
 
 $header = $null
 $preserved = New-Object System.Collections.Generic.List[string]
@@ -147,3 +200,6 @@ $output.Add($script:OldSectionLine)
 foreach ($entry in $archivedEntries) { $output.Add(('{0} {1}' -f $entry.Stamp, $entry.Path)) }
 
 Write-IndexFile -Path $indexPath -Text (($output -join $index.NewLine) + $index.NewLine) -HasBom $index.HasBom
+} finally {
+    if ($lock) { $lock.Dispose() }
+}

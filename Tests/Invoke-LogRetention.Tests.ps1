@@ -89,6 +89,42 @@ Describe 'Invoke-LogRetention limits' {
         $text = [IO.File]::ReadAllText($script:Tool)
         $text | Should -Match '\[int\]\$Keep = 10'
         $text | Should -Match '\[int\]\$MaxAgeDays = 10'
+        $text | Should -Match '\[int\]\$LockTimeoutSeconds = 30'
+    }
+
+    It 'Reads the age from the trailing stamp, not from a later touch' {
+        $logDir = New-RetentionFixture -Root (Join-Path $TestDrive 'stamp') -Count 3
+        $file = @(Get-ChildItem -LiteralPath $logDir -File -Filter 'Demo_*.txt')[0]
+        $renamed = Join-Path $logDir 'Demo_20200101_120000.txt'
+        Move-Item -LiteralPath $file.FullName -Destination $renamed
+        (Get-Item -LiteralPath $renamed).LastWriteTime = (Get-Date)
+        Invoke-Retention -Directory $logDir -Keep 10 -MaxAgeDays 10
+        (Test-Path -LiteralPath $renamed) | Should -BeFalse
+        (Test-Path -LiteralPath (Join-Path $logDir 'Old-Logs\Demo_20200101_120000.txt')) | Should -BeTrue
+    }
+
+    It 'Treats a future timestamp as new and still bounds the folder by count' {
+        $logDir = New-RetentionFixture -Root (Join-Path $TestDrive 'future') -Count 12
+        $newest = @(Get-ChildItem -LiteralPath $logDir -File -Filter 'Demo_*.txt' | Sort-Object Name -Descending)[0]
+        $newest.LastWriteTime = (Get-Date).AddDays(30)
+        Invoke-Retention -Directory $logDir -Keep 10 -MaxAgeDays 365
+        @(Get-ChildItem -LiteralPath $logDir -File -Filter 'Demo_*.txt').Count | Should -Be 10
+    }
+
+    It 'Leaves the folder to a run that already holds the lock' {
+        $logDir = New-RetentionFixture -Root (Join-Path $TestDrive 'locked') -Count 5
+        $null = New-Item -ItemType Directory -Path (Join-Path $logDir 'Old-Logs') -Force
+        $indexPath = Join-Path $logDir 'index.txt'
+        $before = (Get-FileHash -LiteralPath $indexPath).Hash
+        $holder = [IO.File]::Open((Join-Path $logDir 'Old-Logs\.retention.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        try {
+            & $script:PsExe -NoProfile -File $script:Tool -LogDir $logDir -Keep 2 -MaxAgeDays 365 -LockTimeoutSeconds 1 2>$null
+            $LASTEXITCODE | Should -Be 0
+            (Get-FileHash -LiteralPath $indexPath).Hash | Should -Be $before
+            @(Get-ChildItem -LiteralPath $logDir -File -Filter 'Demo_*.txt').Count | Should -Be 5
+        } finally {
+            $holder.Dispose()
+        }
     }
 
     It 'Never moves index.txt or the Old-Logs folder' {

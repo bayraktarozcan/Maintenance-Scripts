@@ -54,8 +54,12 @@ the newest ten, or older than ten days, into `Old-Logs` and rebuilds
 `index.txt`: the header, the active entries newest first, an `Old-Logs` line,
 and the archived entries below it. A moved entry keeps its stamp and receives
 its new path, and an unrecognized line is preserved, so no existing record is
-lost. The Brave engine does the same for the log folder it creates itself on a
-direct run; a launcher that passes `-LogPath` owns that folder's retention.
+lost. A log's age comes from its trailing timestamp name when present,
+otherwise from its last write time, and a value ahead of the clock reads as
+now. A lock file serializes concurrent runs of the same folder: a run that
+cannot take the lock in time leaves the folder to its holder. The Brave engine
+does the same for the log folder it creates itself on a direct run; a launcher
+that passes `-LogPath` owns that folder's retention.
 
 Language is resolved once, after the engine selection and before the log
 folder is created: each launcher calls `Get-ProjectLanguage` from
@@ -443,9 +447,12 @@ kalanları ya da on günden eski olanları `Old-Logs` içine taşır ve `index.t
 dosyasını yeniden kurar: başlık, en yeni önce olacak şekilde etkin kayıtlar,
 `Old-Logs` satırı ve altında arşivlenmiş kayıtlar. Taşınan kayıt damgasını
 korur ve yeni yolunu alır; tanınmayan bir satır olduğu gibi saklanır, böylece
-hiçbir mevcut kayıt kaybolmaz. Brave motoru doğrudan çalıştırıldığında kendi
-oluşturduğu günlük klasörü için aynısını yapar; `-LogPath` geçen başlatıcı o
-klasörün saklamasından sorumludur.
+hiçbir mevcut kayıt kaybolmaz. Bir günlüğün yaşı, adının sonundaki zaman
+damgasından okunur; damga yoksa son yazma zamanı kullanılır ve saatten ileri
+bir değer şimdi sayılır. Bir kilit dosyası aynı klasördeki eşzamanlı koşuları
+sıraya koyar: kilidi süresi içinde alamayan koşu klasörü sahibine bırakır.
+Brave motoru doğrudan çalıştırıldığında kendi oluşturduğu günlük klasörü için
+aynısını yapar; `-LogPath` geçen başlatıcı o klasörün saklamasından sorumludur.
 
 Dil, motor seçiminden sonra ve günlük klasörü açılmadan önce bir kez
 çözülür: her başlatıcı `Tools/Get-ProjectText.ps1` içindeki
