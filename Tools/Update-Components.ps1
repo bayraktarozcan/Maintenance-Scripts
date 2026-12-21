@@ -33,11 +33,34 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# External commands and package identities are named once here and used by
+# name below; user-facing prose keeps its own wording.
+$script:WingetCommand = 'winget'
+$script:ProjectTextRelativePath = '..\Scripts\Get-ProjectText.ps1'
+$script:PythonCommand = 'py'
+$script:PythonManagerCommand = 'pymanager'
+$script:NpmCommand = 'npm'
+$script:NodeCommand = 'node'
+$script:PwshCommand = 'pwsh'
+$script:PythonWingetIdFamily = 'Python.Python'
+$script:PythonWingetIdPrefix = $script:PythonWingetIdFamily + '.'
+$script:PythonManagerWingetId = 'Python.PythonInstallManager'
+$script:PythonLauncherWingetId = 'Python.Launcher'
+$script:NodeJsWingetIdFamily = 'OpenJS.NodeJS'
+$script:NodeJsWingetId = $script:NodeJsWingetIdFamily + '.LTS'
+$script:PowerShellWingetId = 'Microsoft.PowerShell'
+$script:HostTools = @('gitleaks', 'actionlint', 'lychee')
+$script:HostToolWingetIds = @{
+    'gitleaks'   = 'Gitleaks.Gitleaks'
+    'actionlint' = 'rhysd.actionlint'
+    'lychee'     = 'lycheeverse.lychee'
+}
+
 # Product text is resolved through the shared language helper. English is the
 # default; Scripts/Config.ini selects Turkish with a Language=TR entry. A
 # missing config is confirmed at startup: an interactive console is asked once
 # and the file is created with the answer.
-. (Join-Path $PSScriptRoot '..\Scripts\Get-ProjectText.ps1')
+. (Join-Path $PSScriptRoot $script:ProjectTextRelativePath)
 $null = Initialize-ProjectLanguageConfig
 Write-ProjectStartupHint -Parameters '-Check, -ReportPath <path>, -LogPath <path>'
 
@@ -63,7 +86,7 @@ function Write-UpdateComponentsReport {
             machine    = $env:COMPUTERNAME
             user       = $env:USERNAME
             psVersion  = $PSVersionTable.PSVersion.ToString()
-            pipVersion = $(if (Test-Command 'py') { Get-PipVersion } else { $null })
+            pipVersion = $(if (Test-Command $script:PythonCommand) { Get-PipVersion } else { $null })
         }
         plan                = @($script:Plan | ForEach-Object { [ordered]@{ component=$_.Component; action=$_.Action; current=$_.Current; target=$_.Target; details=$_.Details } })
         result              = @($script:Result | ForEach-Object { [ordered]@{ component=$_.Component; status=$_.Status; before=$_.Before; after=$_.After; details=$_.Details } })
@@ -320,7 +343,7 @@ function Run-Command {
     # fail instead of reporting a silent success. Callers pass a scoped
     # --allow-scripts for the package being installed, so a block that still
     # reaches this point is a residual (for example a dependency script).
-    if ($Command -eq 'npm' -and $output -match 'install scripts blocked') {
+    if ($Command -eq $script:NpmCommand -and $output -match 'install scripts blocked') {
         $blockedDetail = ((@($output -split "`n") | ForEach-Object { $_.Trim() } | Where-Object { $_ -match 'install-scripts' }) -join ' | ')
         if ($blockedDetail.Length -gt 300) { $blockedDetail = $blockedDetail.Substring(0, 300) + ' ...' }
         Write-Log (T ('{0} completed but install scripts were blocked: {1}' -f $Description, $blockedDetail) ('{0} tamamlandı ancak kurulum betikleri engellendi: {1}' -f $Description, $blockedDetail)) 'WARN'
@@ -328,12 +351,12 @@ function Run-Command {
     }
     # winget returns negative codes when no updates available - treat as success
     $wingetAlreadyUpToDateCodes = @(-1978335212, -1978335189, -1978335190, -1978335191)
-    if ($exitCode -eq 0 -or ($Command -eq 'winget' -and $wingetAlreadyUpToDateCodes -contains $exitCode)) {
+    if ($exitCode -eq 0 -or ($Command -eq $script:WingetCommand -and $wingetAlreadyUpToDateCodes -contains $exitCode)) {
         Write-Log (T ('{0} completed' -f $Description) ('{0} tamamlandı' -f $Description)) 'INFO'
         return 0
     }
     # npm returns exit code 1 for warnings - check if only warnings
-    if ($Command -eq 'npm' -and $exitCode -eq 1 -and $output -match '^npm (warn|notice)') {
+    if ($Command -eq $script:NpmCommand -and $exitCode -eq 1 -and $output -match '^npm (warn|notice)') {
         Write-Log (T ('{0} completed with warnings' -f $Description) ('{0} uyarılarla tamamlandı' -f $Description)) 'INFO'
         return 0
     }
@@ -413,7 +436,7 @@ function Get-WingetTableField {
 
 function Invoke-WingetList {
     param([string[]]$Arguments)
-    $capture = Invoke-NativeCapture -Command 'winget' -Arguments $Arguments
+    $capture = Invoke-NativeCapture -Command $script:WingetCommand -Arguments $Arguments
     $exit = $capture.ExitCode
     $out = $capture.Output
     # A transient source/cache failure ("Failed to open the predefined source",
@@ -422,7 +445,7 @@ function Invoke-WingetList {
     # as Unknown instead of a quiet "up to date".
     if ($out -match 'Failed to open the predefined source|0x80071130') {
         Write-Log (T 'winget source query failed; retrying once' 'winget kaynak sorgusu başarısız oldu; bir kez yeniden denenecek') 'WARN'
-        $capture = Invoke-NativeCapture -Command 'winget' -Arguments $Arguments
+        $capture = Invoke-NativeCapture -Command $script:WingetCommand -Arguments $Arguments
         $exit = $capture.ExitCode
         $out = $capture.Output
     }
@@ -463,7 +486,7 @@ function Resolve-WingetPackage {
         if (-not $r.NoMatch -and $r.Rows.Count -gt 0) {
             $pick = $r.Rows | Where-Object {
                 $idv = Get-WingetTableField $_ @('Id'); $vv = Get-WingetTableField $_ @('Version', 'Sürüm')
-                ($idv -like 'Python.Python*' -or $idv -like 'OpenJS.NodeJS*') -and
+                ($idv -like ($script:PythonWingetIdFamily + '*') -or $idv -like ($script:NodeJsWingetIdFamily + '*')) -and
                 (-not $ExpectedVersion -or $vv -eq $ExpectedVersion -or $vv -like "*> $ExpectedVersion*" -or $vv -like "$ExpectedVersion*")
             } | Select-Object -First 1
             if (-not $pick) { $pick = $r.Rows | Select-Object -First 1 }
@@ -483,19 +506,19 @@ function Get-PythonWingetId {
     $pkg = Resolve-PythonWingetPackage
     if ($pkg -and $pkg.Found) { return $pkg.Id }
     try {
-        $ver = py --version 2>&1 | Select-String -Pattern 'Python (\d+\.\d+)'
-        if ($ver) { return "Python.Python.$($ver.Matches[0].Groups[1].Value)" }
+        $ver = & $script:PythonCommand --version 2>&1 | Select-String -Pattern 'Python (\d+\.\d+)'
+        if ($ver) { return "$($script:PythonWingetIdPrefix)$($ver.Matches[0].Groups[1].Value)" }
     } catch { }
     return $null
 }
 
 function Resolve-PythonWingetPackage {
-    $current = if (Test-Command 'py') { Get-PythonVersion } else { $null }
+    $current = if (Test-Command $script:PythonCommand) { Get-PythonVersion } else { $null }
     $mm = $null
     if ($current -and $current -match '^(\d+\.\d+)') { $mm = $matches[1] }
     $candidates = @()
-    if ($mm) { $candidates += "Python.Python.$mm" }
-    $candidates += @('Python.Python.3')
+    if ($mm) { $candidates += "$($script:PythonWingetIdPrefix)$mm" }
+    $candidates += @($script:PythonWingetIdPrefix + '3')
     # The Python install manager's winget package describes the manager itself;
     # its version is never a runtime target. Runtimes the manager installs are
     # resolved through its own index in Get-PyManagerRuntimeLatest.
@@ -504,11 +527,11 @@ function Resolve-PythonWingetPackage {
     if ($pkg.Found) { return $pkg }
     # Last resort: broad query, pick best Python.Python.* row
     $r = Invoke-WingetList -Arguments @('list')
-    $rows = @($r.Rows | Where-Object { (Get-WingetTableField $_ @('Id')) -like 'Python.Python.*' })
+    $rows = @($r.Rows | Where-Object { (Get-WingetTableField $_ @('Id')) -like ($script:PythonWingetIdPrefix + '*') })
     if ($mm) {
         $rows = @($rows | Where-Object {
             $idv = Get-WingetTableField $_ @('Id'); $vv = Get-WingetTableField $_ @('Version', 'Sürüm')
-            $idv -eq "Python.Python.$mm" -or $vv -eq $current -or $vv -like "*> $current*"
+            $idv -eq "$($script:PythonWingetIdPrefix)$mm" -or $vv -eq $current -or $vv -like "*> $current*"
         })
     }
     if ($rows.Count -gt 0) {
@@ -516,11 +539,11 @@ function Resolve-PythonWingetPackage {
         $inst = Get-WingetTableField $row @('Version', 'Sürüm'); if ($inst -match '^>\s*(\S+)$') { $inst = $matches[1] }
         return [pscustomobject]@{ Found = $true; Id = (Get-WingetTableField $row @('Id')); Name = (Get-WingetTableField $row @('Name', 'Ad')); InstalledVersion = $inst; AvailableVersion = (Get-WingetTableField $row @('Available', 'Mevcut')); Source = 'winget list scan'; Ambiguous = ($rows.Count -gt 1) }
     }
-    return [pscustomobject]@{ Found = $false; Id = $(if ($mm) { "Python.Python.$mm" } else { $null }); Name = $null; InstalledVersion = $null; AvailableVersion = $null; Source = $null }
+    return [pscustomobject]@{ Found = $false; Id = $(if ($mm) { "$($script:PythonWingetIdPrefix)$mm" } else { $null }); Name = $null; InstalledVersion = $null; AvailableVersion = $null; Source = $null }
 }
 
 function Get-PythonVersion {
-    $ver = py --version 2>&1 | Select-String -Pattern 'Python (\d+\.\d+\.\d+)'
+    $ver = & $script:PythonCommand --version 2>&1 | Select-String -Pattern 'Python (\d+\.\d+\.\d+)'
     if ($ver) { return $ver.Matches[0].Groups[1].Value }
     return 'unknown'
 }
@@ -531,14 +554,14 @@ function Get-PyManagerRuntimeLatest {
     # The manager's winget package version is the manager's own version and must
     # never be used as the runtime target (regression: 3.15.2 -> 26.5.240.0).
     param([string]$Family)
-    if (-not $Family -or -not (Test-Command 'pymanager')) { return $null }
+    if (-not $Family -or -not (Test-Command $script:PythonManagerCommand)) { return $null }
     # Windows PowerShell 5.1 turns native stderr lines into terminating errors
     # under ErrorActionPreference=Stop; the manager writes proxy warnings to
     # stderr on every run, so relax the preference around the call only.
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $raw = & pymanager @('list', '--online', '-1', '-f', 'jsonl', $Family) 2>&1
+        $raw = & $script:PythonManagerCommand @('list', '--online', '-1', '-f', 'jsonl', $Family) 2>&1
     } finally {
         $ErrorActionPreference = $prevEap
     }
@@ -603,12 +626,12 @@ function Get-InterpreterPipAudit {
     $pipVersion = 'unknown'
     $outdatedCount = $null
     try {
-        $verCapture = Invoke-NativeCapture -Command 'py' -Arguments @($Selector, '-m', 'pip', '--version') -DiscardError
+        $verCapture = Invoke-NativeCapture -Command $script:PythonCommand -Arguments @($Selector, '-m', 'pip', '--version') -DiscardError
         if ($verCapture.Output -match 'pip ([\d.]+)') { $pipVersion = $Matches[1] }
     } catch { }
     if ($IncludeOutdated) {
         try {
-            $listCapture = Invoke-NativeCapture -Command 'py' -Arguments @($Selector, '-m', 'pip', 'list', '--outdated', '--format=json') -DiscardError
+            $listCapture = Invoke-NativeCapture -Command $script:PythonCommand -Arguments @($Selector, '-m', 'pip', 'list', '--outdated', '--format=json') -DiscardError
             if ($listCapture.ExitCode -eq 0) {
                 $outdatedList = ConvertFrom-PipOutdatedJson -Json $listCapture.Output
                 if ($null -ne $outdatedList) { $outdatedCount = $outdatedList.Count }
@@ -636,9 +659,9 @@ function Get-PyLauncherInventory {
     # count) and never updated, installed or repointed here, so a deliberately
     # pinned series stays exactly as installed.
     $items = @()
-    if (-not (Test-Command 'py')) { return ,@($items) }
+    if (-not (Test-Command $script:PythonCommand)) { return ,@($items) }
     try {
-        $listCapture = Invoke-NativeCapture -Command 'py' -Arguments @('--list') -DiscardError
+        $listCapture = Invoke-NativeCapture -Command $script:PythonCommand -Arguments @('--list') -DiscardError
         if ($listCapture.ExitCode -ne 0) { return ,@($items) }
         $entries = ConvertFrom-PyLauncherList -Lines @($listCapture.Output -split "`r?`n")
     } catch {
@@ -647,7 +670,7 @@ function Get-PyLauncherInventory {
     foreach ($entry in $entries) {
         $version = 'unknown'
         try {
-            $verCapture = Invoke-NativeCapture -Command 'py' -Arguments @($entry.Selector, '--version') -DiscardError
+            $verCapture = Invoke-NativeCapture -Command $script:PythonCommand -Arguments @($entry.Selector, '--version') -DiscardError
             if ($verCapture.Output -match 'Python (\d+\.\d+\.\d+)') { $version = $Matches[1] }
         } catch { }
         if ($version -eq 'unknown' -and $entry.Description -match '(\d+\.\d+\.\d+)') { $version = $Matches[1] }
@@ -682,9 +705,9 @@ function ConvertFrom-PyManagerList {
 
 function Get-PyManagerInventory {
     $runtimes = @()
-    if (Test-Command 'pymanager') {
+    if (Test-Command $script:PythonManagerCommand) {
         try {
-            $capture = Invoke-NativeCapture -Command 'pymanager' -Arguments @('list') -DiscardError
+            $capture = Invoke-NativeCapture -Command $script:PythonManagerCommand -Arguments @('list') -DiscardError
             if ($capture.ExitCode -eq 0) { $runtimes = ConvertFrom-PyManagerList -Lines @($capture.Output -split "`r?`n") }
         } catch { }
     }
@@ -694,10 +717,10 @@ function Get-PyManagerInventory {
 function Get-PythonManagerVersion {
     # The install manager's own version, for reporting only. It is never a
     # runtime target (see Get-PyManagerRuntimeLatest).
-    if (-not (Test-Command 'winget')) { return 'unknown' }
+    if (-not (Test-Command $script:WingetCommand)) { return 'unknown' }
     try {
-        $r = Invoke-WingetList -Arguments @('list', '--id', 'Python.PythonInstallManager', '--exact')
-        $row = @($r.Rows | Where-Object { (Get-WingetTableField $_ @('Id')) -eq 'Python.PythonInstallManager' }) | Select-Object -First 1
+        $r = Invoke-WingetList -Arguments @('list', '--id', $script:PythonManagerWingetId, '--exact')
+        $row = @($r.Rows | Where-Object { (Get-WingetTableField $_ @('Id')) -eq $script:PythonManagerWingetId }) | Select-Object -First 1
         if ($row) {
             $version = Get-WingetTableField $row @('Version', 'Sürüm')
             if ($version -match '^>\s*(\S+)$') { $version = $Matches[1] }
@@ -709,7 +732,7 @@ function Get-PythonManagerVersion {
 
 function Get-PyLauncherVersion {
     try {
-        $pyPath = (Get-Command 'py' -ErrorAction Stop).Source
+        $pyPath = (Get-Command $script:PythonCommand -ErrorAction Stop).Source
         $fileVersion = (Get-Item -LiteralPath $pyPath).VersionInfo.FileVersion
         if ($fileVersion) { return $fileVersion }
     } catch { }
@@ -722,10 +745,10 @@ function Get-PyLauncherUpdate {
     # script never upgrades the launcher itself (WinGet-Upgrade owns it via
     # --all), so a newer available version is named in the log instead of
     # passing unnoticed. Returns the available version string or $null.
-    if (-not (Test-Command 'winget')) { return $null }
+    if (-not (Test-Command $script:WingetCommand)) { return $null }
     try {
-        $r = Invoke-WingetList -Arguments @('list', '--id', 'Python.Launcher', '--exact')
-        $row = @($r.Rows | Where-Object { (Get-WingetTableField $_ @('Id')) -eq 'Python.Launcher' }) | Select-Object -First 1
+        $r = Invoke-WingetList -Arguments @('list', '--id', $script:PythonLauncherWingetId, '--exact')
+        $row = @($r.Rows | Where-Object { (Get-WingetTableField $_ @('Id')) -eq $script:PythonLauncherWingetId }) | Select-Object -First 1
         if ($row) {
             $available = Get-WingetTableField $row @('Available', 'Mevcut')
             if ($available) { return $available }
@@ -735,19 +758,19 @@ function Get-PyLauncherUpdate {
 }
 
 function Get-PipVersion {
-    $out = py -m pip --version 2>&1
+    $out = & $script:PythonCommand -m pip --version 2>&1
     $match = [System.Text.RegularExpressions.Regex]::Match($out, 'pip ([\d.]+)')
     if ($match.Success) { return $match.Groups[1].Value }
     return 'unknown'
 }
 
 function Get-NodeVersion {
-    $ver = node --version 2>&1
+    $ver = & $script:NodeCommand --version 2>&1
     return $ver.Trim().TrimStart('v')
 }
 
 function Get-NpmVersion {
-    $ver = npm --version 2>&1
+    $ver = & $script:NpmCommand --version 2>&1
     return $ver.Trim()
 }
 
@@ -776,14 +799,14 @@ function Get-PipOutdated {
     # the old piped read also let a pip failure reach the trap under Windows
     # PowerShell 5.1 and end the whole run. Both the JSON parse and the native
     # call now report the failure instead.
-    $capture = Invoke-NativeCapture -Command 'py' -Arguments @('-m', 'pip', 'list', '--outdated', '--format=json') -DiscardError
+    $capture = Invoke-NativeCapture -Command $script:PythonCommand -Arguments @('-m', 'pip', 'list', '--outdated', '--format=json') -DiscardError
     if ($capture.ExitCode -eq 0) {
         $list = ConvertFrom-PipOutdatedJson -Json $capture.Output
         # The comma keeps an empty list an empty array: a bare return of @()
         # emits nothing and the caller would read it as $null (Unknown).
         if ($null -ne $list) { return ,$list }
     }
-    $cause = Get-NativeFailureTail -Command 'py' -Arguments @('-m', 'pip', 'list', '--outdated', '--format=json')
+    $cause = Get-NativeFailureTail -Command $script:PythonCommand -Arguments @('-m', 'pip', 'list', '--outdated', '--format=json')
     Write-Log (T ('pip list --outdated could not be read (exit {0}): {1}' -f $capture.ExitCode, $cause) ('pip list --outdated okunamadı (çıkış {0}): {1}' -f $capture.ExitCode, $cause)) 'WARN'
     return $null
 }
@@ -796,9 +819,9 @@ function Test-PipMetadataHealth {
     # fail. `pip list --format=json` reads that set without touching an index,
     # so it isolates metadata health from a network failure. Returns $true when
     # the set reads and $false when it does not, naming the cause in a warning.
-    $capture = Invoke-NativeCapture -Command 'py' -Arguments @('-m', 'pip', 'list', '--format=json') -DiscardError
+    $capture = Invoke-NativeCapture -Command $script:PythonCommand -Arguments @('-m', 'pip', 'list', '--format=json') -DiscardError
     if ($capture.ExitCode -eq 0) { return $true }
-    $cause = Get-NativeFailureTail -Command 'py' -Arguments @('-m', 'pip', 'list', '--format=json')
+    $cause = Get-NativeFailureTail -Command $script:PythonCommand -Arguments @('-m', 'pip', 'list', '--format=json')
     Write-Log (T ('pip metadata is unreadable after the upgrade (exit {0}): {1}' -f $capture.ExitCode, $cause) ('yükseltmeden sonra pip metadata okunamıyor (çıkış {0}): {1}' -f $capture.ExitCode, $cause)) 'WARN'
     return $false
 }
@@ -808,9 +831,9 @@ function Get-PipxList {
     # list could not be read, which is a gap the caller must report, not an
     # empty list that would read as "everything is up to date".
     # pipx packages live in isolated venvs and are invisible to pip list --outdated.
-    if (-not (Test-Command 'py')) { return $null }
+    if (-not (Test-Command $script:PythonCommand)) { return $null }
     try {
-        $capture = Invoke-NativeCapture -Command 'py' -Arguments @('-m', 'pipx', 'list', '--json') -DiscardError
+        $capture = Invoke-NativeCapture -Command $script:PythonCommand -Arguments @('-m', 'pipx', 'list', '--json') -DiscardError
         $json = $capture.Output
         $exit = $capture.ExitCode
         if ($exit -ne 0) {
@@ -854,12 +877,12 @@ function Resolve-PipxInstallMode {
 }
 
 function Get-PipxInstallMode {
-    if (-not (Test-Command 'py')) { return 'unknown' }
+    if (-not (Test-Command $script:PythonCommand)) { return 'unknown' }
     $listJson = ''
     $show = ''
     try {
-        $listJson = (Invoke-NativeCapture -Command 'py' -Arguments @('-m', 'pipx', 'list', '--json') -DiscardError).Output
-        $show = (Invoke-NativeCapture -Command 'py' -Arguments @('-m', 'pip', 'show', 'pipx') -DiscardError).Output
+        $listJson = (Invoke-NativeCapture -Command $script:PythonCommand -Arguments @('-m', 'pipx', 'list', '--json') -DiscardError).Output
+        $show = (Invoke-NativeCapture -Command $script:PythonCommand -Arguments @('-m', 'pip', 'show', 'pipx') -DiscardError).Output
     } catch { }
     return Resolve-PipxInstallMode -ListJson $listJson -ShowOutput $show
 }
@@ -883,9 +906,9 @@ function Resolve-PipxUpgradePlan {
 
 function Get-PipxVersion {
     # pipx prints its own version as "1.19.1"; some builds prefix the name.
-    if (-not (Test-Command 'py')) { return 'unknown' }
+    if (-not (Test-Command $script:PythonCommand)) { return 'unknown' }
     try {
-        $out = (Invoke-NativeCapture -Command 'py' -Arguments @('-m', 'pipx', '--version')).Output
+        $out = (Invoke-NativeCapture -Command $script:PythonCommand -Arguments @('-m', 'pipx', '--version')).Output
         if ($out -match '(\d+(?:\.\d+)+)') { return $matches[1] }
     } catch { }
     return 'unknown'
@@ -894,9 +917,9 @@ function Get-PipxVersion {
 function Get-PipxLatestVersion {
     param([string]$Package)
     # Queries PyPI index for the latest version of a pipx-managed package (non-mutating).
-    if (-not (Test-Command 'py')) { return $null }
+    if (-not (Test-Command $script:PythonCommand)) { return $null }
     try {
-        $idxOut = (Invoke-NativeCapture -Command 'py' -Arguments @('-m', 'pip', 'index', 'versions', $Package)).Output
+        $idxOut = (Invoke-NativeCapture -Command $script:PythonCommand -Arguments @('-m', 'pip', 'index', 'versions', $Package)).Output
         $ver = Get-LatestFromIndexVersions -Text $idxOut
         if ($ver) { return $ver }
         # Fallback: first line "pkgname (latest)"
@@ -912,7 +935,7 @@ function Get-NpmOutdatedGlobal {
     # {"pkg":{"current":"1.0.0","wanted":"1.0.0","latest":"2.0.0",...}}
     $items = @()
     try {
-        $raw = npm outdated -g --json 2>$null | Out-String
+        $raw = & $script:NpmCommand outdated -g --json 2>$null | Out-String
         if ($raw -and $raw.Trim() -and $raw.Trim() -ne '{}') {
             $obj = $raw | ConvertFrom-Json
             if ($obj) {
@@ -931,7 +954,7 @@ function Get-NpmOutdatedGlobal {
     } catch { }
     if ($items.Count -gt 0) { return @($items) }
     # Fallback: parse text output
-    $text = npm outdated -g 2>$null
+    $text = & $script:NpmCommand outdated -g 2>$null
     if ($text) {
         $text -split "`n" | ForEach-Object {
             # npm outdated output: Package  Current  Wanted  Latest  Location
@@ -1183,9 +1206,9 @@ Write-Log "  - Python (winget/pymanager)" 'INFO'
 
 $pyWingetId = $null
 $pyCurrent = 'unknown'
-$script:PyUpdateVia = 'winget'
+$script:PyUpdateVia = $script:WingetCommand
 $script:PyManagerTag = $null
-if (Test-Command 'winget' -and (Test-Command 'py')) {
+if (Test-Command $script:WingetCommand -and (Test-Command $script:PythonCommand)) {
     $pyCurrent = Get-PythonVersion
     $pyPkg = Resolve-PythonWingetPackage
     $pyWingetId = $pyPkg.Id
@@ -1214,7 +1237,7 @@ if (Test-Command 'winget' -and (Test-Command 'py')) {
         } else {
             Set-Plan 'Python runtime' 'Unknown' $pyCurrent '' "$pyDetail; $($pyStatus.Note)"
         }
-    } elseif (Test-Command 'pymanager') {
+    } elseif (Test-Command $script:PythonManagerCommand) {
         # Manager-managed (or winget-untracked) runtime: the target version
         # comes from the manager's online index, never from the manager's own
         # winget package version.
@@ -1228,7 +1251,7 @@ if (Test-Command 'winget' -and (Test-Command 'py')) {
         }
         $pyCmp = Compare-ToolVersion -Candidate $(if ($pyMgr) { $pyMgr.Version } else { $null }) -Current $pyCurrent
         if ($pyCmp -eq 'Newer') {
-            $script:PyUpdateVia = 'pymanager'
+            $script:PyUpdateVia = $script:PythonManagerCommand
             $script:PyManagerTag = $pyMgr.Tag
             Set-Plan 'Python runtime' 'Update available' $pyCurrent $pyMgr.Version $pyDetail
         } elseif ($pyCmp -in @('Same', 'Older')) {
@@ -1242,7 +1265,7 @@ if (Test-Command 'winget' -and (Test-Command 'py')) {
         Set-Plan 'Python runtime' 'Unknown' $pyCurrent '' "winget: $pyWingetId"
     }
 } else {
-    Set-Plan 'Python runtime' 'Skipped' '' '' $(if (-not (Test-Command 'winget')) { T 'winget not found' 'winget bulunamadı' } else { T 'py not found' 'py bulunamadı' })
+    Set-Plan 'Python runtime' 'Skipped' '' '' $(if (-not (Test-Command $script:WingetCommand)) { T 'winget not found' 'winget bulunamadı' } else { T 'py not found' 'py bulunamadı' })
 }
 
 # --- Python inventory (read-only audit of every registered interpreter) ---
@@ -1274,14 +1297,14 @@ Write-Log "  - pip" 'INFO'
 
 # --- pip ---
 $pipCurrent = 'unknown'
-if (Test-Command 'py') {
+if (Test-Command $script:PythonCommand) {
     $pipCurrent = Get-PipVersion
     # Check if pip upgrade available - use pip install --upgrade --dry-run --report for reliable JSON
     $pipLatest = $null
     $pipLatestSource = $null
     try {
         $pipReportTemp = [System.IO.Path]::GetTempFileName()
-        $out = py -m pip install --upgrade --dry-run --ignore-installed --report $pipReportTemp pip 2>&1
+        $out = & $script:PythonCommand -m pip install --upgrade --dry-run --ignore-installed --report $pipReportTemp pip 2>&1
         if ($LASTEXITCODE -eq 0 -and (Test-Path $pipReportTemp)) {
             $pipReport = Get-Content $pipReportTemp -Raw | ConvertFrom-Json
             $inst = @($pipReport.install) | Where-Object { $_.metadata.name -eq 'pip' } | Select-Object -First 1
@@ -1294,7 +1317,7 @@ if (Test-Command 'py') {
         # Fallback: pip index versions (verified pip 26.x: "Available versions: <latest>, ...").
         # fast-deps is not a supported --use-feature on pip 26.x; avoid speculative flags.
         try {
-            $idxOut = (py -m pip index versions pip 2>&1 | Out-String)
+            $idxOut = (& $script:PythonCommand -m pip index versions pip 2>&1 | Out-String)
             $pipLatest = Get-LatestFromIndexVersions -Text $idxOut
             if ($pipLatest) { $pipLatestSource = 'pip index versions' }
         } catch { }
@@ -1312,7 +1335,7 @@ if (Test-Command 'py') {
 }
 
 # --- pip packages ---
-if (Test-Command 'py') {
+if (Test-Command $script:PythonCommand) {
     $outdated = Get-PipOutdated
     if ($null -eq $outdated) {
         # The list could not be read; that is a gap in the check, not an
@@ -1339,7 +1362,7 @@ Write-Log "  - pipx" 'INFO'
 $pipxCurrent = 'unknown'
 $pipxLatest = $null
 
-if (Test-Command 'py') {
+if (Test-Command $script:PythonCommand) {
     $pipxCurrent = Get-PipxVersion
     $pipxLatest = Get-PipxLatestVersion -Package 'pipx'
     if ($pipxLatest -and $pipxLatest -ne $pipxCurrent) {
@@ -1357,7 +1380,7 @@ if (Test-Command 'py') {
 Write-Log (T '  - pipx packages' '  - pipx paketleri') 'INFO'
 
 $pipxOutdatedPkgs = @()
-if (Test-Command 'py') {
+if (Test-Command $script:PythonCommand) {
     $pipxPkgs = Get-PipxList
     if ($null -eq $pipxPkgs) {
         # A list that could not be read proves nothing; reporting it as
@@ -1396,10 +1419,10 @@ if (Test-Command 'py') {
 Write-Log "  - Node.js/winget" 'INFO'
 
 $nodeCurrent = 'unknown'
-$nodeWingetId = 'OpenJS.NodeJS.LTS'
-if (Test-Command 'winget' -and (Test-Command 'node')) {
+$nodeWingetId = $script:NodeJsWingetId
+if (Test-Command $script:WingetCommand -and (Test-Command $script:NodeCommand)) {
     $nodeCurrent = Get-NodeVersion
-    $nodeStatus = Get-WingetPackageStatus -CandidateIds @('OpenJS.NodeJS.LTS') -ExpectedVersion $nodeCurrent
+    $nodeStatus = Get-WingetPackageStatus -CandidateIds @($script:NodeJsWingetId) -ExpectedVersion $nodeCurrent
     if ($nodeStatus.Id) { $nodeWingetId = $nodeStatus.Id }
     $nodeDetail = "winget: $nodeWingetId"
     if ($nodeStatus.Source) { $nodeDetail += (T ('; source: {0}' -f $nodeStatus.Source) ('; kaynak: {0}' -f $nodeStatus.Source)) }
@@ -1412,18 +1435,18 @@ if (Test-Command 'winget' -and (Test-Command 'node')) {
         Set-Plan 'Node.js runtime' 'Unknown' $nodeCurrent '' "$nodeDetail; $($nodeStatus.Note)"
     }
 } else {
-    Set-Plan 'Node.js runtime' 'Skipped' '' '' $(if (-not (Test-Command 'winget')) { T 'winget not found' 'winget bulunamadı' } else { T 'node not found' 'node bulunamadı' })
+    Set-Plan 'Node.js runtime' 'Skipped' '' '' $(if (-not (Test-Command $script:WingetCommand)) { T 'winget not found' 'winget bulunamadı' } else { T 'node not found' 'node bulunamadı' })
 }
 
 # --- npm ---
 Write-Log "  - npm" 'INFO'
 
 $npmCurrent = 'unknown'
-if (Test-Command 'npm') {
+if (Test-Command $script:NpmCommand) {
     $npmCurrent = Get-NpmVersion
     $npmLatest = $null
     try {
-        $out = npm view npm@latest version 2>$null
+        $out = & $script:NpmCommand view npm@latest version 2>$null
         if ($out) { $npmLatest = $out.Trim() }
     } catch { }
     if ($npmLatest -and $npmLatest -ne $npmCurrent) {
@@ -1436,7 +1459,7 @@ if (Test-Command 'npm') {
 }
 
 # --- npm packages ---
-if (Test-Command 'npm') {
+if (Test-Command $script:NpmCommand) {
     $npmOutdated = Get-NpmOutdatedGlobal
     if ($npmOutdated -and $npmOutdated.Count -gt 0) {
         $details = ($npmOutdated | ForEach-Object { "$($_.name) $($_.current) -> $($_.latest)" }) -join ', '
@@ -1456,15 +1479,10 @@ if (Test-Command 'npm') {
 # --- Host tools (winget: gitleaks, actionlint, lychee, PowerShell 7) ---
 Write-Log (T '  - host tools (winget)' '  - yerel araçlar (winget)') 'INFO'
 
-$script:HostToolWingetIds = @{
-    'gitleaks'  = 'Gitleaks.Gitleaks'
-    'actionlint' = 'rhysd.actionlint'
-    'lychee'    = 'lycheeverse.lychee'
-}
-foreach ($tool in @('gitleaks', 'actionlint', 'lychee')) {
+foreach ($tool in $script:HostTools) {
     $tid = $script:HostToolWingetIds[$tool]
-    if (-not (Test-Command 'winget') -or -not (Test-Command $tool)) {
-        Set-Plan $tool 'Skipped' '' '' $(if (-not (Test-Command 'winget')) { T 'winget not found' 'winget bulunamadı' } else { T ('{0} not found' -f $tool) ('{0} bulunamadı' -f $tool) })
+    if (-not (Test-Command $script:WingetCommand) -or -not (Test-Command $tool)) {
+        Set-Plan $tool 'Skipped' '' '' $(if (-not (Test-Command $script:WingetCommand)) { T 'winget not found' 'winget bulunamadı' } else { T ('{0} not found' -f $tool) ('{0} bulunamadı' -f $tool) })
         continue
     }
     $tCur = & $tool @('--version') 2>&1 | Out-String
@@ -1481,16 +1499,16 @@ foreach ($tool in @('gitleaks', 'actionlint', 'lychee')) {
 }
 
 # PowerShell 7+ (winget, latest 7.x)
-if (Test-Command 'winget') {
-    $pwshCur = if (Test-Command 'pwsh') { (& pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()' 2>&1 | Out-String).Trim() } else { T 'not installed' 'kurulu değil' }
-    $pwshStatus = Get-WingetPackageStatus -CandidateIds @('Microsoft.PowerShell') -ExpectedVersion $pwshCur
+if (Test-Command $script:WingetCommand) {
+    $pwshCur = if (Test-Command $script:PwshCommand) { (& $script:PwshCommand -NoProfile -Command '$PSVersionTable.PSVersion.ToString()' 2>&1 | Out-String).Trim() } else { T 'not installed' 'kurulu değil' }
+    $pwshStatus = Get-WingetPackageStatus -CandidateIds @($script:PowerShellWingetId) -ExpectedVersion $pwshCur
     $pwshCmp = Compare-ToolVersion -Candidate $pwshStatus.Available -Current $pwshCur
     if ($pwshCmp -eq 'Newer') {
-        Set-Plan 'PowerShell 7' 'Update available' $pwshCur $pwshStatus.Available 'winget: Microsoft.PowerShell'
+        Set-Plan 'PowerShell 7' 'Update available' $pwshCur $pwshStatus.Available "winget: $($script:PowerShellWingetId)"
     } elseif ($pwshCmp -in @('Same', 'Older') -or ($pwshStatus.NoUpgradeMatch -and -not $pwshStatus.Available)) {
-        Set-Plan 'PowerShell 7' 'Up to date' $pwshCur $pwshCur 'winget: Microsoft.PowerShell'
+        Set-Plan 'PowerShell 7' 'Up to date' $pwshCur $pwshCur "winget: $($script:PowerShellWingetId)"
     } else {
-        Set-Plan 'PowerShell 7' 'Unknown' $pwshCur '' "winget: Microsoft.PowerShell; $($pwshStatus.Note)"
+        Set-Plan 'PowerShell 7' 'Unknown' $pwshCur '' "winget: $($script:PowerShellWingetId); $($pwshStatus.Note)"
     }
 } else {
     Set-Plan 'PowerShell 7' 'Skipped' '' '' (T 'winget not found' 'winget bulunamadı')
@@ -1498,10 +1516,10 @@ if (Test-Command 'winget') {
 
 # --- Pester (PowerShell module, latest from PSGallery) ---
 Write-Log "  - Pester (PSGallery)" 'INFO'
-if (Test-Command 'pwsh') {
-    $pesterCur = (& pwsh -NoProfile -Command "(Get-Module -ListAvailable Pester | Sort-Object Version -Descending | Select-Object -First 1).Version.ToString()" 2>&1 | Out-String).Trim()
+if (Test-Command $script:PwshCommand) {
+    $pesterCur = (& $script:PwshCommand -NoProfile -Command "(Get-Module -ListAvailable Pester | Sort-Object Version -Descending | Select-Object -First 1).Version.ToString()" 2>&1 | Out-String).Trim()
     if (-not $pesterCur) { $pesterCur = T 'not installed' 'kurulu değil' }
-    $pesterLatest = (& pwsh -NoProfile -Command "(Find-Module Pester -ErrorAction SilentlyContinue).Version.ToString()" 2>&1 | Out-String).Trim()
+    $pesterLatest = (& $script:PwshCommand -NoProfile -Command "(Find-Module Pester -ErrorAction SilentlyContinue).Version.ToString()" 2>&1 | Out-String).Trim()
     if ($pesterLatest -and $pesterLatest -ne $pesterCur) {
         Set-Plan 'Pester' 'Update available' $pesterCur $pesterLatest (T 'PSGallery latest' 'PSGallery en son sürüm')
     } elseif ($pesterLatest) {
@@ -1515,10 +1533,10 @@ if (Test-Command 'pwsh') {
 
 # --- PSScriptAnalyzer (PowerShell module, latest from PSGallery) ---
 Write-Log "  - PSScriptAnalyzer (PSGallery)" 'INFO'
-if (Test-Command 'pwsh') {
-    $scriptAnalyzerCur = (& pwsh -NoProfile -Command "(Get-Module -ListAvailable PSScriptAnalyzer | Sort-Object Version -Descending | Select-Object -First 1).Version.ToString()" 2>&1 | Out-String).Trim()
+if (Test-Command $script:PwshCommand) {
+    $scriptAnalyzerCur = (& $script:PwshCommand -NoProfile -Command "(Get-Module -ListAvailable PSScriptAnalyzer | Sort-Object Version -Descending | Select-Object -First 1).Version.ToString()" 2>&1 | Out-String).Trim()
     if (-not $scriptAnalyzerCur) { $scriptAnalyzerCur = T 'not installed' 'kurulu değil' }
-    $scriptAnalyzerLatest = (& pwsh -NoProfile -Command "(Find-Module PSScriptAnalyzer -ErrorAction SilentlyContinue).Version.ToString()" 2>&1 | Out-String).Trim()
+    $scriptAnalyzerLatest = (& $script:PwshCommand -NoProfile -Command "(Find-Module PSScriptAnalyzer -ErrorAction SilentlyContinue).Version.ToString()" 2>&1 | Out-String).Trim()
     if ($scriptAnalyzerLatest -and $scriptAnalyzerLatest -ne $scriptAnalyzerCur) {
         Set-Plan 'PSScriptAnalyzer' 'Update available' $scriptAnalyzerCur $scriptAnalyzerLatest (T 'PSGallery latest' 'PSGallery en son sürüm')
     } elseif ($scriptAnalyzerLatest) {
@@ -1563,20 +1581,20 @@ $script:OverallFailed = $false
 # --- Python runtime ---
 $pyRow = $script:Plan | Where-Object { $_.Component -eq 'Python runtime' }
 if ($pyRow.Action -eq 'Update available') {
-    if ($script:PyUpdateVia -eq 'pymanager') {
+    if ($script:PyUpdateVia -eq $script:PythonManagerCommand) {
         Write-Log (T ('Updating Python runtime via pymanager ({0})...' -f $script:PyManagerTag) ('Python çalışma zamanı pymanager ile güncelleniyor ({0})...' -f $script:PyManagerTag)) 'STEP'
         $pyDescription = (T 'Python runtime' 'Python çalışma zamanı') + " ($($script:PyManagerTag))"
-        $pyUpgrade = Run-Command 'pymanager' @('install', '--update', $script:PyManagerTag) $pyDescription
+        $pyUpgrade = Run-Command $script:PythonManagerCommand @('install', '--update', $script:PyManagerTag) $pyDescription
     } else {
-        $pyExecId = if ($pyWingetId) { $pyWingetId } else { 'Python.Python' }
+        $pyExecId = if ($pyWingetId) { $pyWingetId } else { $script:PythonWingetIdFamily }
         Write-Log (T ('Updating Python runtime via winget ({0})...' -f $pyExecId) ('Python çalışma zamanı winget ile güncelleniyor ({0})...' -f $pyExecId)) 'STEP'
         $pyDescription = (T 'Python runtime' 'Python çalışma zamanı') + " ($pyExecId)"
-        $pyUpgrade = Run-Command 'winget' @('upgrade', '--id', $pyExecId, '--exact', '--accept-source-agreements', '--accept-package-agreements') $pyDescription
+        $pyUpgrade = Run-Command $script:WingetCommand @('upgrade', '--id', $pyExecId, '--exact', '--accept-source-agreements', '--accept-package-agreements') $pyDescription
     }
     $pyAfter = Get-PythonVersion
     if ($pyUpgrade -eq 0) {
         $status = if ($pyCurrent -eq $pyAfter) { 'Up to date' } else { 'Updated' }
-        if ($script:PyUpdateVia -eq 'pymanager' -and $pyCurrent -eq $pyAfter) {
+        if ($script:PyUpdateVia -eq $script:PythonManagerCommand -and $pyCurrent -eq $pyAfter) {
             Set-Result 'Python runtime' $status $pyCurrent $pyAfter (T 'runtime updated; default py launcher still reports the previous version' 'çalışma zamanı güncellendi; varsayılan py başlatıcısı önceki sürümü bildiriyor')
         } else {
             Set-Result 'Python runtime' $status $pyCurrent $pyAfter
@@ -1593,7 +1611,7 @@ if ($pyRow.Action -eq 'Update available') {
 $pipRow = $script:Plan | Where-Object { $_.Component -eq 'pip' }
 if ($pipRow.Action -eq 'Update available') {
     Write-Log (T 'Upgrading pip...' 'pip yükseltiliyor...') 'STEP'
-    $pipUpgrade = Run-Command 'py' @('-m', 'pip', 'install', '--upgrade', 'pip') (T 'pip upgrade' 'pip yükseltmesi')
+    $pipUpgrade = Run-Command $script:PythonCommand @('-m', 'pip', 'install', '--upgrade', 'pip') (T 'pip upgrade' 'pip yükseltmesi')
     $pipAfter = Get-PipVersion
     if ($pipUpgrade -eq 0) {
         $status = if ($pipCurrent -eq $pipAfter) { 'Up to date' } else { 'Updated' }
@@ -1625,7 +1643,7 @@ if ($pipPkgRow.Action -eq 'Update available') {
             $fromVer = $pkg.version
             $toVer = $pkg.latest_version
             Write-Log (T ('Upgrading {0} ({1} -> {2})...' -f $name, $fromVer, $toVer) ('{0} yükseltiliyor ({1} -> {2})...' -f $name, $fromVer, $toVer)) 'STEP'
-            $commandExit = Run-Command 'py' @('-m', 'pip', 'install', '--upgrade', $name) ((T 'pip upgrade' 'pip yükseltmesi') + " $name")
+            $commandExit = Run-Command $script:PythonCommand @('-m', 'pip', 'install', '--upgrade', $name) ((T 'pip upgrade' 'pip yükseltmesi') + " $name")
             if ($commandExit -eq 0) {
                 $pipPkgDetails += "$name $fromVer -> $toVer"
             } else {
@@ -1675,7 +1693,7 @@ if ($pipxRow.Action -eq 'Update available') {
     } else {
         Write-Log (T ('Upgrading pipx {0} -> {1}...' -f $pipxRow.Current, $pipxRow.Target) ('pipx yükseltiliyor {0} -> {1}...' -f $pipxRow.Current, $pipxRow.Target)) 'STEP'
         $pipxDescription = if ($pipxUpgrade.Kind -eq 'pip') { T 'pipx upgrade (pip package)' 'pipx yükseltmesi (pip paketi)' } else { T 'pipx self-upgrade' 'pipx kendini yükseltme' }
-        $commandExit = Run-Command 'py' $pipxUpgrade.Arguments $pipxDescription
+        $commandExit = Run-Command $script:PythonCommand $pipxUpgrade.Arguments $pipxDescription
         $pipxAfter = Get-PipxVersion
         if ($commandExit -eq 0 -and $pipxAfter -eq $pipxRow.Target) {
             Set-Result 'pipx' 'Updated' $pipxRow.Current $pipxAfter
@@ -1702,7 +1720,7 @@ if ($pipxPkgRow.Action -eq 'Update available') {
     $pipxPkgFailed = $false
     foreach ($pkg in @($pipxOutdatedPkgs)) {
         Write-Log (T ('Upgrading {0} ({1} -> {2})...' -f $pkg.name, $pkg.version, $pkg.latest) ('{0} yükseltiliyor ({1} -> {2})...' -f $pkg.name, $pkg.version, $pkg.latest)) 'STEP'
-        $commandExit = Run-Command 'py' @('-m', 'pipx', 'upgrade', $pkg.name) ((T 'pipx upgrade' 'pipx yükseltmesi') + " $($pkg.name)")
+        $commandExit = Run-Command $script:PythonCommand @('-m', 'pipx', 'upgrade', $pkg.name) ((T 'pipx upgrade' 'pipx yükseltmesi') + " $($pkg.name)")
         if ($commandExit -eq 0) {
             $pipxPkgDetails += "$($pkg.name) $($pkg.version) -> $($pkg.latest)"
         } else {
@@ -1724,9 +1742,9 @@ if ($pipxPkgRow.Action -eq 'Update available') {
 # --- Node.js runtime ---
 $nodeRow = $script:Plan | Where-Object { $_.Component -eq 'Node.js runtime' }
 if ($nodeRow.Action -eq 'Update available') {
-    $nodeExecId = if ($nodeWingetId) { $nodeWingetId } else { 'OpenJS.NodeJS.LTS' }
+    $nodeExecId = if ($nodeWingetId) { $nodeWingetId } else { $script:NodeJsWingetId }
     Write-Log (T ('Checking for Node.js LTS update via winget ({0})...' -f $nodeExecId) ('Node.js LTS güncellemesi winget ile denetleniyor ({0})...' -f $nodeExecId)) 'STEP'
-    $wingetUpgrade = Run-Command 'winget' @('upgrade', '--id', $nodeExecId, '--exact', '--accept-source-agreements', '--accept-package-agreements') (T 'Node.js LTS winget upgrade' 'Node.js LTS winget yükseltmesi')
+    $wingetUpgrade = Run-Command $script:WingetCommand @('upgrade', '--id', $nodeExecId, '--exact', '--accept-source-agreements', '--accept-package-agreements') (T 'Node.js LTS winget upgrade' 'Node.js LTS winget yükseltmesi')
     $nodeAfter = Get-NodeVersion
     if ($wingetUpgrade -eq 0) {
         $status = if ($nodeCurrent -eq $nodeAfter) { 'Up to date' } else { 'Updated' }
@@ -1743,7 +1761,7 @@ if ($nodeRow.Action -eq 'Update available') {
 $npmRow = $script:Plan | Where-Object { $_.Component -eq 'npm' }
 if ($npmRow.Action -eq 'Update available') {
     Write-Log (T 'Upgrading npm...' 'npm yükseltiliyor...') 'STEP'
-    $npmUpgrade = Run-Command 'npm' @('install', '--global', 'npm@latest', '--allow-scripts=npm') (T 'npm self-upgrade' 'npm kendini yükseltme')
+    $npmUpgrade = Run-Command $script:NpmCommand @('install', '--global', 'npm@latest', '--allow-scripts=npm') (T 'npm self-upgrade' 'npm kendini yükseltme')
     $npmAfter = Get-NpmVersion
     if ($npmUpgrade -eq 0) {
         $status = if ($npmCurrent -eq $npmAfter) { 'Up to date' } else { 'Updated' }
@@ -1770,7 +1788,7 @@ if ($npmPkgRow.Action -eq 'Update available') {
             $toVer = [string]$pkg.latest
             if (-not $name -or -not $toVer) { continue }
             Write-Log (T ('Upgrading {0} ({1} -> {2})...' -f $name, $fromVer, $toVer) ('{0} yükseltiliyor ({1} -> {2})...' -f $name, $fromVer, $toVer)) 'STEP'
-            $commandExit = Run-Command 'npm' @('install', '--global', "$name@$toVer", "--allow-scripts=$name") ((T 'npm upgrade' 'npm yükseltmesi') + " $name")
+            $commandExit = Run-Command $script:NpmCommand @('install', '--global', "$name@$toVer", "--allow-scripts=$name") ((T 'npm upgrade' 'npm yükseltmesi') + " $name")
             if ($commandExit -eq 0) { $npmPkgDetails += "$name $fromVer -> $toVer" }
             else { $npmPkgDetails += ('{0} {1}' -f $name, (T 'FAILED' 'BAŞARISIZ')); $npmPkgFailed = $true; $script:OverallFailed = $true }
         }
@@ -1796,9 +1814,9 @@ foreach ($tool in @('gitleaks', 'actionlint', 'lychee', 'PowerShell 7')) {
         Set-Result $tool $hRow.Action $hRow.Current $hRow.Current $hRow.Details
         continue
     }
-    $hid = if ($tool -eq 'PowerShell 7') { 'Microsoft.PowerShell' } else { $script:HostToolWingetIds[$tool] }
+    $hid = if ($tool -eq 'PowerShell 7') { $script:PowerShellWingetId } else { $script:HostToolWingetIds[$tool] }
     Write-Log (T ('Upgrading {0} via winget ({1})...' -f $tool, $hid) ('{0} winget ile yükseltiliyor ({1})...' -f $tool, $hid)) 'STEP'
-    $hUpgrade = Run-Command 'winget' @('upgrade', '--id', $hid, '--exact', '--accept-source-agreements', '--accept-package-agreements') (T ('{0} winget upgrade' -f $tool) ('{0} winget yükseltmesi' -f $tool))
+    $hUpgrade = Run-Command $script:WingetCommand @('upgrade', '--id', $hid, '--exact', '--accept-source-agreements', '--accept-package-agreements') (T ('{0} winget upgrade' -f $tool) ('{0} winget yükseltmesi' -f $tool))
     if ($hUpgrade -eq 0) {
         Set-Result $tool 'Updated' $hRow.Current $hRow.Target
     } else {
@@ -1811,7 +1829,7 @@ foreach ($tool in @('gitleaks', 'actionlint', 'lychee', 'PowerShell 7')) {
 $pesterRow = $script:Plan | Where-Object { $_.Component -eq 'Pester' }
 if ($pesterRow.Action -eq 'Update available') {
     Write-Log (T 'Updating Pester to latest from PSGallery...' 'Pester PSGallery üzerinden en son sürüme güncelleniyor...') 'STEP'
-    $pesterUpgrade = Run-Command 'pwsh' @('-NoProfile', '-Command', 'Update-Module Pester -Force -ErrorAction Stop') 'Pester Update-Module'
+    $pesterUpgrade = Run-Command $script:PwshCommand @('-NoProfile', '-Command', 'Update-Module Pester -Force -ErrorAction Stop') 'Pester Update-Module'
     if ($pesterUpgrade -eq 0) {
         Set-Result 'Pester' 'Updated' $pesterRow.Current $pesterRow.Target
     } else {
@@ -1826,7 +1844,7 @@ if ($pesterRow.Action -eq 'Update available') {
 $scriptAnalyzerRow = $script:Plan | Where-Object { $_.Component -eq 'PSScriptAnalyzer' }
 if ($scriptAnalyzerRow.Action -eq 'Update available') {
     Write-Log (T 'Updating PSScriptAnalyzer to latest from PSGallery...' 'PSScriptAnalyzer PSGallery üzerinden en son sürüme güncelleniyor...') 'STEP'
-    $scriptAnalyzerUpgrade = Run-Command 'pwsh' @('-NoProfile', '-Command', 'Update-Module PSScriptAnalyzer -Force -ErrorAction Stop') 'PSScriptAnalyzer Update-Module'
+    $scriptAnalyzerUpgrade = Run-Command $script:PwshCommand @('-NoProfile', '-Command', 'Update-Module PSScriptAnalyzer -Force -ErrorAction Stop') 'PSScriptAnalyzer Update-Module'
     if ($scriptAnalyzerUpgrade -eq 0) {
         Set-Result 'PSScriptAnalyzer' 'Updated' $scriptAnalyzerRow.Current $scriptAnalyzerRow.Target
     } else {

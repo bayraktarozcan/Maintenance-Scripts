@@ -35,6 +35,16 @@ BeforeAll {
         $sourceFunction | Should -Not -BeNullOrEmpty
         . ([scriptblock]::Create($sourceFunction.Extent.Text))
     }
+
+    # The loaded functions read the script-level constants; evaluate those
+    # top-level assignments before any assertion runs.
+    foreach ($stmt in $sourceAst.EndBlock.Statements) {
+        if ($stmt -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $stmt.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            $stmt.Left.VariablePath.UserPath -like 'script:*') {
+            Invoke-Expression $stmt.Extent.Text
+        }
+    }
 }
 
 Describe 'Update-Components static hygiene' {
@@ -75,7 +85,7 @@ Describe 'Update-Components JSON report and pip fallback' {
     It 'Uses pip --report first and pip index versions fallback without fast-deps' {
         $script:Text | Should -Match 'pip install --upgrade --dry-run --ignore-installed --report'
         $script:Text | Should -Match "function Get-LatestFromIndexVersions"
-        $script:Text | Should -Match 'py -m pip index versions pip'
+        $script:Text | Should -Match '\(& \$script:PythonCommand -m pip index versions pip 2>&1 \| Out-String\)'
         $script:Text | Should -Match 'fast-deps is not a supported --use-feature on pip 26\.x'
         $script:Text | Should -Not -Match '--use-feature(?:=|\s+)fast-deps'
     }
@@ -107,15 +117,16 @@ Describe 'Update-Components command patterns' {
                 $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name
             }, $true))[0]
             $func | Should -Not -BeNullOrEmpty
-            $func.Extent.Text | Should -Not -Match 'Python\.PythonInstallManager'
+            $func.Extent.Text | Should -Not -Match 'PythonManagerWingetId'
         }
         $reportFunc = @($ast.FindAll({ param($n)
             $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-PythonManagerVersion'
         }, $true))[0]
         $reportFunc | Should -Not -BeNullOrEmpty
-        $reportFunc.Extent.Text | Should -Match '--id., .Python\.PythonInstallManager., .--exact.'
+        $reportFunc.Extent.Text | Should -Match '--id., \$script:PythonManagerWingetId, .--exact.'
         $reportFunc.Extent.Text | Should -Not -Match 'Run-Command'
-        $script:Text | Should -Not -Match "upgrade.+Python\.PythonInstallManager"
+        $script:PythonManagerWingetId | Should -Be 'Python.PythonInstallManager'
+        $script:Text | Should -Not -Match "upgrade.+PythonManagerWingetId"
         $script:Text | Should -Match 'function Resolve-PythonWingetPackage'
         $script:Text | Should -Match 'function Get-PyManagerRuntimeLatest'
         $script:Text | Should -Match "'list', '--online', '-1', '-f', 'jsonl'"
@@ -160,7 +171,8 @@ Describe 'Update-Components command patterns' {
     }
 
     It 'Upgrades Node.js LTS via winget' {
-        $script:Text | Should -Match 'OpenJS\.NodeJS\.LTS'
+        $script:NodeJsWingetId | Should -Be 'OpenJS.NodeJS.LTS'
+        $script:Text | Should -Match '\$nodeWingetId = \$script:NodeJsWingetId'
         $script:Text | Should -Match '@\(.+upgrade.+--id.+nodeExecId.+--exact.+--accept-source-agreements.+--accept-package-agreements'
     }
 
@@ -215,7 +227,9 @@ Describe 'Update-Components host tools' {
         $script:Text | Should -Match "'gitleaks'\s*=\s*'Gitleaks\.Gitleaks'"
         $script:Text | Should -Match "'actionlint'\s*=\s*'rhysd\.actionlint'"
         $script:Text | Should -Match "'lychee'\s*=\s*'lycheeverse\.lychee'"
-        $script:Text | Should -Match "foreach \(\`$tool in @\('gitleaks', 'actionlint', 'lychee'\)\)"
+        $script:Text | Should -Match 'foreach \(\$tool in \$script:HostTools\)'
+        ($script:HostTools -join ',') | Should -Be 'gitleaks,actionlint,lychee'
+        (($script:HostToolWingetIds.Keys | Sort-Object) -join ',') | Should -Be (($script:HostTools | Sort-Object) -join ',')
         $script:Text | Should -Match "Set-Plan 'PowerShell 7'"
         $script:Text | Should -Match "Set-Plan 'Pester'"
     }
@@ -241,7 +255,7 @@ Describe 'Update-Components host tools' {
     }
 
     It 'Upgrades host tools through exact winget IDs' {
-        $script:Text | Should -Match "Run-Command 'winget' @\('upgrade', '--id', \`$hid, '--exact'"
+        $script:Text | Should -Match "Run-Command \`$script:WingetCommand @\('upgrade', '--id', \`$hid, '--exact'"
     }
 
     It 'Treats trailing zero components as the same version' {
@@ -418,8 +432,8 @@ Describe 'Update-Components pipx reporting' {
         $script:Text | Should -Match 'function Get-PipxInstallMode'
         $script:Text | Should -Match "Kind = 'self'; Arguments = @\('-m', 'pipx', 'upgrade', 'pipx'\)"
         $script:Text | Should -Match "Kind = 'pip'; Arguments = @\('-m', 'pip', 'install', '--upgrade', 'pipx'\)"
-        $script:Text | Should -Match 'Run-Command ''py'' \$pipxUpgrade\.Arguments'
-        $script:Text | Should -Match 'Run-Command ''py'' @\(''-m'', ''pipx'', ''upgrade'', \$pkg\.name\)'
+        $script:Text | Should -Match 'Run-Command \$script:PythonCommand \$pipxUpgrade\.Arguments'
+        $script:Text | Should -Match 'Run-Command \$script:PythonCommand @\(''-m'', ''pipx'', ''upgrade'', \$pkg\.name\)'
         $script:Text | Should -Match 'Upgrading \{0\} \(\{1\} -> \{2\}\)'
         $script:Text | Should -Match '\$pipxPkgDetails \+= "\$\(\$pkg\.name\)'
     }
@@ -835,10 +849,10 @@ Describe 'Update-Components logging and structure' {
     }
 
     It 'Routes pipx and winget calls through the native-capture owner' {
-        $script:Text | Should -Match 'Invoke-NativeCapture -Command ''py'' -Arguments @\(''-m'', ''pipx'', ''list'', ''--json''\) -DiscardError'
-        $script:Text | Should -Match 'Invoke-NativeCapture -Command ''py'' -Arguments @\(''-m'', ''pip'', ''show'', ''pipx''\)'
-        $script:Text | Should -Match 'Invoke-NativeCapture -Command ''py'' -Arguments @\(''-m'', ''pipx'', ''--version''\)'
-        $script:Text | Should -Match 'Invoke-NativeCapture -Command ''winget'' -Arguments \$Arguments'
+        $script:Text | Should -Match 'Invoke-NativeCapture -Command \$script:PythonCommand -Arguments @\(''-m'', ''pipx'', ''list'', ''--json''\) -DiscardError'
+        $script:Text | Should -Match 'Invoke-NativeCapture -Command \$script:PythonCommand -Arguments @\(''-m'', ''pip'', ''show'', ''pipx''\)'
+        $script:Text | Should -Match 'Invoke-NativeCapture -Command \$script:PythonCommand -Arguments @\(''-m'', ''pipx'', ''--version''\)'
+        $script:Text | Should -Match 'Invoke-NativeCapture -Command \$script:WingetCommand -Arguments \$Arguments'
     }
 
     It 'Fails the run when a component could not be checked' {
@@ -850,7 +864,7 @@ Describe 'Update-Components logging and structure' {
 
     It 'Defines Get-PythonWingetId helper for version detection' {
         $script:Text | Should -Match 'function Get-PythonWingetId'
-        $script:Text | Should -Match 'py --version'
+        $script:Text | Should -Match '\$script:PythonCommand --version'
         $script:Text | Should -Match 'Select-String -Pattern'
     }
 
@@ -1166,10 +1180,11 @@ Describe 'Update-Components Python inventory' {
         # on 2026-12-12 while Update-Components only reported the local
         # launcher file version and never looked for an available update.
         # Detection is read-only here; applying stays with WinGet-Upgrade.
-        $script:Text | Should -Match "'--id', 'Python.Launcher', '--exact'"
+        $script:PythonLauncherWingetId | Should -Be 'Python.Launcher'
+        $script:Text | Should -Match "'--id', \`$script:PythonLauncherWingetId, '--exact'"
         $script:Text | Should -Match 'Python Launcher update available'
         $script:Text | Should -Match 'Compare-ToolVersion -Candidate \$pyLauncherAvailable -Current \$pyLauncherVersion'
-        $script:Text | Should -Not -Match "upgrade.+Python\.Launcher"
+        $script:Text | Should -Not -Match 'upgrade.+\$script:PythonLauncherWingetId'
     }
 
     It 'Indents the inventory diagnostics with the component rows they describe' {
@@ -1294,9 +1309,9 @@ Describe 'Update-Components pip packages read path' {
 
     It 'Reads the list through the capture helper and plans Unknown on failure' {
         $func = @($script:PipFuncs | Where-Object { $_.Name -eq 'Get-PipOutdated' })[0]
-        $func.Extent.Text | Should -Match "Invoke-NativeCapture -Command 'py'"
+        $func.Extent.Text | Should -Match "Invoke-NativeCapture -Command \`$script:PythonCommand"
         # No bare native call: the piped form was the crash path on 5.1.
-        $func.Extent.Text | Should -Not -Match '(?m)^\s*py -m pip'
+        $func.Extent.Text | Should -Not -Match '(?m)^\s*& \$script:PythonCommand -m pip'
         $func.Extent.Text | Should -Not -Match '\| ConvertFrom-Json'
         # The caller must branch on $null before it can say "up to date".
         $script:Text | Should -Match "(?s)if \(\`$null -eq \`$outdated\) \{.*?Set-Plan 'pip packages' 'Unknown'"
