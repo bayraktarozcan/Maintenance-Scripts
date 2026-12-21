@@ -9,7 +9,6 @@
 $OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'Stop'
 
-$script:ReportPeriodDaily = 'Daily'
 $script:ReportPeriodWeekly = 'Weekly'
 $script:ReportPeriodMonthly = 'Monthly'
 $script:ReportLogFolderName = 'Logs'
