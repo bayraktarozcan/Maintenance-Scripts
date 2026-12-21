@@ -33,6 +33,20 @@ jobs:
           }
           if ($errs.Count -gt 0) { $errs | ForEach-Object { Write-Output $_.Message }; exit 1 }
 
+      - name: PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -Force -SkipPublisherCheck -Scope CurrentUser
+          $settings = './.github/linters/PSScriptAnalyzerSettings.psd1'
+          $findings = @()
+          foreach ($file in @(git ls-files '*.ps1')) {
+            $findings += @(Invoke-ScriptAnalyzer -Path $file -Settings $settings)
+          }
+          if ($findings.Count -gt 0) {
+            $findings | ForEach-Object { Write-Output ("{0}:{1} [{2}] {3}" -f $_.ScriptName, $_.Line, $_.RuleName, $_.Message) }
+            exit 1
+          }
+
       - name: Trailing whitespace in added lines
         run: |
           if git show --format= --unified=0 HEAD | grep -nE '^\+.*[[:blank:]]+$'; then

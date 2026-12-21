@@ -1553,10 +1553,10 @@ Describe 'Brave-Internal-Nightly-Updater process termination' {
             $script:Started = [pscustomobject]@{ FilePath = $FilePath; ArgumentList = $ArgumentList }
         }
 
-        $profile = 'C:\Users\Test\AppData\Local\BraveSoftware\Brave-Browser-Nightly\User Data'
-        (Start-BraveNightly -ExePath $script:Target.ExecutablePath -ProfilePath $profile) | Should -BeTrue
+        $profilePath = 'C:\Users\Test\AppData\Local\BraveSoftware\Brave-Browser-Nightly\User Data'
+        (Start-BraveNightly -ExePath $script:Target.ExecutablePath -ProfilePath $profilePath) | Should -BeTrue
         $script:Started.FilePath | Should -Be $script:Target.ExecutablePath
-        $script:Started.ArgumentList | Should -Be ('--user-data-dir="' + $profile + '"')
+        $script:Started.ArgumentList | Should -Be ('--user-data-dir="' + $profilePath + '"')
     }
 
     It 'Trims a trailing separator so it cannot escape the closing quote' {
@@ -1569,8 +1569,8 @@ Describe 'Brave-Internal-Nightly-Updater process termination' {
             $script:Started = [pscustomobject]@{ FilePath = $FilePath; ArgumentList = $ArgumentList }
         }
 
-        $profile = 'C:\Users\Test\AppData\Local\BraveSoftware\Brave-Browser-Nightly\User Data\'
-        (Start-BraveNightly -ExePath $script:Target.ExecutablePath -ProfilePath $profile) | Should -BeTrue
+        $profilePath = 'C:\Users\Test\AppData\Local\BraveSoftware\Brave-Browser-Nightly\User Data\'
+        (Start-BraveNightly -ExePath $script:Target.ExecutablePath -ProfilePath $profilePath) | Should -BeTrue
         $script:Started.ArgumentList | Should -Be '--user-data-dir="C:\Users\Test\AppData\Local\BraveSoftware\Brave-Browser-Nightly\User Data"'
         $script:Started.ArgumentList | Should -Not -Match '\\"$'
     }
@@ -1861,14 +1861,14 @@ Describe 'Brave-Internal-Nightly-Updater backup rotation and critical files' {
     }
 
     It 'Copies the critical files, records SHA-256 and proves them unchanged' {
-        $profile = Join-Path $TestDrive 'profile'
-        $defaultDir = Join-Path $profile 'Default'
+        $profilePath = Join-Path $TestDrive 'profile'
+        $defaultDir = Join-Path $profilePath 'Default'
         $null = New-Item -ItemType Directory -Path $defaultDir -Force
         Set-Content -LiteralPath (Join-Path $defaultDir 'Bookmarks') -Value 'bookmark-data'
         Set-Content -LiteralPath (Join-Path $defaultDir 'Preferences') -Value 'prefs-data'
         Mock Get-NightlyLocalAppData { return $TestDrive }
 
-        $manifest = Copy-NightlyCriticalFiles -ProfilePath $profile
+        $manifest = Copy-NightlyCriticalFiles -ProfilePath $profilePath
         $manifest | Should -HaveCount 6
 
         $bookmarks = $manifest | Where-Object Name -eq 'Bookmarks'
@@ -1885,8 +1885,8 @@ Describe 'Brave-Internal-Nightly-Updater backup rotation and critical files' {
     }
 
     It 'Rejects a critical-file copy whose content differs from the source' {
-        $profile = Join-Path $TestDrive 'profile-mismatch'
-        $defaultDir = Join-Path $profile 'Default'
+        $profilePath = Join-Path $TestDrive 'profile-mismatch'
+        $defaultDir = Join-Path $profilePath 'Default'
         $null = New-Item -ItemType Directory -Path $defaultDir -Force
         Set-Content -LiteralPath (Join-Path $defaultDir 'Bookmarks') -Value 'source'
         Mock Get-NightlyLocalAppData { return $TestDrive }
@@ -1896,7 +1896,7 @@ Describe 'Brave-Internal-Nightly-Updater backup rotation and critical files' {
             return [pscustomobject]@{ Hash = ('A' * 64) }
         }
 
-        $manifest = Copy-NightlyCriticalFiles -ProfilePath $profile
+        $manifest = Copy-NightlyCriticalFiles -ProfilePath $profilePath
         $bookmarks = $manifest | Where-Object Name -eq 'Bookmarks'
         $bookmarks.Note | Should -Not -BeNullOrEmpty
         # The unverified copy is removed instead of being left as a usable backup.
@@ -1904,13 +1904,13 @@ Describe 'Brave-Internal-Nightly-Updater backup rotation and critical files' {
     }
 
     It 'Reports a locked critical file as unreadable instead of throwing' {
-        $profile = Join-Path $TestDrive 'profile-locked'
-        $defaultDir = Join-Path $profile 'Default'
+        $profilePath = Join-Path $TestDrive 'profile-locked'
+        $defaultDir = Join-Path $profilePath 'Default'
         $null = New-Item -ItemType Directory -Path $defaultDir -Force
         Set-Content -LiteralPath (Join-Path $defaultDir 'Bookmarks') -Value 'locked-data'
         Mock Get-NightlyLocalAppData { return $TestDrive }
 
-        $manifest = Copy-NightlyCriticalFiles -ProfilePath $profile
+        $manifest = Copy-NightlyCriticalFiles -ProfilePath $profilePath
         $lock = [IO.File]::Open((Join-Path $defaultDir 'Bookmarks'), [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
         try {
             $result = Test-NightlyCriticalFilesUnchanged -Manifest $manifest
@@ -1927,13 +1927,13 @@ Describe 'Brave-Internal-Nightly-Updater backup rotation and critical files' {
     }
 
     It 'Reports a changed or newly appeared critical file instead of staying silent' {
-        $profile = Join-Path $TestDrive 'profile'
-        $defaultDir = Join-Path $profile 'Default'
+        $profilePath = Join-Path $TestDrive 'profile'
+        $defaultDir = Join-Path $profilePath 'Default'
         $null = New-Item -ItemType Directory -Path $defaultDir -Force
         Set-Content -LiteralPath (Join-Path $defaultDir 'Bookmarks') -Value 'before'
         Mock Get-NightlyLocalAppData { return $TestDrive }
 
-        $manifest = Copy-NightlyCriticalFiles -ProfilePath $profile
+        $manifest = Copy-NightlyCriticalFiles -ProfilePath $profilePath
         Set-Content -LiteralPath (Join-Path $defaultDir 'Bookmarks') -Value 'changed'
         $changed = Test-NightlyCriticalFilesUnchanged -Manifest $manifest
         $changed.Verified | Should -BeFalse
@@ -2293,23 +2293,23 @@ Describe 'Brave-Internal-Nightly-Updater installation detection' {
 
     It 'Copies a profile backup only to an unused destination and measures it' {
         $root = New-ProbeDirectory
-        $profile = Join-Path $root 'User Data'
-        $null = New-Item -ItemType Directory -Path (Join-Path $profile 'Default') -Force
-        [IO.File]::WriteAllText((Join-Path $profile 'Local State'), 'state')
-        [IO.File]::WriteAllText((Join-Path $profile 'Default\Preferences'), 'prefs')
+        $profilePath = Join-Path $root 'User Data'
+        $null = New-Item -ItemType Directory -Path (Join-Path $profilePath 'Default') -Force
+        [IO.File]::WriteAllText((Join-Path $profilePath 'Local State'), 'state')
+        [IO.File]::WriteAllText((Join-Path $profilePath 'Default\Preferences'), 'prefs')
         try {
             function Get-NightlyLocalAppData { return $root }
-            $backup = Get-BraveNightlyBackupPath -ProfilePath $profile -Timestamp ([datetime]'2026-12-06 12:34:56')
+            $backup = Get-BraveNightlyBackupPath -ProfilePath $profilePath -Timestamp ([datetime]'2026-12-06 12:34:56')
             (Split-Path -Leaf $backup) | Should -Be 'UserData_20261206_123456'
 
-            $result = Copy-BraveNightlyProfileBackup -ProfilePath $profile -Destination $backup
+            $result = Copy-BraveNightlyProfileBackup -ProfilePath $profilePath -Destination $backup
             $result.Created | Should -BeTrue
             $result.Partial | Should -BeFalse
             $result.SkippedCount | Should -Be 0
             [IO.File]::ReadAllText((Join-Path $backup 'Default\Preferences')) | Should -Be 'prefs'
-            [IO.File]::ReadAllText((Join-Path $profile 'Default\Preferences')) | Should -Be 'prefs'
+            [IO.File]::ReadAllText((Join-Path $profilePath 'Default\Preferences')) | Should -Be 'prefs'
 
-            (Copy-BraveNightlyProfileBackup -ProfilePath $profile -Destination $backup).Created | Should -BeFalse
+            (Copy-BraveNightlyProfileBackup -ProfilePath $profilePath -Destination $backup).Created | Should -BeFalse
         } finally {
             Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
         }
@@ -2317,15 +2317,15 @@ Describe 'Brave-Internal-Nightly-Updater installation detection' {
 
     It 'Reports backup progress at the configured interval and stays quiet when disabled' {
         $root = New-ProbeDirectory
-        $profile = Join-Path $root 'User Data'
-        $null = New-Item -ItemType Directory -Path $profile -Force
-        1..4 | ForEach-Object { [IO.File]::WriteAllText((Join-Path $profile ("file{0}.bin" -f $_)), ('x' * 1024)) }
+        $profilePath = Join-Path $root 'User Data'
+        $null = New-Item -ItemType Directory -Path $profilePath -Force
+        1..4 | ForEach-Object { [IO.File]::WriteAllText((Join-Path $profilePath ("file{0}.bin" -f $_)), ('x' * 1024)) }
         try {
             $script:ProgressMessages = New-Object System.Collections.Generic.List[string]
             function Write-Log { param([string]$Message, [string]$Level = 'INFO') $script:ProgressMessages.Add([string]$Message) }
 
             $backup = Join-Path $root 'UserData_20261217_160000'
-            $result = Copy-BraveNightlyProfileBackup -ProfilePath $profile -Destination $backup -ProgressEvery 2 -MaxAttempts 1 -RetryDelayMilliseconds 0
+            $result = Copy-BraveNightlyProfileBackup -ProfilePath $profilePath -Destination $backup -ProgressEvery 2 -MaxAttempts 1 -RetryDelayMilliseconds 0
             $result.Created | Should -BeTrue
             $progress = @($script:ProgressMessages | Where-Object { $_ -match '^Backing up:' })
             $progress.Count | Should -Be 1
@@ -2333,7 +2333,7 @@ Describe 'Brave-Internal-Nightly-Updater installation detection' {
 
             $script:ProgressMessages.Clear()
             $quietBackup = Join-Path $root 'UserData_20261217_160001'
-            $quiet = Copy-BraveNightlyProfileBackup -ProfilePath $profile -Destination $quietBackup -ProgressEvery 0 -MaxAttempts 1 -RetryDelayMilliseconds 0
+            $quiet = Copy-BraveNightlyProfileBackup -ProfilePath $profilePath -Destination $quietBackup -ProgressEvery 0 -MaxAttempts 1 -RetryDelayMilliseconds 0
             $quiet.Created | Should -BeTrue
             @($script:ProgressMessages | Where-Object { $_ -match '^Backing up:' }).Count | Should -Be 0
         } finally {
@@ -2343,11 +2343,11 @@ Describe 'Brave-Internal-Nightly-Updater installation detection' {
 
     It 'Keeps a partial backup when one profile file is locked and lists the skipped file' {
         $root = New-ProbeDirectory
-        $profile = Join-Path $root 'User Data'
-        $sessions = Join-Path (Join-Path $profile 'Default') 'Sessions'
+        $profilePath = Join-Path $root 'User Data'
+        $sessions = Join-Path (Join-Path $profilePath 'Default') 'Sessions'
         $null = New-Item -ItemType Directory -Path $sessions -Force
-        [IO.File]::WriteAllText((Join-Path $profile 'Local State'), 'state')
-        [IO.File]::WriteAllText((Join-Path (Join-Path $profile 'Default') 'Preferences'), 'prefs')
+        [IO.File]::WriteAllText((Join-Path $profilePath 'Local State'), 'state')
+        [IO.File]::WriteAllText((Join-Path (Join-Path $profilePath 'Default') 'Preferences'), 'prefs')
         $locked = Join-Path $sessions 'Tabs_13441814929489242'
         [IO.File]::WriteAllText($locked, 'tabs')
         $lock = $null
@@ -2355,7 +2355,7 @@ Describe 'Brave-Internal-Nightly-Updater installation detection' {
             $lock = [IO.File]::Open($locked, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
             $backup = Join-Path $root 'UserData_20261215_100000'
 
-            $result = Copy-BraveNightlyProfileBackup -ProfilePath $profile -Destination $backup -MaxAttempts 2 -RetryDelayMilliseconds 0
+            $result = Copy-BraveNightlyProfileBackup -ProfilePath $profilePath -Destination $backup -MaxAttempts 2 -RetryDelayMilliseconds 0
 
             $result.Created | Should -BeTrue
             $result.Partial | Should -BeTrue
@@ -2384,20 +2384,20 @@ Describe 'Brave-Internal-Nightly-Updater installation detection' {
 
     It 'Does not follow a reparse point directory and reports it as skipped' {
         $root = New-ProbeDirectory
-        $profile = Join-Path $root 'User Data'
-        $inside = Join-Path $profile 'Default'
+        $profilePath = Join-Path $root 'User Data'
+        $inside = Join-Path $profilePath 'Default'
         $outside = Join-Path $root 'Outside'
         $null = New-Item -ItemType Directory -Path $inside -Force
         $null = New-Item -ItemType Directory -Path $outside -Force
         [IO.File]::WriteAllText((Join-Path $inside 'Preferences'), 'prefs')
         [IO.File]::WriteAllText((Join-Path $outside 'Secret.txt'), 'outside')
-        $link = Join-Path $profile 'Linked'
+        $link = Join-Path $profilePath 'Linked'
         $linkType = if ($env:OS -eq 'Windows_NT') { 'Junction' } else { 'SymbolicLink' }
         $null = New-Item -ItemType $linkType -Path $link -Target $outside -Force
         try {
             $backup = Join-Path $root 'UserData_20261217_170000'
 
-            $result = Copy-BraveNightlyProfileBackup -ProfilePath $profile -Destination $backup -ProgressEvery 0
+            $result = Copy-BraveNightlyProfileBackup -ProfilePath $profilePath -Destination $backup -ProgressEvery 0
 
             $result.Created | Should -BeTrue
             $result.Partial | Should -BeTrue
@@ -2412,16 +2412,16 @@ Describe 'Brave-Internal-Nightly-Updater installation detection' {
 
     It 'Fails the backup without keeping an empty folder when no profile file can be copied' {
         $root = New-ProbeDirectory
-        $profile = Join-Path $root 'User Data'
-        $null = New-Item -ItemType Directory -Path $profile -Force
-        $locked = Join-Path $profile 'Local State'
+        $profilePath = Join-Path $root 'User Data'
+        $null = New-Item -ItemType Directory -Path $profilePath -Force
+        $locked = Join-Path $profilePath 'Local State'
         [IO.File]::WriteAllText($locked, 'state')
         $lock = $null
         try {
             $lock = [IO.File]::Open($locked, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
             $backup = Join-Path $root 'UserData_20261215_100001'
 
-            $result = Copy-BraveNightlyProfileBackup -ProfilePath $profile -Destination $backup -MaxAttempts 1 -RetryDelayMilliseconds 0
+            $result = Copy-BraveNightlyProfileBackup -ProfilePath $profilePath -Destination $backup -MaxAttempts 1 -RetryDelayMilliseconds 0
 
             $result.Created | Should -BeFalse
             $result.Partial | Should -BeFalse
@@ -2475,9 +2475,9 @@ Describe 'Brave-Internal-Nightly-Updater post-install verification' {
     It 'Accepts the target version and unchanged install path' {
         $root = New-ProbeDirectory
         try {
-            $profile = Join-Path $root 'User Data'
-            $null = New-Item -ItemType Directory -Path $profile -Force
-            [IO.File]::WriteAllText((Join-Path $profile 'Local State'), 'state')
+            $profilePath = Join-Path $root 'User Data'
+            $null = New-Item -ItemType Directory -Path $profilePath -Force
+            [IO.File]::WriteAllText((Join-Path $profilePath 'Local State'), 'state')
 
             function Start-Process {
                 param([string]$FilePath, [string]$WorkingDirectory, [switch]$PassThru, [switch]$Wait)
@@ -2493,7 +2493,7 @@ Describe 'Brave-Internal-Nightly-Updater post-install verification' {
                 InstallDir     = 'C:\Program Files\BraveSoftware\Brave-Browser-Nightly\Application'
                 Version        = '1.103.7'
                 Architecture   = 'x64'
-                ProfilePath    = $profile
+                ProfilePath    = $profilePath
                 ProfileExisted = $true
             }
             $script:AfterInstall = [pscustomobject]@{
@@ -2501,7 +2501,7 @@ Describe 'Brave-Internal-Nightly-Updater post-install verification' {
                 InstallDir     = $installed.InstallDir
                 Version        = '1.103.9'
                 Architecture   = 'x64'
-                ProfilePath    = $profile
+                ProfilePath    = $profilePath
                 ProfileExisted = $true
             }
 
@@ -2513,7 +2513,7 @@ Describe 'Brave-Internal-Nightly-Updater post-install verification' {
                 InstallDir     = 'C:\Other\Application'
                 Version        = '1.103.9'
                 Architecture   = 'x64'
-                ProfilePath    = $profile
+                ProfilePath    = $profilePath
                 ProfileExisted = $true
             }
             (Get-NightlyExit { Install-NightlyPackage -InstallerPath 'C:\cache\setup.exe' -Installed $installed -TargetVersion '1.103.9' }) | Should -Be 7

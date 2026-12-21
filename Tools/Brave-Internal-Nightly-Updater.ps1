@@ -2557,7 +2557,7 @@ function Read-NightlyChoice {
         }
 
         $decision = Resolve-NightlyChoice -Key $key
-        if ($decision -ne $null) {
+        if ($null -ne $decision) {
             Clear-NightlyKeyBuffer
             # The prompt is left open on the line, so the answer starts with
             # ': ' instead of running into the question text.

@@ -752,6 +752,7 @@ Exemptions: `.github/`, `.githooks/`, `.idea/` (platform/tool fixed paths); `Log
 | Dependency | Version | Source |
 |------------|---------|--------|
 | Pester | latest | PSGallery (`Install-Module -Force -Scope CurrentUser`) |
+| PSScriptAnalyzer | latest | PSGallery (`Install-Module -Force -Scope CurrentUser`) |
 | PowerShell | 7+ (latest 7.x) | winget `Microsoft.PowerShell` |
 | gitleaks | latest | winget `Gitleaks.Gitleaks` |
 | actionlint | latest | winget `rhysd.actionlint` |
@@ -787,4 +788,4 @@ Exemptions: `.github/`, `.githooks/`, `.idea/` (platform/tool fixed paths); `Log
 - Do not add scripts that make network calls or persist elevated privileges. Five named exceptions exist: `WinGet-Upgrade.bat` and `Update-Components.bat` (via `Tools/Update-Components.ps1`) delegate to `winget`, `pip`, or `npm`, which query configured sources and download packages; `Brave-Internal-Nightly-Updater.bat` (via `Tools/Brave-Internal-Nightly-Updater.ps1`) is user-triggered only and reads `versions.brave.com`, the GitHub API and release download, and the two Brave thumbprint files over HTTPS, installing only after explicit consent and hash/signature verification; `Tools/Check-PythonFloor.ps1` and `Tools/Check-ReleaseHygiene.ps1` make read-only HTTPS GETs to the Python release calendar and the public GitHub/GitLab APIs. None uploads user data, writes registry keys, or holds a credential; the two checks use no token and fail closed on transport errors.
 - The active `main-guard` ruleset lists the repository owner (`User` actor `86029038`, `bypass_mode: always`) in `bypass_actors`, so that actor can push to `main` directly and the ruleset rules are skipped for it. The rules are `deletion`, `non_fast_forward`, `required_linear_history`, `required_status_checks` and `pull_request`; classic branch protection also reports `allow_force_pushes: true` and `enforce_admins: false`. CI and the second host's pipeline therefore run after the push rather than gating it; the local gate is the pre-push control.
 
-<!-- mirror-sync: sync-sha=b97ec4fa3cf5aee9f2fb82546f1a7d69398c90d0 -->
+<!-- mirror-sync: sync-sha=cea7ea38f1c677d62981255aab0e0fc3f3d7be0d -->

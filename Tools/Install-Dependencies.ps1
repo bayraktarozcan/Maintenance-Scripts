@@ -1,9 +1,9 @@
 ﻿# Maintenance Scripts - host dependency setup
 # Installs (or verifies with -Check) every host-side dependency named in the
 # project layer ("Dependencies"), at per-user global scope, never elevated:
-#   Pester, PowerShell 7+ (latest 7.x from winget), gitleaks, actionlint,
-#   lychee - all at their latest version - plus presence checks for git, gh,
-#   and winget.
+#   Pester, PSScriptAnalyzer, PowerShell 7+ (latest 7.x from winget),
+#   gitleaks, actionlint, lychee - all at their latest version - plus presence
+#   checks for git, gh, and winget.
 # Usage: powershell -NoProfile -File Tools/Install-Dependencies.ps1 [-Check]
 # -Check reports OK/MISSING per dependency and exits 1 when anything is
 # missing, without changing the host.
@@ -69,6 +69,10 @@ function Install-Dependency([string]$Name, [scriptblock]$Probe, [scriptblock]$Se
 Install-Dependency 'Pester' `
     { Test-ModulePresent 'Pester' } `
     { Install-Module Pester -Force -SkipPublisherCheck -Scope CurrentUser }
+
+Install-Dependency 'PSScriptAnalyzer' `
+    { Test-ModulePresent 'PSScriptAnalyzer' } `
+    { Install-Module PSScriptAnalyzer -Force -SkipPublisherCheck -Scope CurrentUser }
 
 Install-Dependency 'PowerShell 7+' `
     { Test-Pwsh7OrNewer } `

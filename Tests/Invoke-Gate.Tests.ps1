@@ -12,6 +12,7 @@ BeforeAll {
     $script:PsExe = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh' } else { 'powershell' }
     $script:CheckSources = [ordered]@{
         Syntax     = @{ File = 'validate.yml';   Step = 'PowerShell syntax check' }
+        Analyzer   = @{ File = 'validate.yml';   Step = 'PSScriptAnalyzer' }
         Whitespace  = @{ File = 'validate.yml';   Step = 'Trailing whitespace in added lines' }
         LineEndings = @{ File = 'validate.yml';   Step = 'Line ending check' }
         Mojibake    = @{ File = 'validate.yml';   Step = 'Mojibake scan (tracked files)' }
@@ -111,6 +112,15 @@ Describe 'Invoke-Gate' {
         $gateText = [System.IO.File]::ReadAllText($script:GatePath)
         $gateText | Should -Match "git ls-files -- '\*\.md'"
         $gateText | Should -Not -Match "'\./\*\*/\*\.md'"
+    }
+
+    It 'Forbids Invoke-Expression in the shipped scripts and tools' {
+        # The analyzer's Invoke-Expression rule is excluded because tests
+        # evaluate this repository's own source text; production code keeps
+        # the stronger, context-aware guard here.
+        foreach ($file in @(& git -C $script:Root ls-files 'Scripts/*.ps1' 'Tools/*.ps1')) {
+            [IO.File]::ReadAllText((Join-Path $script:Root $file)) | Should -Not -Match 'Invoke-Expression' -Because $file
+        }
     }
 
     It 'Runs the Pester step with the highest installed module version' {

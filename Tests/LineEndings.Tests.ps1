@@ -81,7 +81,7 @@ Describe 'LineEndings gate' {
 
         $output = & $script:PsExe -NoProfile -File $script:Check -Root $script:Fixture 2>&1
         $code = $LASTEXITCODE
-        $code | Should -Be 0
+        $code | Should -Be 0 -Because (($output | Out-String).Trim())
     }
 
     It 'keeps the two line-ending declarations in agreement' {

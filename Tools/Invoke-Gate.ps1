@@ -2,6 +2,7 @@
 # Runs the local counterparts of the checks declared in the CI workflows
 # (validate.yml, quality.yml, hygiene.yml, link-check.yml):
 #   Syntax     - PowerShell parser over every .ps1 file in the tree
+#   Analyzer   - PSScriptAnalyzer over every tracked .ps1 (repository settings)
 #   Whitespace - trailing-whitespace scan of added lines (HEAD)
 #   Mojibake   - Tools/Check-Mojibake.ps1 -Files (tracked files)
 #   Commits    - Tools/Check-Mojibake.ps1 -Commits on HEAD (message/author)
@@ -16,7 +17,7 @@ param(
     [switch]$List
 )
 
-$script:Checks = @('Syntax', 'Whitespace', 'LineEndings', 'Mojibake', 'Commits', 'Pester', 'Hygiene', 'LinkCheck')
+$script:Checks = @('Syntax', 'Analyzer', 'Whitespace', 'LineEndings', 'Mojibake', 'Commits', 'Pester', 'Hygiene', 'LinkCheck')
 
 if ($List) {
     $script:Checks
@@ -47,6 +48,25 @@ Invoke-GateStep 'Syntax' {
     if ($errs.Count -gt 0) {
         $errs | ForEach-Object { Write-Output $_.Message }
         throw ($errs.Count.ToString() + " syntax errors")
+    }
+}
+
+Invoke-GateStep 'Analyzer' {
+    # Same command as CI: every tracked .ps1 against the repository settings.
+    $analyzerModule = Get-Module -ListAvailable -Name PSScriptAnalyzer | Sort-Object Version -Descending | Select-Object -First 1
+    if (-not $analyzerModule) { throw "PSScriptAnalyzer is not installed; run Tools/Install-Dependencies.ps1" }
+    Import-Module $analyzerModule.Path -Force
+    $settings = Join-Path $script:Root '.github\linters\PSScriptAnalyzerSettings.psd1'
+    if (-not (Test-Path -LiteralPath $settings)) { throw "analyzer settings not found: $settings" }
+    $files = @(& git -C $script:Root ls-files '*.ps1')
+    if ($LASTEXITCODE -ne 0) { throw "git ls-files failed" }
+    $findings = @()
+    foreach ($file in $files) {
+        $findings += @(Invoke-ScriptAnalyzer -Path (Join-Path $script:Root $file) -Settings $settings)
+    }
+    if ($findings.Count -gt 0) {
+        $findings | ForEach-Object { Write-Output ("{0}:{1} [{2}] {3}" -f $_.ScriptName, $_.Line, $_.RuleName, $_.Message) }
+        throw ($findings.Count.ToString() + " analyzer finding(s)")
     }
 }
 
