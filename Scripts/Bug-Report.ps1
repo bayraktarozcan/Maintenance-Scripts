@@ -1,7 +1,7 @@
 ﻿param(
     [ValidateSet('Daily', 'Weekly', 'Monthly')]
     [string]$Period = 'Daily',
-    [string]$BasePath = ([System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\Logs\Bug-Report')))
+    [string]$BasePath
 )
 
 
@@ -9,11 +9,44 @@
 $OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'Stop'
 
+$script:ReportPeriodDaily = 'Daily'
+$script:ReportPeriodWeekly = 'Weekly'
+$script:ReportPeriodMonthly = 'Monthly'
+$script:ReportLogFolderName = 'Logs'
+$script:ReportFolderName = 'Bug-Report'
+$script:ReportLanguageHelperFile = 'Get-ProjectText.ps1'
+$script:ReportIndexFileName = 'index.txt'
+$script:ReportHtmlPattern = '*.html'
+$script:ReportTimestampFormat = 'yyyyMMdd_HHmmss'
+$script:ReportDateDayFormat = 'yyyy-MM-dd'
+$script:ReportDateMonthFormat = 'yyyy-MM'
+$script:ReportDateDisplayFormat = 'yyyy-MM-dd HH:mm:ss'
+$script:ReportSystemLogName = 'System'
+$script:ReportApplicationLogName = 'Application'
+$script:ReportPrefixBase = 'Bug-Report'
+$script:ReportDailyFolderName = 'Daily'
+$script:ReportWeeklyFolderName = 'Weekly'
+$script:ReportMonthlyFolderName = 'Monthly'
+$script:ReportDailyKeep = 30
+$script:ReportWeeklyKeep = 4
+$script:ReportMonthlyKeep = 3
+$script:ReportDailyDays = 1
+$script:ReportWeeklyDays = 7
+$script:ReportMonthlyDays = 30
+$script:ReportHtmlLanguageTurkish = 'TR'
+$script:ReportHtmlLangEnglish = 'en'
+$script:ReportHtmlLangTurkish = 'tr'
+$script:ReportIndexHeaderPrefix = 'Script:'
+
+if ([string]::IsNullOrWhiteSpace($BasePath)) {
+    $BasePath = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\$script:ReportLogFolderName\$script:ReportFolderName"))
+}
+
 # Product text is resolved through the shared language helper. English is the
 # default; Scripts/Config.ini selects Turkish with a Language=TR entry. A
 # missing config is confirmed at startup: an interactive console is asked once
 # and the file is created with the answer.
-. (Join-Path $PSScriptRoot 'Get-ProjectText.ps1')
+. (Join-Path $PSScriptRoot $script:ReportLanguageHelperFile)
 $null = Initialize-ProjectLanguageConfig
 
 if (-not (Test-Path -LiteralPath $BasePath -PathType Container)) {
@@ -42,7 +75,7 @@ function Get-CleanEvents {
     param([datetime]$Since, [datetime]$Until = (Get-Date))
     try {
         $all = Get-WinEvent -FilterHashtable @{
-            LogName   = @('System', 'Application')
+            LogName   = @($script:ReportSystemLogName, $script:ReportApplicationLogName)
             Level     = 2
             StartTime = $Since
             EndTime   = $Until
@@ -81,7 +114,7 @@ function New-DarkHtmlReport {
 
     # The report chrome follows the same language switch as the console. Labels
     # are resolved once here so the markup below stays readable.
-    $lang = if ((Get-ProjectLanguage) -eq 'TR') { 'tr' } else { 'en' }
+    $lang = if ((Get-ProjectLanguage) -eq $script:ReportHtmlLanguageTurkish) { $script:ReportHtmlLangTurkish } else { $script:ReportHtmlLangEnglish }
 
     $lblEvents      = T 'events' 'olay'
     $lblTotalEvents = T 'Total Events' 'Toplam Olay'
@@ -193,8 +226,8 @@ function New-DarkHtmlReport {
     [void]$sb.Append('</div><div class="l">' + $lblTotalEvents + '</div></div>')
 
     if ($TotalEvents -gt 0 -and $Events -and $GroupedByLog) {
-        $sys = (($GroupedByLog | Where-Object Name -eq 'System') | Select-Object -First 1 -ExpandProperty Count) -as [int]
-        $app = (($GroupedByLog | Where-Object Name -eq 'Application') | Select-Object -First 1 -ExpandProperty Count) -as [int]
+        $sys = (($GroupedByLog | Where-Object Name -eq $script:ReportSystemLogName) | Select-Object -First 1 -ExpandProperty Count) -as [int]
+        $app = (($GroupedByLog | Where-Object Name -eq $script:ReportApplicationLogName) | Select-Object -First 1 -ExpandProperty Count) -as [int]
         if (-not $sys) { $sys = 0 }; if (-not $app) { $app = 0 }
         [void]$sb.Append('<div class="c"><div class="v">')
         [void]$sb.Append($sys)
@@ -273,7 +306,7 @@ function New-DarkHtmlReport {
         [void]$sb.Append('</div></div>')
 
         [void]$sb.Append('<div class="s"><div class="st">' + $secAll + '</div><div class="sw"><table id="tbl-events"><thead><tr><th>' + $thTime + '</th><th>' + $thLog + '</th><th>' + $thCode + '</th><th>' + $thProvider + '</th><th>' + $thMessage + '</th></tr></thead><tbody>')
-        $fmt = 'yyyy-MM-dd HH:mm:ss'
+        $fmt = $script:ReportDateDisplayFormat
         foreach ($evt in $Events) {
             $sLog   = Format-HtmlSafe $evt.LogName
             $sProv  = Format-HtmlSafe $evt.ProviderName
@@ -287,7 +320,7 @@ function New-DarkHtmlReport {
         [void]$sb.Append('</tbody></table></div></div>')
     }
 
-    $now = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+    $now = (Get-Date).ToString($script:ReportDateDisplayFormat)
     [void]$sb.Append('<div class="f">' + $lblCreated)
     [void]$sb.Append($now)
     [void]$sb.Append($lblTheme + '</div>')
@@ -295,7 +328,7 @@ function New-DarkHtmlReport {
 if ($TotalEvents -gt 0) {
     [void]$sb.Append('<script>')
     [void]$sb.Append('function getCheckedValues(prefix){return Array.from(document.querySelectorAll("."+prefix+"-item:checked")).map(function(c){return c.value})}')
-    [void]$sb.Append('function af(){var providers=getCheckedValues("f-pr"),ids=getCheckedValues("f-eid"),m=document.getElementById("f-msg").value.toLowerCase(),cs=document.getElementById("f-sys").checked,ca=document.getElementById("f-app").checked,t1=document.getElementById("f-t1").value,t2=document.getElementById("f-t2").value;document.getElementById("f-t1").classList.toggle("on",!!t1);document.getElementById("f-t2").classList.toggle("on",!!t2);var r=document.querySelectorAll("#tbl-events tbody tr"),v=0;for(var i=0;i<r.length;i++){var w=r[i],s=true,g=w.getAttribute("data-lg");if(g==="System"&&!cs)s=false;if(g==="Application"&&!ca)s=false;if(s&&providers.length){var n=(w.getAttribute("data-pr")||"");if(providers.indexOf(n)===-1)s=false}if(s&&ids.length){var d=(w.getAttribute("data-eid")||"");if(ids.indexOf(d)===-1)s=false}if(s&&(t1||t2)){var tm=(w.cells[0].textContent||"").trim().replace(" ","T");if(t1&&tm<t1)s=false;if(t2&&tm>t2+":59")s=false}if(s&&m){var t=(w.cells[4].textContent||"").toLowerCase();if(t.indexOf(m)===-1)s=false}w.style.display=s?"":"none";if(s)v++}')
+    [void]$sb.Append('function af(){var providers=getCheckedValues("f-pr"),ids=getCheckedValues("f-eid"),m=document.getElementById("f-msg").value.toLowerCase(),cs=document.getElementById("f-sys").checked,ca=document.getElementById("f-app").checked,t1=document.getElementById("f-t1").value,t2=document.getElementById("f-t2").value;document.getElementById("f-t1").classList.toggle("on",!!t1);document.getElementById("f-t2").classList.toggle("on",!!t2);var r=document.querySelectorAll("#tbl-events tbody tr"),v=0;for(var i=0;i<r.length;i++){var w=r[i],s=true,g=w.getAttribute("data-lg");if(g==="' + $script:ReportSystemLogName + '"&&!cs)s=false;if(g==="' + $script:ReportApplicationLogName + '"&&!ca)s=false;if(s&&providers.length){var n=(w.getAttribute("data-pr")||"");if(providers.indexOf(n)===-1)s=false}if(s&&ids.length){var d=(w.getAttribute("data-eid")||"");if(ids.indexOf(d)===-1)s=false}if(s&&(t1||t2)){var tm=(w.cells[0].textContent||"").trim().replace(" ","T");if(t1&&tm<t1)s=false;if(t2&&tm>t2+":59")s=false}if(s&&m){var t=(w.cells[4].textContent||"").toLowerCase();if(t.indexOf(m)===-1)s=false}w.style.display=s?"":"none";if(s)v++}')
     [void]$sb.Append('var fc=document.getElementById("fcnt");if(fc)fc.textContent=v+" / "+r.length+" ' + $lblEvents + '"}')
     [void]$sb.Append('function cf(){document.getElementById("f-msg").value="";document.getElementById("f-t1").value="";document.getElementById("f-t2").value="";document.querySelectorAll(".f-pr-item,.f-eid-item").forEach(function(c){c.checked=false});document.getElementById("f-sys").checked=true;document.getElementById("f-app").checked=true;updateDDLabel("dd-pr");updateDDLabel("dd-eid");af()}')
     [void]$sb.Append('function toggleDD(id,e){e.stopPropagation();var dd=document.getElementById(id);dd.classList.toggle("open");document.addEventListener("click",function f(ev){if(!dd.contains(ev.target)){dd.classList.remove("open");document.removeEventListener("click",f)}})}')
@@ -311,19 +344,19 @@ if ($TotalEvents -gt 0) {
 function Clean-OldReports {
     param([string]$Path, [int]$Keep)
     try {
-        $files = @(Get-ChildItem -LiteralPath $Path -Filter '*.html' -Recurse | Sort-Object LastWriteTime -Descending)
+        $files = @(Get-ChildItem -LiteralPath $Path -Filter $script:ReportHtmlPattern -Recurse | Sort-Object LastWriteTime -Descending)
         if ($files.Count -gt $Keep) {
             $files | Select-Object -Skip $Keep | Remove-Item -Force
             Write-Host (T ('[~] {0} old file(s) removed' -f ($files.Count - $Keep)) ('[~] {0} eski dosya temizlendi' -f ($files.Count - $Keep))) -ForegroundColor Yellow
             # The index lists every report ever written; without pruning it
             # keeps pointing at files retention just deleted (56 Daily and 20
             # Weekly entries were stale), so rewrite it to the kept files.
-            $indexFile = Join-Path $Path 'index.txt'
+            $indexFile = Join-Path $Path $script:ReportIndexFileName
             if (Test-Path -LiteralPath $indexFile) {
                 $keptNames = @($files | Select-Object -First $Keep | ForEach-Object { $_.Name })
                 $keptLines = @()
                 foreach ($line in @(Get-Content -LiteralPath $indexFile)) {
-                    if ($line -match '^Script:') { $keptLines += $line; continue }
+                    if ($line -match ('^' + [regex]::Escape($script:ReportIndexHeaderPrefix))) { $keptLines += $line; continue }
                     $entryName = ($line -split '\s+')[-1]
                     if ($keptNames -contains $entryName) { $keptLines += $line }
                 }
@@ -341,27 +374,27 @@ function Get-ReportConfig {
         [string]$Period,
         [datetime]$Until
     )
-    if ($Period -eq 'Weekly') {
-        $Since = $Until.AddDays(-7)
+    if ($Period -eq $script:ReportPeriodWeekly) {
+        $Since = $Until.AddDays(-$script:ReportWeeklyDays)
         return @{
-            Days = 7; Folder = 'Weekly'; Prefix = 'Bug-Report-Weekly'; Keep = 4
+            Days = $script:ReportWeeklyDays; Folder = $script:ReportWeeklyFolderName; Prefix = ($script:ReportPrefixBase + '-' + $script:ReportWeeklyFolderName); Keep = $script:ReportWeeklyKeep
             Title = T 'WEEKLY REPORT - ERROR RECORDS' 'HAFTALIK RAPOR - HATA KAYITLARI'
-            Subtitle = (T ('Range: {0} - {1}' -f $Since.ToString('yyyy-MM-dd'), $Until.ToString('yyyy-MM-dd')) ('Aralık: {0} - {1}' -f $Since.ToString('yyyy-MM-dd'), $Until.ToString('yyyy-MM-dd')))
+            Subtitle = (T ('Range: {0} - {1}' -f $Since.ToString($script:ReportDateDayFormat), $Until.ToString($script:ReportDateDayFormat)) ('Aralık: {0} - {1}' -f $Since.ToString($script:ReportDateDayFormat), $Until.ToString($script:ReportDateDayFormat)))
             Window = T 'Last 7 days' 'Son 7 gün'
         }
     }
-    if ($Period -eq 'Monthly') {
+    if ($Period -eq $script:ReportPeriodMonthly) {
         return @{
-            Days = 30; Folder = 'Monthly'; Prefix = 'Bug-Report-Monthly'; Keep = 3
+            Days = $script:ReportMonthlyDays; Folder = $script:ReportMonthlyFolderName; Prefix = ($script:ReportPrefixBase + '-' + $script:ReportMonthlyFolderName); Keep = $script:ReportMonthlyKeep
             Title = T 'MONTHLY REPORT - ERROR RECORDS' 'AYLIK RAPOR - HATA KAYITLARI'
-            Subtitle = (T ('Month: {0}' -f $Until.ToString('yyyy-MM')) ('Ay: {0}' -f $Until.ToString('yyyy-MM')))
+            Subtitle = (T ('Month: {0}' -f $Until.ToString($script:ReportDateMonthFormat)) ('Ay: {0}' -f $Until.ToString($script:ReportDateMonthFormat)))
             Window = T 'Last 30 days' 'Son 30 gün'
         }
     }
     return @{
-        Days = 1; Folder = 'Daily'; Prefix = 'Bug-Report-Daily'; Keep = 30
+        Days = $script:ReportDailyDays; Folder = $script:ReportDailyFolderName; Prefix = ($script:ReportPrefixBase + '-' + $script:ReportDailyFolderName); Keep = $script:ReportDailyKeep
         Title = T 'DAILY REPORT - ERROR RECORDS' 'GÜNLÜK RAPOR - HATA KAYITLARI'
-        Subtitle = (T ('Date: {0}' -f $Until.ToString('yyyy-MM-dd')) ('Tarih: {0}' -f $Until.ToString('yyyy-MM-dd')))
+        Subtitle = (T ('Date: {0}' -f $Until.ToString($script:ReportDateDayFormat)) ('Tarih: {0}' -f $Until.ToString($script:ReportDateDayFormat)))
         Window = T 'Last 24 hours' 'Son 24 saat'
     }
 }
@@ -377,11 +410,11 @@ try {
     $Events = Get-CleanEvents -Since $Since -Until $Until
     $Total = if ($Events) { @($Events).Count } else { 0 }
 
-    $Stamp = $Until.ToString('yyyyMMdd_HHmmss')
+    $Stamp = $Until.ToString($script:ReportTimestampFormat)
     $OutFile = Join-Path $OutPath ("$($Cfg.Prefix)_{0}.html" -f $Stamp)
-    $IndexFile = Join-Path $OutPath 'index.txt'
+    $IndexFile = Join-Path $OutPath $script:ReportIndexFileName
     if (-not (Test-Path -LiteralPath $IndexFile)) {
-        Set-Content -LiteralPath $IndexFile -Value ("Script: Bug-Report $Period - Dir: $OutPath - Created: " + $Until.ToString('yyyyMMdd_HHmmss')) -Encoding utf8
+        Set-Content -LiteralPath $IndexFile -Value ("$script:ReportIndexHeaderPrefix $script:ReportFolderName $Period - Dir: $OutPath - Created: " + $Until.ToString($script:ReportTimestampFormat)) -Encoding utf8
     }
     Add-Content -LiteralPath $IndexFile -Value ($Stamp + ' ' + [System.IO.Path]::GetFileName($OutFile)) -Encoding utf8
     Write-Host (T ('[+] Index: {0}' -f $IndexFile) ('[+] Dizin: {0}' -f $IndexFile)) -ForegroundColor Green
@@ -397,7 +430,7 @@ try {
         -GroupedByLog       ($Events | Group-Object LogName       | Sort-Object Count -Descending) `
         -GroupedByProvider  ($Events | Group-Object ProviderName  | Sort-Object Count -Descending) `
         -GroupedById        ($Events | Group-Object Id            | Sort-Object Count -Descending) `
-        -GroupedByDay       ($Events | Group-Object { $_.TimeCreated.ToString('yyyy-MM-dd') } | Sort-Object Name)
+        -GroupedByDay       ($Events | Group-Object { $_.TimeCreated.ToString($script:ReportDateDayFormat) } | Sort-Object Name)
 
     [System.IO.File]::WriteAllText($OutFile, $html, (New-Object System.Text.UTF8Encoding $true))
     Write-Host (T ('[+] Report saved: {0}' -f $OutFile) ('[+] Rapor kaydedildi: {0}' -f $OutFile)) -ForegroundColor Green

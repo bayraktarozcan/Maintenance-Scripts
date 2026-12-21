@@ -23,7 +23,11 @@
     single resolution rule; the tests pin their results to identical values.
 #>
 
-$script:ProjectTextConfigPath = Join-Path $PSScriptRoot 'Config.ini'
+$script:ProjectTextConfigFileName = 'Config.ini'
+$script:ProjectLanguageKey = 'Language'
+$script:ProjectLanguageEnglish = 'EN'
+$script:ProjectLanguageTurkish = 'TR'
+$script:ProjectTextConfigPath = Join-Path $PSScriptRoot $script:ProjectTextConfigFileName
 
 function Get-ProjectConfigPath {
     return $script:ProjectTextConfigPath
@@ -43,7 +47,7 @@ function Get-ProjectConfigValue {
 
     if ($null -ne $ErrorDetail) { $ErrorDetail.Value = $null }
     if ([string]::IsNullOrWhiteSpace($Key)) { return $null }
-    if ([string]::IsNullOrWhiteSpace($ConfigPath)) { $ConfigPath = $script:ProjectTextConfigPath }
+    if ([string]::IsNullOrWhiteSpace($ConfigPath)) { $ConfigPath = Get-ProjectConfigPath }
     if ([string]::IsNullOrWhiteSpace($ConfigPath)) { return $null }
     if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) { return $null }
 
@@ -77,7 +81,7 @@ function Set-ProjectConfigValue {
 
     if ($null -ne $ErrorDetail) { $ErrorDetail.Value = $null }
     if ([string]::IsNullOrWhiteSpace($Key)) { return $false }
-    if ([string]::IsNullOrWhiteSpace($ConfigPath)) { $ConfigPath = $script:ProjectTextConfigPath }
+    if ([string]::IsNullOrWhiteSpace($ConfigPath)) { $ConfigPath = Get-ProjectConfigPath }
     if ([string]::IsNullOrWhiteSpace($ConfigPath)) { return $false }
 
     $lines = New-Object System.Collections.Generic.List[string]
@@ -126,9 +130,10 @@ function Set-ProjectConfigValue {
 function Get-ProjectLanguage {
     param([string]$ConfigPath)
 
-    $value = Get-ProjectConfigValue -Key 'Language' -ConfigPath $ConfigPath
-    if ($null -ne $value -and $value.ToUpperInvariant() -ceq 'TR') { return 'TR' }
-    return 'EN'
+    $value = Get-ProjectConfigValue -Key $script:ProjectLanguageKey -ConfigPath $ConfigPath
+    $turkish = $script:ProjectLanguageTurkish.ToUpperInvariant()
+    if ($null -ne $value -and $value.ToUpperInvariant() -ceq $turkish) { return $script:ProjectLanguageTurkish }
+    return $script:ProjectLanguageEnglish
 }
 
 function Test-ProjectLanguageInteractive {
@@ -169,33 +174,33 @@ function Read-ProjectLanguageChoice {
         try {
             while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) }
         } catch { }
-        if ([string]::IsNullOrWhiteSpace($answer)) { return 'EN' }
+        if ([string]::IsNullOrWhiteSpace($answer)) { return $script:ProjectLanguageEnglish }
         $normalized = $answer.Trim().ToUpperInvariant()
-        if ($normalized -in @('E', 'EN', 'ENGLISH')) { return 'EN' }
-        if ($normalized -in @('T', 'TR', 'TURKCE', 'TURKÇE')) { return 'TR' }
+        if ($normalized -in @('E', 'EN', 'ENGLISH')) { return $script:ProjectLanguageEnglish }
+        if ($normalized -in @('T', 'TR', 'TURKCE', 'TURKÇE')) { return $script:ProjectLanguageTurkish }
     }
 }
 
 function Initialize-ProjectLanguageConfig {
     param([string]$ConfigPath)
 
-    if ([string]::IsNullOrWhiteSpace($ConfigPath)) { $ConfigPath = $script:ProjectTextConfigPath }
-    if ([string]::IsNullOrWhiteSpace($ConfigPath)) { return 'EN' }
+    if ([string]::IsNullOrWhiteSpace($ConfigPath)) { $ConfigPath = Get-ProjectConfigPath }
+    if ([string]::IsNullOrWhiteSpace($ConfigPath)) { return $script:ProjectLanguageEnglish }
 
     # The language entry, not the file, is what matters: a config that exists
     # for another setting still gets the one-time language question. An
     # unreadable existing file is reported with its error and keeps English
     # instead of being mistaken for an absent Language entry.
     $readError = $null
-    $languageValue = Get-ProjectConfigValue -Key 'Language' -ConfigPath $ConfigPath -ErrorDetail ([ref]$readError)
+    $languageValue = Get-ProjectConfigValue -Key $script:ProjectLanguageKey -ConfigPath $ConfigPath -ErrorDetail ([ref]$readError)
     if (-not [string]::IsNullOrWhiteSpace($readError)) {
         Write-Host ('The language file could not be read; English stays the default. {0} / Dil dosyası okunamadı; İngilizce varsayılan kalır. {0}' -f $readError)
-        return 'EN'
+        return $script:ProjectLanguageEnglish
     }
     if (-not [string]::IsNullOrWhiteSpace($languageValue)) {
         return (Get-ProjectLanguage -ConfigPath $ConfigPath)
     }
-    if (-not (Test-ProjectLanguageInteractive)) { return 'EN' }
+    if (-not (Test-ProjectLanguageInteractive)) { return $script:ProjectLanguageEnglish }
 
     $language = Read-ProjectLanguageChoice -ConfigPath $ConfigPath
     $comment = Get-ProjectText `
@@ -203,7 +208,7 @@ function Initialize-ProjectLanguageConfig {
         -Turkish 'Ürün dili: EN (varsayılan) veya TR.' `
         -Language $language
     $writeError = $null
-    if (Set-ProjectConfigValue -Key 'Language' -Value $language -Comment $comment -ConfigPath $ConfigPath -ErrorDetail ([ref]$writeError)) {
+    if (Set-ProjectConfigValue -Key $script:ProjectLanguageKey -Value $language -Comment $comment -ConfigPath $ConfigPath -ErrorDetail ([ref]$writeError)) {
         Write-Host ('Language saved / Dil kaydedildi: {0} ({1})' -f $language, $ConfigPath)
     } else {
         $detail = ''
@@ -221,7 +226,7 @@ function Get-ProjectText {
     )
 
     if ([string]::IsNullOrWhiteSpace($Language)) { $Language = Get-ProjectLanguage }
-    if ($Language -eq 'TR') { return $Turkish }
+    if ($Language -eq $script:ProjectLanguageTurkish) { return $Turkish }
     return $English
 }
 

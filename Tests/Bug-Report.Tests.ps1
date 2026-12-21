@@ -18,6 +18,15 @@ BeforeAll {
         if (-not $def) { throw ("Function not found: $name") }
         . ([scriptblock]::Create($def.Extent.Text))
     }
+    # The extracted functions read the script-level configuration constants;
+    # evaluate those top-level assignments before the function bodies run.
+    foreach ($stmt in $ast.EndBlock.Statements) {
+        if ($stmt -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $stmt.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            $stmt.Left.VariablePath.UserPath -like 'script:*') {
+            Invoke-Expression $stmt.Extent.Text
+        }
+    }
 
     # The report resolves product text through the shared helper. English is the
     # default; the nonexistent config below keeps the baseline assertions on English.
