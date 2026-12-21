@@ -48,6 +48,15 @@ Every `.bat` launcher follows the same harness, verified by
    afterwards: `Update-Components` uses the phase total, `WinGet-Upgrade`
    prints `No updates available` or `Updates applied` from the captured output.
 
+Each launcher keeps its own log folder bounded. At startup and at the end of
+the run it calls `Tools/Invoke-LogRetention.ps1`, which moves every log beyond
+the newest ten, or older than ten days, into `Old-Logs` and rebuilds
+`index.txt`: the header, the active entries newest first, an `Old-Logs` line,
+and the archived entries below it. A moved entry keeps its stamp and receives
+its new path, and an unrecognized line is preserved, so no existing record is
+lost. The Brave engine does the same for the log folder it creates itself on a
+direct run; a launcher that passes `-LogPath` owns that folder's retention.
+
 Language is resolved once, after the engine selection and before the log
 folder is created: each launcher calls `Get-ProjectLanguage` from
 `Tools/Get-ProjectText.ps1` and keeps an English/Turkish `MSG_*` pair for
@@ -427,6 +436,16 @@ Her `.bat` başlatıcısı, `Tests/Bug-Report.Tests.ps1`, `Tests/LauncherLanguag
    çıktı olmasa ekran uzun süre sessiz kalır. Gerçek sonuç komuttan sonra
    bildirilir: `Update-Components` faz toplamını, `WinGet-Upgrade` yakalanan
    çıktıya göre `No updates available` veya `Updates applied` satırını basar.
+
+Her başlatıcı kendi günlük klasörünü sınırlı tutar. Açılışta ve koşunun sonunda
+`Tools/Invoke-LogRetention.ps1` çağrılır; bu araç en yeni on günlüğün dışında
+kalanları ya da on günden eski olanları `Old-Logs` içine taşır ve `index.txt`
+dosyasını yeniden kurar: başlık, en yeni önce olacak şekilde etkin kayıtlar,
+`Old-Logs` satırı ve altında arşivlenmiş kayıtlar. Taşınan kayıt damgasını
+korur ve yeni yolunu alır; tanınmayan bir satır olduğu gibi saklanır, böylece
+hiçbir mevcut kayıt kaybolmaz. Brave motoru doğrudan çalıştırıldığında kendi
+oluşturduğu günlük klasörü için aynısını yapar; `-LogPath` geçen başlatıcı o
+klasörün saklamasından sorumludur.
 
 Dil, motor seçiminden sonra ve günlük klasörü açılmadan önce bir kez
 çözülür: her başlatıcı `Tools/Get-ProjectText.ps1` içindeki
