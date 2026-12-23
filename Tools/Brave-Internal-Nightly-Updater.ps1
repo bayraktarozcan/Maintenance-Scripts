@@ -96,6 +96,8 @@ $script:UninstallRegistryRoots = @(
 $script:AutoModeConfigKey = 'BraveAutoMode'
 $script:ProcessClassName = 'Win32_Process'
 $script:RequiredArchitecture = 'x64'
+$script:BrowserGracefulCloseSeconds = 3
+$script:BrowserProcessPollMilliseconds = 200
 $script:TimestampFormat = 'yyyyMMdd_HHmmss'
 $script:DisplayTimestampFormat = 'yyyy-MM-dd HH:mm:ss.fff'
 $script:ChromiumTypeSwitch = '--type='
@@ -1779,13 +1781,13 @@ function Copy-NightlyCriticalFiles {
 
     $root = Get-NightlyCriticalBackupRoot
     if (-not $root) {
-        Write-Log (T 'LOCALAPPDATA was not found; the critical-file backup could not be created.' 'LOCALAPPDATA bulunamadı; kritik dosya yedeği oluşturulamadı.') 'WARN'
+        Write-Log (T 'LOCALAPPDATA was not found; the critical-file backup could not be created.' 'LOCALAPPDATA bulunamadı; mühim dosya yedeği oluşturulamadı.') 'WARN'
         return $null
     }
 
     $sourceDir = Join-Path $ProfilePath $script:BraveDefaultProfileFolder
     if (-not (Test-Path -LiteralPath $sourceDir -PathType Container)) {
-        Write-Log ((T 'The Default profile folder was not found; no critical files were copied: ' 'Default profil klasörü bulunamadı; kritik dosyalar kopyalanmadı: ') + $sourceDir) 'WARN'
+        Write-Log ((T 'The Default profile folder was not found; no critical files were copied: ' 'Default profil klasörü bulunamadı; mühim dosyalar kopyalanmadı: ') + $sourceDir) 'WARN'
         return $null
     }
 
@@ -1797,11 +1799,11 @@ function Copy-NightlyCriticalFiles {
         }
         $null = New-Item -ItemType Directory -Path $root -Force -ErrorAction Stop
     } catch {
-        Write-Log ((T 'The critical-file backup folder could not be prepared: ' 'Kritik dosya yedeği klasörü hazırlanamadı: ') + $_.Exception.Message) 'WARN'
+        Write-Log ((T 'The critical-file backup folder could not be prepared: ' 'Mühim dosya yedeği klasörü hazırlanamadı: ') + $_.Exception.Message) 'WARN'
         return $null
     }
 
-    Write-Log ((T 'Backing up critical profile files to: ' 'Kritik profil dosyaları yedekleniyor: ') + $root) 'STEP'
+    Write-Log ((T 'Backing up critical profile files to: ' 'Mühim profil dosyaları yedekleniyor: ') + $root) 'STEP'
     $manifest = @()
     foreach ($name in (Get-NightlyCriticalFileNames)) {
         $sourcePath = Join-Path $sourceDir $name
@@ -1831,11 +1833,11 @@ function Copy-NightlyCriticalFiles {
                 $copiedHash = (Get-FileHash -LiteralPath $entry.BackupPath -Algorithm SHA256 -ErrorAction Stop).Hash
                 if (-not [string]::Equals($copiedHash, $entry.Sha256, [StringComparison]::OrdinalIgnoreCase)) {
                     Remove-Item -LiteralPath $entry.BackupPath -Force -ErrorAction SilentlyContinue
-                    throw (New-Object System.IO.IOException (T 'The critical-file copy does not match the source SHA-256.' 'Kritik dosya kopyası kaynak SHA-256 değeriyle eşleşmiyor.'))
+                    throw (New-Object System.IO.IOException (T 'The critical-file copy does not match the source SHA-256.' 'Mühim dosya kopyası kaynak SHA-256 değeriyle eşleşmiyor.'))
                 }
             } catch {
                 $entry.Note = (T ("could not be copied or hashed: " + $_.Exception.Message) ("kopyalanamadı veya özeti alınamadı: " + $_.Exception.Message))
-                Write-Log ((T "Critical file '" 'Kritik dosya ''') + $name + (T "' could not be backed up: " "' yedeklenemedi: ") + $_.Exception.Message) 'WARN'
+                Write-Log ((T "Critical file '" 'Mühim dosya ''') + $name + (T "' could not be backed up: " "' yedeklenemedi: ") + $_.Exception.Message) 'WARN'
             }
         }
         $manifest += $entry
@@ -1843,7 +1845,7 @@ function Copy-NightlyCriticalFiles {
 
     $present = @($manifest | Where-Object { $_.ExistedBefore -and -not $_.Note }).Count
     $absent = @($manifest | Where-Object { -not $_.ExistedBefore }).Count
-    Write-Log ((T 'Critical profile files recorded with SHA-256: ' 'Kritik profil dosyaları SHA-256 ile kaydedildi: ') + $present + (T ' present, ' ' mevcut, ') + $absent + (T ' absent.' ' yok.')) 'OK'
+    Write-Log ((T 'Critical profile files recorded with SHA-256: ' 'Mühim profil dosyaları SHA-256 ile kaydedildi: ') + $present + (T ' present, ' ' mevcut, ') + $absent + (T ' absent.' ' yok.')) 'OK'
     return $manifest
 }
 
@@ -1871,7 +1873,7 @@ function Test-NightlyCriticalFilesUnchanged {
                     $detail.SizeAfter = [long]$info.Length
                     $detail.ModifiedAfter = $info.LastWriteTime
                 } catch { }
-                $problems += ((T "Critical file '" "Kritik dosya '") + $entry.Name + (T "' did not exist before installation but exists now." "' kurulumdan önce yoktu ama şimdi var."))
+                $problems += ((T "Critical file '" "Mühim dosya '") + $entry.Name + (T "' did not exist before installation but exists now." "' kurulumdan önce yoktu ama şimdi var."))
             }
             $details += $detail
             continue
@@ -1879,13 +1881,13 @@ function Test-NightlyCriticalFilesUnchanged {
         if ($entry.Note) {
             $detail.Status = 'unverified'
             $detail.Reason = [string]$entry.Note
-            $problems += ((T "Critical file '" "Kritik dosya '") + $entry.Name + (T "' " "' ") + $entry.Note)
+            $problems += ((T "Critical file '" "Mühim dosya '") + $entry.Name + (T "' " "' ") + $entry.Note)
             $details += $detail
             continue
         }
         if (-not (Test-Path -LiteralPath $entry.SourcePath -PathType Leaf)) {
             $detail.Status = 'missing'
-            $problems += ((T "Critical file '" "Kritik dosya '") + $entry.Name + (T "' existed before installation but is missing now." "' kurulumdan önce vardı ama şimdi yok."))
+            $problems += ((T "Critical file '" "Mühim dosya '") + $entry.Name + (T "' existed before installation but is missing now." "' kurulumdan önce vardı ama şimdi yok."))
             $details += $detail
             continue
         }
@@ -1905,7 +1907,7 @@ function Test-NightlyCriticalFilesUnchanged {
             }
             $detail.Status = 'unreadable'
             $detail.Reason = if ($failure -and $failure.Message) { [string]$failure.Message } else { [string]$failure }
-            $problems += ((T "Critical file '" "Kritik dosya '") + $entry.Name + (T "' could not be verified: " "' doğrulanamadı: ") + $detail.Reason)
+            $problems += ((T "Critical file '" "Mühim dosya '") + $entry.Name + (T "' could not be verified: " "' doğrulanamadı: ") + $detail.Reason)
             $details += $detail
             continue
         }
@@ -1913,7 +1915,7 @@ function Test-NightlyCriticalFilesUnchanged {
             $detail.Status = 'unchanged'
         } else {
             $detail.Status = 'changed'
-            $problems += ((T "Critical file '" "Kritik dosya '") + $entry.Name + (T "' changed during installation (SHA-256 mismatch)." "' kurulum sırasında değişti (SHA-256 uyuşmazlığı)."))
+            $problems += ((T "Critical file '" "Mühim dosya '") + $entry.Name + (T "' changed during installation (SHA-256 mismatch)." "' kurulum sırasında değişti (SHA-256 uyuşmazlığı)."))
         }
         $details += $detail
     }
@@ -1932,9 +1934,9 @@ function Remove-NightlyCriticalBackup {
     if (-not (Test-Path -LiteralPath $Root)) { return }
     try {
         Remove-Item -LiteralPath $Root -Recurse -Force -ErrorAction Stop
-        Write-Log ((T 'Critical profile files verified unchanged by SHA-256 after installation; the temporary copy was removed: ' 'Kritik profil dosyaları kurulumdan sonra SHA-256 ile değişmeden doğrulandı; geçici kopya kaldırıldı: ') + $Root) 'OK'
+        Write-Log ((T 'Critical profile files verified unchanged by SHA-256 after installation; the temporary copy was removed: ' 'Mühim profil dosyaları kurulumdan sonra SHA-256 ile değişmeden doğrulandı; geçici kopya kaldırıldı: ') + $Root) 'OK'
     } catch {
-        Write-Log ((T 'The verified critical-file backup could not be removed: ' 'Doğrulanmış kritik dosya yedeği kaldırılamadı: ') + $_.Exception.Message) 'WARN'
+        Write-Log ((T 'The verified critical-file backup could not be removed: ' 'Doğrulanmış mühim dosya yedeği kaldırılamadı: ') + $_.Exception.Message) 'WARN'
     }
 }
 
@@ -1962,7 +1964,7 @@ function Complete-NightlyPostInstallVerification {
     $entries = @($criticalCheck.Entries | Where-Object { $null -ne $_ })
     $provenCount = @($entries | Where-Object { $_.Status -eq 'unchanged' -or $_.Status -eq 'absent' }).Count
     $totalCount = $entries.Count
-    Write-Log (T ('Critical profile file summary ({0} of {1} proven unchanged):' -f $provenCount, $totalCount) ('Kritik profil dosyası özeti ({1} dosyadan {0} tanesi değişmedi olarak delillendirildi):' -f $provenCount, $totalCount)) 'STEP'
+    Write-Log (T ('Critical profile file summary ({0} of {1} proven unchanged):' -f $provenCount, $totalCount) ('Mühim profil dosyası özeti ({1} dosyadan {0} tanesi değişmedi olarak delillendirildi):' -f $provenCount, $totalCount)) 'STEP'
 
     foreach ($entry in $entries) {
         $beforeTime = if ($entry.ModifiedBefore) { ([datetime]$entry.ModifiedBefore).ToString($script:DisplayTimestampFormat) } else { '-' }
@@ -2051,7 +2053,7 @@ function Complete-NightlyPostInstallVerification {
             # The browser can still rewrite a critical file after this
             # point-in-time proof, so the copy stays as a safety net while it
             # runs; the next run clears it.
-            Write-Log (T 'Brave Nightly is running (the installer starts it); every recorded critical file still matched its SHA-256, size and timestamp. The temporary copy was kept while the browser runs.' 'Brave Nightly çalışıyor (yükleyici başlattı); kaydedilen her kritik dosya SHA-256, boyut ve zaman damgasıyla hâlâ eşleşiyor. Tarayıcı çalıştığı için geçici kopya tutuldu.') 'INFO'
+            Write-Log (T 'Brave Nightly is running (the installer starts it); every recorded critical file still matched its SHA-256, size and timestamp. The temporary copy was kept while the browser runs.' 'Brave Nightly çalışıyor (yükleyici başlattı); kaydedilen her mühim dosya SHA-256, boyut ve zaman damgasıyla hâlâ eşleşiyor. Tarayıcı çalıştığı için geçici kopya tutuldu.') 'INFO'
             return
         }
         Remove-NightlyCriticalBackup -Root (Get-NightlyCriticalBackupRoot)
@@ -2061,7 +2063,7 @@ function Complete-NightlyPostInstallVerification {
     if ($browserRunning) {
         Write-Log (T 'Brave Nightly is running after the install, which the installer starts by itself. A difference above may come from the installer or from the browser it started; the timestamps help tell them apart.' 'Kurulumdan sonra Brave Nightly çalışıyor; yükleyici tarayıcıyı kendisi başlatır. Yukarıdaki bir fark yükleyiciden de onun başlattığı tarayıcıdan da gelmiş olabilir; zaman damgaları ikisini ayırmaya yardımcı olur.') 'WARN'
     }
-    Write-Log ((T 'The critical profile files could not be proven unchanged; the temporary backup was kept for manual comparison at: ' 'Kritik profil dosyalarının değişmediği delillendirilemedi; geçici yedek elle karşılaştırma için şu konumda tutuldu: ') + (Get-NightlyCriticalBackupRoot)) 'WARN'
+    Write-Log ((T 'The critical profile files could not be proven unchanged; the temporary backup was kept for manual comparison at: ' 'Mühim profil dosyalarının değişmediği delillendirilemedi; geçici yedek elle karşılaştırma için şu konumda tutuldu: ') + (Get-NightlyCriticalBackupRoot)) 'WARN'
 }
 
 function Resolve-BraveNightlyInstallation {
@@ -2218,7 +2220,7 @@ function Wait-NightlyProcessesExit {
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     while ((Get-Date) -lt $deadline) {
         if (-not (Test-BraveNightlyRunning -ExePath $ExePath)) { return $true }
-        Start-Sleep -Milliseconds 500
+        Start-Sleep -Milliseconds $script:BrowserProcessPollMilliseconds
     }
     return (-not (Test-BraveNightlyRunning -ExePath $ExePath))
 }
@@ -2367,7 +2369,7 @@ function Get-NightlyBrowserRootIds {
 function Stop-BraveNightlyProcesses {
     param(
         [string]$ExePath,
-        [int]$GracefulTimeoutSeconds = 15,
+        [int]$GracefulTimeoutSeconds = $script:BrowserGracefulCloseSeconds,
         [int]$ForceTimeoutSeconds = 10
     )
 
@@ -2412,7 +2414,7 @@ function Stop-BraveNightlyProcesses {
                 return [pscustomobject]@{ Stopped = $true; AlreadyStopped = $false; Forced = $false }
             }
             if ((Get-Date) -ge $deadline) { break }
-            Start-Sleep -Milliseconds 500
+            Start-Sleep -Milliseconds $script:BrowserProcessPollMilliseconds
         } while ($true)
     } else {
         $remaining = @()
@@ -2454,7 +2456,7 @@ function Stop-BraveNightlyProcesses {
             return [pscustomobject]@{ Stopped = $true; AlreadyStopped = $false; Forced = $true }
         }
         if ((Get-Date) -ge $forceDeadline) { break }
-        Start-Sleep -Milliseconds 500
+        Start-Sleep -Milliseconds $script:BrowserProcessPollMilliseconds
     } while ($true)
 
     return [pscustomobject]@{ Stopped = $false; AlreadyStopped = $false; Forced = $true }
@@ -2700,7 +2702,7 @@ function Read-NightlyAutoModeConsent {
 
     Write-Log (T `
         'Auto mode answers every later question from this tool in this run with its default (Enter = Yes), including installing the update and closing Brave Nightly. In Auto mode the full profile backup is skipped and only the critical profile files are saved. Auto mode cannot answer a Windows administrator (UAC) prompt: if the installer shows one during installation, you must approve it yourself.' `
-        'Otomatik kip bu aracın bu çalışmadaki sonraki tüm sorularını varsayılan cevabıyla (Enter = Evet) cevaplar; güncellemeyi kurma ve Brave Nightly uygulamasını kapatma dahil. Otomatik kipte tam profil yedeği atlanır ve yalnızca kritik profil dosyaları kaydedilir. Otomatik kip bir Windows yönetici (UAC) istemini cevaplayamaz: kurulum programı kurulum sırasında bir tane gösterirse onayı kendiniz vermelisiniz.') 'STEP'
+        'Otomatik kip bu aracın bu çalışmadaki sonraki tüm sorularını varsayılan cevabıyla (Enter = Evet) cevaplar; güncellemeyi kurma ve Brave Nightly uygulamasını kapatma dahil. Otomatik kipte tam profil yedeği atlanır ve yalnızca mühim profil dosyaları kaydedilir. Otomatik kip bir Windows yönetici (UAC) istemini cevaplayamaz: kurulum programı kurulum sırasında bir tane gösterirse onayı kendiniz vermelisiniz.') 'STEP'
     $enabled = Read-NightlyYesNo -Prompt (T `
         'Enable Auto mode for this run? [Y/N] (Enter=Yes, Backspace=No)' `
         'Bu çalışma için Otomatik kip etkinleştirilsin mi? [E/H] (Enter=Evet, Backspace=Hayır)')
@@ -2719,7 +2721,7 @@ function Read-NightlyBackupConsent {
     Write-Host ''
     Write-Log (T 'A dated copy of your user profile can be saved before installation.' 'Kurulumdan önce kullanıcı profilinizin tarihli bir kopyası kaydedilebilir.') 'STEP'
     if ($script:NightlyAutoMode) {
-        Write-Log (T 'Auto mode skips the full profile backup; the critical profile files are still saved.' 'Otomatik kip tam profil yedeğini atlar; kritik profil dosyaları yine de kaydedilir.') 'INFO'
+        Write-Log (T 'Auto mode skips the full profile backup; the critical profile files are still saved.' 'Otomatik kip tam profil yedeğini atlar; mühim profil dosyaları yine de kaydedilir.') 'INFO'
         return $false
     }
     # A full backup reads every profile file in a short time. Behavior-
@@ -3113,7 +3115,7 @@ function Invoke-BraveInternalNightlyUpdate {
             $result = Install-NightlyPackage -InstallerPath $installerPath -Installed $installed -TargetVersion $available
             Write-Log ((T 'Update completed: ' 'Güncelleme tamamlandı: ') + $result.Installed.Version) 'OK'
             Write-Log (T 'Omaha records were not modified.' 'Omaha kayıtları değiştirilmedi.') 'INFO'
-            Write-Log (T 'Checking post-install browser state and critical profile files.' 'Kurulum sonrası tarayıcı durumu ve kritik profil dosyaları denetleniyor.') 'STEP'
+            Write-Log (T 'Checking post-install browser state and critical profile files.' 'Kurulum sonrası tarayıcı durumu ve mühim profil dosyaları denetleniyor.') 'STEP'
             # A browser that the installer started leaves the profile files open,
             # so the check reports what it can prove instead of cancelling a
             # successful update; see Complete-NightlyPostInstallVerification.

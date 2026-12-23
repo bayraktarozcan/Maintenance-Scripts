@@ -237,6 +237,6 @@ bir günlük — örneğin `Omaha kayıtları değiştirilmedi.` satırından he
 ve son bölüm olmadan — betik bitmeden konsolun veya süreç ağacının dışarıdan
 sonlandırıldığını gösterir; betik hatasının delili değildir. Betik Omaha
 satırından hemen sonra ve tarayıcı durumunu beklemeden önce
-`Kurulum sonrası tarayıcı durumu ve kritik profil dosyaları denetleniyor.`
+`Kurulum sonrası tarayıcı durumu ve mühim profil dosyaları denetleniyor.`
 işaretini günlüğe yazar; böylece son tamamlanan adım görünür olur.
 Güncelleyiciyi yeniden çalıştırıp yeni günlüğü inceleyin.

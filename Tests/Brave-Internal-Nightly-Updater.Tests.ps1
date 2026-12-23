@@ -1304,6 +1304,16 @@ Describe 'Brave-Internal-Nightly-Updater process termination' {
         Get-NightlyProcessId -Process $null | Should -Be 0
     }
 
+    It 'Keeps the orderly close brief before forcing' {
+        # A browser that ignores the window close is terminated after a short
+        # wait instead of holding the update for 15 seconds; the orderly close
+        # stays first so the profile is not torn mid-write.
+        $script:BrowserGracefulCloseSeconds | Should -Be 3
+        $script:BrowserProcessPollMilliseconds | Should -Be 200
+        $script:Text | Should -Match '\[int\]\$GracefulTimeoutSeconds = \$script:BrowserGracefulCloseSeconds'
+        $script:Text | Should -Match 'Start-Sleep -Milliseconds \$script:BrowserProcessPollMilliseconds'
+    }
+
     It 'Does nothing when no Nightly process is running' {
         Mock Get-BraveNightlyProcesses { return @() }
         Mock Stop-Process { param([int[]]$Id, [switch]$Force) throw 'Stop-Process must not be called' }
@@ -1778,7 +1788,7 @@ Describe 'Brave-Internal-Nightly-Updater safety contracts' {
         $verifyIndex = $script:Text.IndexOf('Complete-NightlyPostInstallVerification -ExePath $installed.ExePath', $installIndex)
         $markerIndex | Should -BeGreaterThan $installIndex
         $verifyIndex | Should -BeGreaterThan $markerIndex
-        $script:Text | Should -Match 'Kurulum sonrası tarayıcı durumu ve kritik profil dosyaları denetleniyor\.'
+        $script:Text | Should -Match 'Kurulum sonrası tarayıcı durumu ve mühim profil dosyaları denetleniyor\.'
     }
 }
 

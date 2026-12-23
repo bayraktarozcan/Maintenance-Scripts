@@ -622,7 +622,7 @@ başlar.
    yazar). Otomatik kip, koşudaki sonraki tüm onay istemlerini varsayılanıyla
    (Enter = Evet: kurulum, Nightly'yi kapatma ve yedeksiz devam etme) cevaplar ve
    her otomatik kabulü günlüğe yazar; tek istisna tam profil yedeğidir ve
-   Otomatik kipte her zaman atlanır, böylece yalnızca kritik profil dosyaları
+   Otomatik kipte her zaman atlanır, böylece yalnızca mühim profil dosyaları
    kaydedilir. Reddetme sonraki her istemi ayrı tutar; kalıcı teklifin
    reddedilmesi o koşu için koşu başına soruyu da atlar. Otomatik kip bir Windows
    yönetici (UAC) istemini cevaplayamaz; kurulum programı kurulum sırasında bir
@@ -668,7 +668,7 @@ başlar.
    kanalları hedef alınmaz; hayır denirse hiçbir sürece dokunulmadan `2` ile
    iptal edilir. Her iki yedek de yalnızca bu onay ve sonlandırmadan sonra
    alınır; çünkü açık tarayıcının tuttuğu dosyalar eksiksiz yedeklenemez.
-   Kapatma sonrası araç, profil yedeği ve kritik dosya doğrulaması önce
+   Kapatma sonrası araç, profil yedeği ve mühim dosya doğrulaması önce
    tüm Nightly süreçlerinin çıkmasını bekler (sınırlı bekleme); hâlâ
    çalışan bir süreç koşuyu iptal eder.
    Profil varsa tam yedek
@@ -693,7 +693,7 @@ başlar.
    atlandı olarak listelenir; böylece yabancı veri yedeğe kopyalanmaz ve bir
    bağ döngüsü yürüyüşü sürükleyip götüremez. Koşuldan sonra çalışma eksiksiz
    doğrulanmış bir tam yedekle tamamlandığında araç bu yeni tam yedeğin
-   kalıcı olarak silinebileceğini sorar. Bu onaydan bağımsız olarak altı kritik profil dosyası (`Bookmarks`,
+   kalıcı olarak silinebileceğini sorar. Bu onaydan bağımsız olarak altı mühim profil dosyası (`Bookmarks`,
    `Bookmarks.bak`, `Favicons`, `Favicons-journal`, `Preferences`,
    `Secure Preferences`), `User Data\Default` altından
    `%LOCALAPPDATA%\BraveInternalNightlyUpdater\Temp-Backup` klasörüne
@@ -713,7 +713,7 @@ başlar.
     yükleyicisi işini bitirince tarayıcıyı kendisi başlatır; bu yüzden
     çalışan bir Nightly burada beklenen durumdur ve asla başarısız bir
     güncelleme sayılmaz: araç çıkmak üzere olan bir Nightly süreci için kısa
-    süre bekler, ardından tarayıcı çalışsa bile altı kritik profil dosyasını
+    süre bekler, ardından tarayıcı çalışsa bile altı mühim profil dosyasını
     kaydedilen SHA-256, boyut, zaman damgası ve varlık bilgisiyle
     karşılaştırır (dosyalar paylaşımlı kipte okunur ve özet her dosyayı
     değişmedi, değişti, yok, belirdi veya okunamadı olarak adlandırır; konsolda
@@ -752,7 +752,7 @@ onayının reddi veya tarayıcının kapatılamaması, `3` ağ/sürüm, `4` GitH
 sürümü, `5` bütünlük veya imza, `6` kurulum başlatma, `7` kurulum sonrası,
 `8` Nightly eksik veya belirsiz, `9` geri alma engellendi.
 
-Araç yalnızca kendi günlük, önbellek, geçici kritik dosya ve (onay verilirse)
+Araç yalnızca kendi günlük, önbellek, geçici mühim dosya ve (onay verilirse)
 tam yedek klasörlerine yazar. Kayıt defterini, Omaha güncelleme kayıtlarını
 veya hosts dosyasını değiştirmez, tarayıcı profiline yazmaz ve tarayıcıyı
 yalnızca geçerli koşu için açık onay alarak kapatır (her istemde ayrı ayrı ya
