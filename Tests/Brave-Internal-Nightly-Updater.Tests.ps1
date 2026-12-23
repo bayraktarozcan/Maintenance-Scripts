@@ -181,8 +181,8 @@ Describe 'Brave-Internal-Nightly-Updater static hygiene' {
         $stopIndexInside | Should -BeLessThan $helperEnd
 
         $script:Text | Should -Not -Match '(?i)taskkill'
-        # No window-close request: the approved close terminates the process.
-        $script:Text | Should -Not -Match 'CloseMainWindow'
+        # The approved close asks the window first, then terminates at once.
+        $script:Text | Should -Match 'CloseMainWindow'
     }
 
     It 'Terminates the main Nightly process in one batch, root first' {
@@ -1305,13 +1305,37 @@ Describe 'Brave-Internal-Nightly-Updater process termination' {
         Get-NightlyProcessId -Process $null | Should -Be 0
     }
 
-    It 'Terminates without a window-close request or a grace wait' {
-        # The user consented to closing it, so the browser is killed directly;
-        # the bounded check afterwards only proves the processes are gone.
+    It 'Requests the window close but never waits for it' {
+        # The request goes out like the X button, then termination follows at
+        # once; no deadline or sleep may sit between the two.
         $script:BrowserProcessPollMilliseconds | Should -Be 200
+        $script:Text | Should -Match 'CloseMainWindow'
         $script:Text | Should -Not -Match 'GracefulTimeoutSeconds'
-        $script:Text | Should -Not -Match 'CloseMainWindow'
-        $script:Text | Should -Match 'Start-Sleep -Milliseconds \$script:BrowserProcessPollMilliseconds'
+        $closeAt = $script:Text.IndexOf('CloseMainWindow')
+        $stopAt = $script:Text.IndexOf('Stop-Process', $closeAt)
+        $closeAt | Should -BeGreaterThan 0
+        $stopAt | Should -BeGreaterThan $closeAt
+        $script:Text.Substring($closeAt, $stopAt - $closeAt) | Should -Not -Match 'Start-Sleep'
+    }
+
+    It 'Asks the window to close, then terminates at once without waiting' {
+        $script:CloseCalled = $false
+        $script:Process = [pscustomobject]@{ Id = 4321 }
+        $script:Process | Add-Member -MemberType ScriptMethod -Name CloseMainWindow -Value {
+            $script:CloseCalled = $true
+            return $true
+        }
+        # The window accepts the close request but the process stays alive: the
+        # updater must terminate it immediately instead of waiting for it.
+        Mock Get-BraveNightlyProcesses { return @($script:Target) }
+        Mock Get-Process { return $script:Process }
+        Mock Stop-Process { param([int[]]$Id, [switch]$Force) }
+
+        $result = Stop-BraveNightlyProcesses -ExePath $script:Target.ExecutablePath -ForceTimeoutSeconds 0
+
+        $script:CloseCalled | Should -BeTrue
+        Should -Invoke Stop-Process -Times 1 -Exactly
+        $result.Stopped | Should -BeFalse
     }
 
     It 'Does nothing when no Nightly process is running' {
