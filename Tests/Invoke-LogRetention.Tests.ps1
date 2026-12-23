@@ -254,3 +254,58 @@ Describe 'Invoke-LogRetention index' {
         @($lines | Where-Object { $_ -match [regex]::Escape($missing) }).Count | Should -Be 1
     }
 }
+
+Describe 'Invoke-LogRetention timestamp' {
+    BeforeAll {
+        $tokens = $null
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:Tool, [ref]$tokens, [ref]$errors)
+        $errors | Should -BeNullOrEmpty
+        $definition = $ast.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-LogTimestamp'
+        }, $true)
+        if (-not $definition) { throw 'Get-LogTimestamp not found' }
+        . ([scriptblock]::Create($definition.Extent.Text))
+        foreach ($statement in $ast.EndBlock.Statements) {
+            if ($statement -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                $statement.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                $statement.Left.VariablePath.UserPath -like 'script:*') {
+                Invoke-Expression $statement.Extent.Text
+            }
+        }
+    }
+
+    It 'Prefers the trailing stamp over the file time' {
+        $file = Join-Path $TestDrive 'Demo_20200101_120000.txt'
+        [IO.File]::WriteAllText($file, 'x')
+        (Get-Item -LiteralPath $file).LastWriteTime = (Get-Date)
+        $now = [datetime]::new(2026, 12, 22, 12, 0, 0)
+        Get-LogTimestamp -File (Get-Item -LiteralPath $file) -Now $now | Should -Be ([datetime]::new(2020, 1, 1, 12, 0, 0))
+    }
+
+    It 'Falls back to the file time without a stamp' {
+        $file = Join-Path $TestDrive 'NoStamp.txt'
+        [IO.File]::WriteAllText($file, 'x')
+        $past = (Get-Date).AddDays(-5)
+        (Get-Item -LiteralPath $file).LastWriteTime = $past
+        $result = Get-LogTimestamp -File (Get-Item -LiteralPath $file) -Now (Get-Date)
+        [math]::Abs(($result - $past).TotalSeconds) | Should -BeLessThan 2
+    }
+
+    It 'Reads a future file time as now' {
+        $file = Join-Path $TestDrive 'Future.txt'
+        [IO.File]::WriteAllText($file, 'x')
+        (Get-Item -LiteralPath $file).LastWriteTime = (Get-Date).AddDays(30)
+        $now = Get-Date
+        Get-LogTimestamp -File (Get-Item -LiteralPath $file) -Now $now | Should -Be $now
+    }
+
+    It 'Reads a future stamp as now' {
+        $future = (Get-Date).AddDays(30)
+        $file = Join-Path $TestDrive ('Demo_' + $future.ToString('yyyyMMdd_HHmmss') + '.txt')
+        [IO.File]::WriteAllText($file, 'x')
+        $now = Get-Date
+        Get-LogTimestamp -File (Get-Item -LiteralPath $file) -Now $now | Should -Be $now
+    }
+}

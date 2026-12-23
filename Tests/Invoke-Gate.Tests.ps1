@@ -123,6 +123,14 @@ Describe 'Invoke-Gate' {
         }
     }
 
+    It 'Runs only tracked test files in the Pester step' {
+        # A local, untracked suite must not change what the gate verifies
+        # compared with a clean CI checkout.
+        $gateText = [System.IO.File]::ReadAllText($script:GatePath)
+        $gateText | Should -Match "git -C \`$script:Root ls-files 'Tests/\*\.Tests\.ps1'"
+        $gateText | Should -Not -Match "Invoke-Pester -Path \(Join-Path \`$script:Root 'Tests'\)"
+    }
+
     It 'Runs the Pester step with the highest installed module version' {
         $gateText = [System.IO.File]::ReadAllText($script:GatePath)
         $selectionIndex = $gateText.IndexOf('Get-Module -ListAvailable -Name Pester | Sort-Object Version -Descending | Select-Object -First 1')

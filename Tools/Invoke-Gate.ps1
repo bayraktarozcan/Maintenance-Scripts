@@ -100,7 +100,13 @@ Invoke-GateStep 'Pester' {
     $module = Get-Module -ListAvailable -Name Pester | Sort-Object Version -Descending | Select-Object -First 1
     if (-not $module) { throw "Pester is not installed" }
     Import-Module $module.Path -Force
-    $result = Invoke-Pester -Path (Join-Path $script:Root 'Tests') -Output Detailed -PassThru
+    # Only tracked suites: a local, untracked test file must not change what the
+    # gate verifies compared with CI.
+    $relativeTests = @(& git -C $script:Root ls-files 'Tests/*.Tests.ps1')
+    if ($LASTEXITCODE -ne 0) { throw "git ls-files failed" }
+    if ($relativeTests.Count -eq 0) { throw "no tracked test files" }
+    $testPaths = @($relativeTests | ForEach-Object { Join-Path $script:Root $_ })
+    $result = Invoke-Pester -Path $testPaths -Output Detailed -PassThru
     if ($result.FailedCount -gt 0) { throw ($result.FailedCount.ToString() + " failing tests") }
 }
 
