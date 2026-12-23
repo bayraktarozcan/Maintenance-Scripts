@@ -181,7 +181,8 @@ Describe 'Brave-Internal-Nightly-Updater static hygiene' {
         $stopIndexInside | Should -BeLessThan $helperEnd
 
         $script:Text | Should -Not -Match '(?i)taskkill'
-        $script:Text | Should -Match 'CloseMainWindow'
+        # No window-close request: the approved close terminates the process.
+        $script:Text | Should -Not -Match 'CloseMainWindow'
     }
 
     It 'Terminates the main Nightly process in one batch, root first' {
@@ -197,11 +198,11 @@ Describe 'Brave-Internal-Nightly-Updater static hygiene' {
         $script:Text | Should -Match 'ParentProcessId'
         $script:Text | Should -Match 'function Get-NightlyBrowserRootIds'
         $script:Text | Should -Match 'function Test-NightlyCrashpadProcess'
-        $script:Text | Should -Match 'terminating the main browser process'
+        $script:Text | Should -Match 'Terminating the main Brave Nightly browser process'
     }
 
     It 'Keeps the close helper call out of the consent result check line' {
-        # A merged line binds the leading 'if' token to -GracefulTimeoutSeconds.
+        # The call stays on its own line so its result is checked separately.
         $script:Text | Should -Match '(?m)^\s*\$closeResult = Stop-BraveNightlyProcesses -ExePath \$installed\.ExePath\s*$'
         $script:Text | Should -Not -Match 'Stop-BraveNightlyProcesses -ExePath \$installed\.ExePath[^\r\n]+if\s*\('
     }
@@ -1304,13 +1305,12 @@ Describe 'Brave-Internal-Nightly-Updater process termination' {
         Get-NightlyProcessId -Process $null | Should -Be 0
     }
 
-    It 'Keeps the orderly close brief before forcing' {
-        # A browser that ignores the window close is terminated after a short
-        # wait instead of holding the update for 15 seconds; the orderly close
-        # stays first so the profile is not torn mid-write.
-        $script:BrowserGracefulCloseSeconds | Should -Be 3
+    It 'Terminates without a window-close request or a grace wait' {
+        # The user consented to closing it, so the browser is killed directly;
+        # the bounded check afterwards only proves the processes are gone.
         $script:BrowserProcessPollMilliseconds | Should -Be 200
-        $script:Text | Should -Match '\[int\]\$GracefulTimeoutSeconds = \$script:BrowserGracefulCloseSeconds'
+        $script:Text | Should -Not -Match 'GracefulTimeoutSeconds'
+        $script:Text | Should -Not -Match 'CloseMainWindow'
         $script:Text | Should -Match 'Start-Sleep -Milliseconds \$script:BrowserProcessPollMilliseconds'
     }
 
@@ -1324,40 +1324,17 @@ Describe 'Brave-Internal-Nightly-Updater process termination' {
         Should -Invoke Stop-Process -Times 0 -Exactly
     }
 
-    It 'Closes the main window gracefully before forcing anything' {
-        $script:CloseCalled = $false
-        $script:Process = [pscustomobject]@{ Id = 4321 }
-        $script:Process | Add-Member -MemberType ScriptMethod -Name CloseMainWindow -Value {
-            $script:CloseCalled = $true
-            return $true
-        }
-        Mock Get-BraveNightlyProcesses { return @($script:Target) }
-        Mock Get-Process {
-            if (-not $script:CloseCalled) { return $script:Process }
-            return $null
-        }
-        Mock Stop-Process { param([int[]]$Id, [switch]$Force) throw 'Stop-Process must not be called on a graceful close' }
-
-        $result = Stop-BraveNightlyProcesses -ExePath $script:Target.ExecutablePath
-        $result.Stopped | Should -BeTrue
-        $result.Forced | Should -BeFalse
-        $script:CloseCalled | Should -BeTrue
-        Should -Invoke Stop-Process -Times 0 -Exactly
-    }
-
-    It 'Forces only after the grace period when the window close is not honoured' {
+    It 'Terminates the root process in one batch right away' {
         $script:ListingCalls = 0
-        $script:Process = [pscustomobject]@{ Id = 4321 }
-        $script:Process | Add-Member -MemberType ScriptMethod -Name CloseMainWindow -Value { return $false }
         Mock Get-BraveNightlyProcesses {
             $script:ListingCalls++
             if ($script:ListingCalls -eq 1) { return @($script:Target) }
             return @()
         }
-        Mock Get-Process { return $script:Process }
+        Mock Get-Process { return $script:Target }
         Mock Stop-Process { param([int[]]$Id, [switch]$Force) $script:StoppedIds = @($Id) }
 
-        $result = Stop-BraveNightlyProcesses -ExePath $script:Target.ExecutablePath -GracefulTimeoutSeconds 0 -ForceTimeoutSeconds 0
+        $result = Stop-BraveNightlyProcesses -ExePath $script:Target.ExecutablePath -ForceTimeoutSeconds 0
         $result.Stopped | Should -BeTrue
         $result.Forced | Should -BeTrue
         ($script:StoppedIds -join ',') | Should -Be '4321'
@@ -1390,7 +1367,6 @@ Describe 'Brave-Internal-Nightly-Updater process termination' {
             CommandLine    = '"C:\BraveNightly\Application\brave.exe" --type=renderer'
         }
         $script:Process = [pscustomobject]@{ Id = 5000 }
-        $script:Process | Add-Member -MemberType ScriptMethod -Name CloseMainWindow -Value { return $false }
         $script:ListingCalls = 0
         Mock Get-BraveNightlyProcesses {
             $script:ListingCalls++
@@ -1401,7 +1377,7 @@ Describe 'Brave-Internal-Nightly-Updater process termination' {
         $script:BatchIds = @()
         Mock Stop-Process { param([int[]]$Id, [switch]$Force) $script:BatchIds = @($Id) }
 
-        $result = Stop-BraveNightlyProcesses -ExePath $script:Target.ExecutablePath -GracefulTimeoutSeconds 0 -ForceTimeoutSeconds 5
+        $result = Stop-BraveNightlyProcesses -ExePath $script:Target.ExecutablePath -ForceTimeoutSeconds 5
 
         $result.Stopped | Should -BeTrue
         $result.Forced | Should -BeTrue
@@ -1464,13 +1440,7 @@ Describe 'Brave-Internal-Nightly-Updater process termination' {
             ExecutablePath = $script:Target.ExecutablePath
             Name = 'brave.exe'; CommandLine = '"C:\BraveNightly\Application\brave.exe" --type=crashpad-handler "--database=C:\Users\Test\AppData\Local\BraveNightly\Crashpad"'
         }
-        $script:RootClosed = $false
         $script:CrashStopped = $false
-        $script:RootProcess = [pscustomobject]@{ Id = 7000 }
-        $script:RootProcess | Add-Member -MemberType ScriptMethod -Name CloseMainWindow -Value {
-            $script:RootClosed = $true
-            return $true
-        }
         $script:ListingCalls = 0
         Mock Get-BraveNightlyProcesses {
             $script:ListingCalls++
@@ -1481,14 +1451,8 @@ Describe 'Brave-Internal-Nightly-Updater process termination' {
             param([int[]]$Id)
             $processId = 0
             if (@($Id).Count -gt 0) { $processId = [int]@($Id)[0] }
-            if ($processId -eq 7000) {
-                if ($script:RootClosed) { return $null }
-                return $script:RootProcess
-            }
-            if ($processId -eq 7001) {
-                if ($script:CrashStopped) { return $null }
-                return [pscustomobject]@{ Id = 7001 }
-            }
+            # The root has already exited; only the crashpad helper is live.
+            if ($processId -eq 7001 -and -not $script:CrashStopped) { return [pscustomobject]@{ Id = 7001 } }
             return $null
         }
         $script:BatchIds = @()
@@ -1498,7 +1462,7 @@ Describe 'Brave-Internal-Nightly-Updater process termination' {
             if ($script:BatchIds -contains 7001) { $script:CrashStopped = $true }
         }
 
-        $result = Stop-BraveNightlyProcesses -ExePath $script:Target.ExecutablePath -GracefulTimeoutSeconds 5 -ForceTimeoutSeconds 0
+        $result = Stop-BraveNightlyProcesses -ExePath $script:Target.ExecutablePath -ForceTimeoutSeconds 0
 
         $result.Stopped | Should -BeTrue
         $result.Forced | Should -BeTrue
@@ -1533,7 +1497,7 @@ Describe 'Brave-Internal-Nightly-Updater process termination' {
         $script:BatchIds = @()
         Mock Stop-Process { param([int[]]$Id, [switch]$Force) $script:BatchIds = @($Id) }
 
-        $result = Stop-BraveNightlyProcesses -ExePath $script:Target.ExecutablePath -GracefulTimeoutSeconds 0 -ForceTimeoutSeconds 0
+        $result = Stop-BraveNightlyProcesses -ExePath $script:Target.ExecutablePath -ForceTimeoutSeconds 0
 
         $result.Stopped | Should -BeTrue
         $result.Forced | Should -BeTrue
@@ -1543,12 +1507,11 @@ Describe 'Brave-Internal-Nightly-Updater process termination' {
 
     It 'Reports a surviving process instead of claiming success' {
         $script:Process = [pscustomobject]@{ Id = 4321 }
-        $script:Process | Add-Member -MemberType ScriptMethod -Name CloseMainWindow -Value { return $false }
         Mock Get-BraveNightlyProcesses { return @($script:Target) }
         Mock Get-Process { return $script:Process }
         Mock Stop-Process { param([int[]]$Id, [switch]$Force) }
 
-        $result = Stop-BraveNightlyProcesses -ExePath $script:Target.ExecutablePath -GracefulTimeoutSeconds 0 -ForceTimeoutSeconds 0
+        $result = Stop-BraveNightlyProcesses -ExePath $script:Target.ExecutablePath -ForceTimeoutSeconds 0
 
         $result.Stopped | Should -BeFalse
         $result.Forced | Should -BeTrue
