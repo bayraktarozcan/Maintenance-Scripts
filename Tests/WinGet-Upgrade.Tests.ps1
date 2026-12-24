@@ -152,15 +152,20 @@ Describe 'WinGet-Upgrade static hygiene' {
         $script:Text | Should -Match '>>"%LOG%" echo %MSG_CHECK%'
     }
 
-    It 'Reports the real upgrade result instead of claiming a download with no updates' {
+    It 'Classifies the upgrade result from captured output evidence' {
         $script:Text | Should -Not -Match 'Downloading: available winget packages'
-        $script:Text | Should -Match 'set "WUG_RESULT=Updates applied"'
+        $script:Text | Should -Match ([regex]::Escape('set "WUG_RESULT=No updates applied"'))
+        $script:Text | Should -Match ([regex]::Escape('findstr /i /c:"Successfully installed" "%OUT%"'))
+        $script:Text | Should -Match ([regex]::Escape('if not errorlevel 1 set "WUG_RESULT=Updates applied"'))
+        $script:Text | Should -Match ([regex]::Escape('if "%WUG_RESULT%"=="No updates applied" set "EXITCODE=1"'))
+        $script:Text | Should -Match ([regex]::Escape('if "%S2_RC%"=="0" if exist "%OUT%" ('))
+        $script:Text | Should -Match ([regex]::Escape('if "%WUG_RESULT%"=="No updates available" if "%S1_RC%"=="0" set "EXITCODE=0"'))
         $script:Text | Should -Match 'if not errorlevel 1 set "WUG_RESULT=No updates available"'
         foreach ($pattern in @('No installed package found', 'No available upgrade', 'No applicable update', 'No new version available')) {
             $script:Text | Should -Match ([regex]::Escape('/c:"' + $pattern + '"'))
         }
-        $script:Text | Should -Match ([regex]::Escape('set "WUG_DISPLAY=%WUG_RESULT%"'))
-        $script:Text | Should -Match ([regex]::Escape('if /i "%PROJLANG%"=="TR" if "%WUG_RESULT%"=="Updates applied" set "WUG_DISPLAY=%MSG_RESULT_UPDATED%"'))
+        $script:Text | Should -Match ([regex]::Escape('set "MSG_RESULT_NOAPPLY=No updates applied"'))
+        $script:Text | Should -Match ([regex]::Escape('if /i "%PROJLANG%"=="TR" if "%WUG_RESULT%"=="No updates applied" set "WUG_DISPLAY=%MSG_RESULT_NOAPPLY%"'))
         $result = $script:Text.IndexOf('echo %WUG_DISPLAY%')
         $result | Should -BeGreaterThan $script:Text.LastIndexOf('type "%OUT%" >> "%LOG%" 2>&1')
         $script:Text | Should -Match '>>"%LOG%" echo %WUG_DISPLAY%'

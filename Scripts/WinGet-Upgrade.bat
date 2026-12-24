@@ -62,6 +62,8 @@ set "MSG_RESULT_INCOMPLETE=winget upgrade did not complete"
 if /i "%PROJLANG%"=="TR" set "MSG_RESULT_INCOMPLETE=winget upgrade tamamlanmadı"
 set "MSG_RESULT_NONE=No updates available"
 if /i "%PROJLANG%"=="TR" set "MSG_RESULT_NONE=Kullanılabilir güncelleme yok"
+set "MSG_RESULT_NOAPPLY=No updates applied"
+if /i "%PROJLANG%"=="TR" set "MSG_RESULT_NOAPPLY=Hiçbir güncelleme uygulanmadı"
 set "MSG_PIN_FAILED=iCUE pin did not complete; winget upgrade skipped"
 if /i "%PROJLANG%"=="TR" set "MSG_PIN_FAILED=iCUE sabitlemesi tamamlanmadı; winget yükseltmesi atlandı"
 set "MSG_HELPER_MISSING=Required helper not found:"
@@ -132,12 +134,18 @@ del "%OUT%" >nul 2>&1
 set "S2_RC=%ERRORLEVEL%"
 if not "%S2_RC%"=="0" set "EXITCODE=1"
 if exist "%OUT%" type "%OUT%" >> "%LOG%" 2>&1
-set "WUG_RESULT=Updates applied"
+set "WUG_RESULT=No updates applied"
 if not "%S2_RC%"=="0" set "WUG_RESULT=winget upgrade did not complete"
 if exist "%OUT%" (
     findstr /i /c:"No installed package found" /c:"No available upgrade" /c:"No applicable update" /c:"No new version available" "%OUT%" >nul 2>&1
     if not errorlevel 1 set "WUG_RESULT=No updates available"
 )
+if "%S2_RC%"=="0" if exist "%OUT%" (
+    findstr /i /c:"Successfully installed" "%OUT%" >nul 2>&1
+    if not errorlevel 1 set "WUG_RESULT=Updates applied"
+)
+if "%WUG_RESULT%"=="No updates applied" set "EXITCODE=1"
+if "%WUG_RESULT%"=="No updates available" if "%S1_RC%"=="0" set "EXITCODE=0"
 goto :ShowResult
 :PinFailed
 set "WUG_RESULT=iCUE pin did not complete; winget upgrade skipped"
@@ -146,6 +154,7 @@ set "WUG_DISPLAY=%WUG_RESULT%"
 if /i "%PROJLANG%"=="TR" if "%WUG_RESULT%"=="Updates applied" set "WUG_DISPLAY=%MSG_RESULT_UPDATED%"
 if /i "%PROJLANG%"=="TR" if "%WUG_RESULT%"=="winget upgrade did not complete" set "WUG_DISPLAY=%MSG_RESULT_INCOMPLETE%"
 if /i "%PROJLANG%"=="TR" if "%WUG_RESULT%"=="No updates available" set "WUG_DISPLAY=%MSG_RESULT_NONE%"
+if /i "%PROJLANG%"=="TR" if "%WUG_RESULT%"=="No updates applied" set "WUG_DISPLAY=%MSG_RESULT_NOAPPLY%"
 if /i "%PROJLANG%"=="TR" if "%WUG_RESULT%"=="iCUE pin did not complete; winget upgrade skipped" set "WUG_DISPLAY=%MSG_PIN_FAILED%"
 echo %WUG_DISPLAY%
 >>"%LOG%" echo %WUG_DISPLAY%

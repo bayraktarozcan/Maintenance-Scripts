@@ -51,7 +51,10 @@ Every `.bat` launcher follows the same harness, verified by
    `winget upgrade --all`, because winget may take time before its first
    status line and may find nothing at all. Report the real result
    afterwards: `Update-Components` uses the phase total, `WinGet-Upgrade`
-   prints `No updates available` or `Updates applied` from the captured output.
+   prints `No updates available` (winget's no-match messages; the exit code
+   stays `0` unless an earlier step failed), `No updates applied` (the
+   command finished without an install), or `Updates applied` (captured
+   output shows `Successfully installed`) from the captured output.
 
 Each launcher keeps its own log folder bounded. At startup and at the end of
 the run it calls `Tools/Invoke-LogRetention.ps1`, which moves every log beyond
@@ -456,7 +459,10 @@ Her `.bat` başlatıcısı, `Tests/Bug-Report.Tests.ps1`, `Tests/LauncherLanguag
    winget packages...`; çünkü winget ilk durum satırından önce zaman alabilir
    ve güncelleme bulamayabilir. Gerçek sonuç komuttan sonra bildirilir:
    `Update-Components` faz toplamını, `WinGet-Upgrade` yakalanan çıktıya göre
-   `No updates available` veya `Updates applied` satırını basar.
+   `No updates available` (winget eşleşme ve güncelleme yok mesajları;
+   çıkış kodu, önceki adım başarısız olmadan `0` kalır),
+   `No updates applied` (komut bitti ama kurulum yok) veya `Updates applied`
+   (`Successfully installed` çıktısı gösteriyor) satırını basar.
 
 Her başlatıcı kendi günlük klasörünü sınırlı tutar. Açılışta ve koşunun sonunda
 `Tools/Invoke-LogRetention.ps1` çağrılır; bu araç en yeni on günlüğün dışında
