@@ -8,7 +8,7 @@ set "TSFORMAT=yyyyMMdd_HHmmss"
 set "TEXTSCRIPT=..\Tools\Get-ProjectText.ps1"
 set "LOGRETENTION=..\Tools\Invoke-LogRetention.ps1"
 set "STREAMHELPER=..\Tools\Invoke-StreamedCommand.ps1"
-set "OUTNAME=wug_out.tmp"
+set "OUT_PREFIX=wug_sc_"
 set "WINGET=winget"
 set "UPGRADE_ARGS=--all --include-unknown --accept-source-agreements --accept-package-agreements"
 set "PIN_ARGS=--exact --blocking"
@@ -62,6 +62,10 @@ set "MSG_RESULT_INCOMPLETE=winget upgrade did not complete"
 if /i "%PROJLANG%"=="TR" set "MSG_RESULT_INCOMPLETE=winget upgrade tamamlanmadı"
 set "MSG_RESULT_NONE=No updates available"
 if /i "%PROJLANG%"=="TR" set "MSG_RESULT_NONE=Kullanılabilir güncelleme yok"
+set "MSG_PIN_FAILED=iCUE pin did not complete; winget upgrade skipped"
+if /i "%PROJLANG%"=="TR" set "MSG_PIN_FAILED=iCUE sabitlemesi tamamlanmadı; winget yükseltmesi atlandı"
+set "MSG_HELPER_MISSING=Required helper not found:"
+if /i "%PROJLANG%"=="TR" set "MSG_HELPER_MISSING=Gerekli yardımcı bulunamadı:"
 set "MSG_STEP1_EXIT=Step 1 exit code:"
 if /i "%PROJLANG%"=="TR" set "MSG_STEP1_EXIT=1. adım çıkış kodu:"
 set "MSG_STEP2_EXIT=Step 2 exit code:"
@@ -76,17 +80,26 @@ echo %MSG_INDEX% %INDEX%
 >>"%LOG%" echo %MSG_INDEX% %INDEX%
 echo %MSG_LANGHINT%
 >>"%LOG%" echo %MSG_LANGHINT%
-set "OUT=%TEMP%\%OUTNAME%"
+set "OUT=%TEMP%\%OUT_PREFIX%%RANDOM%_%RANDOM%.tmp"
+set "S1_RC=SKIPPED"
+set "S2_RC=SKIPPED"
+if exist "%~dp0%STREAMHELPER%" goto :HelperReady
+echo %MSG_HELPER_MISSING% %STREAMHELPER%
+>>"%LOG%" echo %MSG_HELPER_MISSING% %STREAMHELPER%
+set "EXITCODE=1"
+goto :Finish
+:HelperReady
 echo.
 echo. >> "%LOG%"
 echo ^> (1/2) %WINGET% source update
 >>"%LOG%" echo ^> (1/2) %WINGET% source update
 echo %MSG_SOURCE%
 >>"%LOG%" echo %MSG_SOURCE%
+del "%OUT%" >nul 2>&1
 "%PSEXE%" -NoProfile -File "%~dp0%STREAMHELPER%" -FilePath "%WINGET%" -Arguments "source update" -OutputPath "%OUT%"
 set "S1_RC=%ERRORLEVEL%"
 if not "%S1_RC%"=="0" set "EXITCODE=1"
-type "%OUT%" >> "%LOG%" 2>&1
+if exist "%OUT%" type "%OUT%" >> "%LOG%" 2>&1
 echo.
 echo. >> "%LOG%"
 echo.
@@ -101,32 +114,45 @@ rem visible in the log, the absent or future Ids are pinned silently and a
 rem manually installed future major is blocked before --all can attempt it.
 echo ^> %WINGET% pin add %ICUE_FAMILY%.* --blocking (exempt: installer crash 0xC000041D)
 >>"%LOG%" echo ^> %WINGET% pin add %ICUE_FAMILY%.* --blocking (exempt: installer crash 0xC000041D)
+del "%OUT%" >nul 2>&1
 "%PSEXE%" -NoProfile -File "%~dp0%STREAMHELPER%" -FilePath "%WINGET%" -Arguments "pin add --id %ICUE_PINNED% %PIN_ARGS%" -OutputPath "%OUT%"
-type "%OUT%" >> "%LOG%" 2>&1
+set "PIN_RC=%ERRORLEVEL%"
+if not "%PIN_RC%"=="0" set "EXITCODE=1"
+if exist "%OUT%" type "%OUT%" >> "%LOG%" 2>&1
 for %%V in (%ICUE_OTHER_MAJORS%) do %WINGET% pin add --id %ICUE_FAMILY%.%%V %PIN_ARGS% >nul 2>&1
+if not "%PIN_RC%"=="0" goto :PinFailed
 echo.
 echo. >> "%LOG%"
 echo ^> (2/2) %WINGET% upgrade %UPGRADE_ARGS%
 >>"%LOG%" echo ^> (2/2) %WINGET% upgrade %UPGRADE_ARGS%
 echo %MSG_CHECK%
 >>"%LOG%" echo %MSG_CHECK%
+del "%OUT%" >nul 2>&1
 "%PSEXE%" -NoProfile -File "%~dp0%STREAMHELPER%" -FilePath "%WINGET%" -Arguments "upgrade %UPGRADE_ARGS%" -OutputPath "%OUT%"
 set "S2_RC=%ERRORLEVEL%"
 if not "%S2_RC%"=="0" set "EXITCODE=1"
-type "%OUT%" >> "%LOG%" 2>&1
+if exist "%OUT%" type "%OUT%" >> "%LOG%" 2>&1
 set "WUG_RESULT=Updates applied"
 if not "%S2_RC%"=="0" set "WUG_RESULT=winget upgrade did not complete"
-findstr /i /c:"No installed package found" /c:"No available upgrade" /c:"No applicable update" /c:"No new version available" "%OUT%" >nul 2>&1
-if not errorlevel 1 set "WUG_RESULT=No updates available"
+if exist "%OUT%" (
+    findstr /i /c:"No installed package found" /c:"No available upgrade" /c:"No applicable update" /c:"No new version available" "%OUT%" >nul 2>&1
+    if not errorlevel 1 set "WUG_RESULT=No updates available"
+)
+goto :ShowResult
+:PinFailed
+set "WUG_RESULT=iCUE pin did not complete; winget upgrade skipped"
+:ShowResult
 set "WUG_DISPLAY=%WUG_RESULT%"
 if /i "%PROJLANG%"=="TR" if "%WUG_RESULT%"=="Updates applied" set "WUG_DISPLAY=%MSG_RESULT_UPDATED%"
 if /i "%PROJLANG%"=="TR" if "%WUG_RESULT%"=="winget upgrade did not complete" set "WUG_DISPLAY=%MSG_RESULT_INCOMPLETE%"
 if /i "%PROJLANG%"=="TR" if "%WUG_RESULT%"=="No updates available" set "WUG_DISPLAY=%MSG_RESULT_NONE%"
+if /i "%PROJLANG%"=="TR" if "%WUG_RESULT%"=="iCUE pin did not complete; winget upgrade skipped" set "WUG_DISPLAY=%MSG_PIN_FAILED%"
 echo %WUG_DISPLAY%
 >>"%LOG%" echo %WUG_DISPLAY%
+:Finish
 echo.
 echo. >> "%LOG%"
-del "%OUT%" >nul 2>&1
+if exist "%OUT%" del "%OUT%" >nul 2>&1
 echo %MSG_STEP1_EXIT% %S1_RC%
 >>"%LOG%" echo %MSG_STEP1_EXIT% %S1_RC%
 echo %MSG_STEP2_EXIT% %S2_RC%

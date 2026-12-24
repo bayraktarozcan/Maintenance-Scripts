@@ -662,7 +662,7 @@ Project facts for this repository. Points at the universal rules above instead o
 
 ## Layout - Directory Table: Path, Purpose
 
-The shipped product is the set of scripts users run: the `Scripts/` launchers with their engines (`Scripts/Bug-Report.ps1`, `Tools/Brave-Internal-Nightly-Updater.ps1`, `Tools/Update-Components.ps1`). `Tools/` — which also holds the shared language owner `Tools/Get-ProjectText.ps1` — and all of `Tests/` are project components: developer/CI tooling and verification suites. This project does not compile, bundle, or generate files into `Scripts/`; do not place product scripts in the component directories or component tooling in `Scripts/`.
+The shipped product is the set of scripts users run: the `Scripts/` launchers with their runtime engines (`Scripts/Bug-Report.ps1`, `Tools/Brave-Internal-Nightly-Updater.ps1`, `Tools/Update-Components.ps1`) and runtime helper (`Tools/Invoke-StreamedCommand.ps1`). `Tools/` — which also holds the shared language owner `Tools/Get-ProjectText.ps1` — and all of `Tests/` are project components: runtime helpers, shared language owner, developer/CI tooling and verification suites. This project does not compile, bundle, or generate files into `Scripts/`; do not place product scripts in the component directories or component tooling in `Scripts/`.
 
 | Path | Purpose |
 |------|---------|
@@ -676,13 +676,14 @@ The shipped product is the set of scripts users run: the `Scripts/` launchers wi
 | `Tools/verify_mirror.py` | Developer-side mirror verifier: sync-sha + structure parity; `--selftest` runs its fixture suite, `--allow-missing` is the CI case; never makes network calls |
 | `Tools/Invoke-Gate.ps1` | Single local gate command running every CI-declared check |
 | `Tools/Invoke-LogRetention.ps1` | Per-script log retention: keeps the newest 10 logs (or 10 days), moves the rest to `Old-Logs`, and rebuilds `index.txt` newest-first with an `Old-Logs` section; a lock file serializes concurrent runs |
+| `Tools/Invoke-StreamedCommand.ps1` | Runtime helper for `WinGet-Upgrade.bat`: runs one native command, streams each line live, tees the same text to an output file for the log append and result check, and returns the command's exit code |
 | `Tools/Install-Dependencies.ps1` | Single host dependency setup command (per-user scope, `-Check` verifies) |
 | `Tools/Install-Hooks.ps1` | Local hook installer: copies the tracked hooks into `.git/hooks` (`.bak` preserves the previous hook), `-Check` verifies byte identity, removes a local `core.hooksPath` override |
 | `Tools/Update-Components.ps1` | User-scope host component updater with `-Check`, one live line per component with a closing total, and JSON report |
 | `Tools/Build-ReleaseNotes.ps1` | Derives the canonical release title and bilingual body from `CHANGELOG.md` |
 | `Tools/Check-PythonFloor.ps1` | Read-only PEP EOL calendar check and CI floor parity; never holds a credential |
 | `Tools/Check-ReleaseHygiene.ps1` | Read-only two-host release audit with seven named checks and a generator check |
-| `Tests/` | Pester suites for report, encoding, source encoding, updater, language, gate, mirror, log retention, version parity, naming, heading case, hidden layers, line endings, final newline, release hygiene, generator, action refs, expression boundaries and hooks (27 files) |
+| `Tests/` | Pester suites for report, encoding, source encoding, updater, streaming helper, language, gate, mirror, log retention, version parity, naming, heading case, hidden layers, line endings, final newline, release hygiene, generator, action refs, expression boundaries and hooks (28 files) |
 | `.githooks/` | Tracked local hooks; `Tools/Install-Hooks.ps1` copies pre-commit/pre-push into `.git/hooks` so the global ggshield wrapper chains them (commit-msg tracked, not wrapper-armed) |
 | `.github/` | GitHub quality gates |
 | `Docs/` | Tracked chapters: overview/setup, architecture, troubleshooting |
@@ -788,4 +789,4 @@ Exemptions: `.github/`, `.githooks/`, `.idea/` (platform/tool fixed paths); `Log
 - Do not add scripts that make network calls or persist elevated privileges. Five named exceptions exist: `WinGet-Upgrade.bat` and `Update-Components.bat` (via `Tools/Update-Components.ps1`) delegate to `winget`, `pip`, or `npm`, which query configured sources and download packages; `Brave-Internal-Nightly-Updater.bat` (via `Tools/Brave-Internal-Nightly-Updater.ps1`) is user-triggered only and reads `versions.brave.com`, the GitHub API and release download, and the two Brave thumbprint files over HTTPS, installing only after explicit consent and hash/signature verification; `Tools/Check-PythonFloor.ps1` and `Tools/Check-ReleaseHygiene.ps1` make read-only HTTPS GETs to the Python release calendar and the public GitHub/GitLab APIs. None uploads user data, writes registry keys, or holds a credential; the two checks use no token and fail closed on transport errors.
 - The active `main-guard` ruleset lists the repository owner (`User` actor `86029038`, `bypass_mode: always`) in `bypass_actors`, so that actor can push to `main` directly and the ruleset rules are skipped for it. The rules are `deletion`, `non_fast_forward`, `required_linear_history`, `required_status_checks` and `pull_request`; classic branch protection also reports `allow_force_pushes: true` and `enforce_admins: false`. CI and the second host's pipeline therefore run after the push rather than gating it; the local gate is the pre-push control.
 
-<!-- mirror-sync: sync-sha=cea7ea38f1c677d62981255aab0e0fc3f3d7be0d -->
+<!-- mirror-sync: sync-sha=bd3e45638c07f76db222b57cf31773470beae270 -->

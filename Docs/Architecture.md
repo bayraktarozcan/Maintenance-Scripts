@@ -6,7 +6,7 @@
 
 ## English
 
-The product of this repository is the `Scripts/` directory — the maintenance launchers and the HTML report engine that users run. `Tools/` and `Tests/` are project components: developer/CI tooling and verification suites. Nothing here builds or bundles the product into `Scripts/`; it is shipped as-is.
+The product of this repository is the set of scripts users run: the `Scripts/` launchers and HTML report engine with their runtime PowerShell engines and streaming helper under `Tools/` (`Scripts/Bug-Report.ps1`, `Tools/Update-Components.ps1`, `Tools/Brave-Internal-Nightly-Updater.ps1`, `Tools/Invoke-StreamedCommand.ps1`). `Tools/` also holds shared helpers and developer/CI tooling, and `Tests/` holds verification suites. Nothing here builds or bundles the product into `Scripts/`; it is shipped as-is.
 
 ### Shared Launcher Harness
 
@@ -127,12 +127,16 @@ characters stay inside the Turkish lines.
 - `WinGet-Upgrade.bat` (2 steps): `winget source update`, then
   `winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements`.
   Both commands run through `Tools/Invoke-StreamedCommand.ps1`, which prints
-  each status line as winget writes it and tees the same text into the
-  scratch file for the log append and the result check.
+  each status line as winget writes it and tees the same text into a per-run
+  scratch file for the log append and the result check. The launcher fails
+  before any winget step when the helper file is missing, clears the scratch
+  file before each call, and reads or deletes it only when it exists.
   Before step 2 it ensures blocking winget pins on the Corsair iCUE family
   (`Corsair.iCUE.5` visibly, the other plausible major Ids `.3`, `.4`, `.6`–`.9`
   suppressed; pin add is idempotent and only works for installed packages), so
-  `--all` never attempts an iCUE installer. Each iCUE major is its own package
+  `--all` never attempts an iCUE installer. If the visible `Corsair.iCUE.5`
+  pin fails, the launcher records exit code `1`, logs the failure, and skips
+  the upgrade step. Each iCUE major is its own package
   Id, so one pin cannot cover the next major; the iCUE 5 installer crashed
   with exit code 3221226525 (0xC000041D) in the September and November 2026
   runs. To upgrade iCUE again, remove its pin (`winget pin remove --id
@@ -410,7 +414,7 @@ System/Application toggles). See
 
 ## Türkçe
 
-Bu deponun ürünü `Scripts/` dizinidir — kullanıcıların çalıştırdığı bakım başlatıcıları ve HTML rapor motoru. `Tools/` ve `Tests/` proje bileşenleridir: geliştirici/CI araçları ve doğrulama paketleri. Ürün `Scripts/` içine derlenmez veya paketlenmez; olduğu gibi teslim edilir.
+Bu deponun ürünü, kullanıcıların çalıştırdığı betikler kümesidir: `Scripts/` başlatıcıları ve HTML rapor motoru ile bunların `Tools/` altındaki çalışma zamanı PowerShell motorları ve akış yardımcısı (`Scripts/Bug-Report.ps1`, `Tools/Update-Components.ps1`, `Tools/Brave-Internal-Nightly-Updater.ps1`, `Tools/Invoke-StreamedCommand.ps1`). `Tools/` ayrıca paylaşılan yardımcıları ve geliştirici/CI araçlarını, `Tests/` ise doğrulama paketlerini barındırır. Ürün `Scripts/` içine derlenmez veya paketlenmez; olduğu gibi teslim edilir.
 
 ### Ortak Başlatıcı İskeleti
 
@@ -530,12 +534,17 @@ karakterlerin yalnızca Türkçe satırlarda kalması kuralına bağlar.
   `winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements`.
   Her iki komut `Tools/Invoke-StreamedCommand.ps1` üzerinden koşar; yardımcı
   her durum satırını winget yazdığı anda ekrana basar ve aynı metni günlük
-  eklemesi ile sonuç denetimi için geçici dosyaya da yazar.
+  eklemesi ile sonuç denetimi için koşuya özel geçici dosyaya da yazar.
+  Başlatıcı yardımcı dosyası yoksa hiçbir winget adımına girmeden düşer,
+  geçici dosyayı her çağrıdan önce temizler ve yalnızca var olduğunda okur ya
+  da siler.
   İkinci adımdan önce Corsair iCUE ailesi üzerinde engelleyici winget
   pinleri sağlar (`Corsair.iCUE.5` görünür biçimde, öteki olası ana sürüm
   kimlikleri `.3`, `.4`, `.6`–`.9` bastırılmış olarak; pin add yinelenebilir
   ve yalnızca kurulu paketlerde çalışır); böylece `--all` hiçbir iCUE
-  kurulumcusunu denemez. Her iCUE ana sürümü ayrı bir paket kimliğidir, tek
+  kurulumcusunu denemez. Görünür `Corsair.iCUE.5` pini başarısız olursa
+  başlatıcı çıkış kodunu `1` yapar, hatayı günlüğe yazar ve yükseltme adımını
+  atlar. Her iCUE ana sürümü ayrı bir paket kimliğidir, tek
   pin sonraki ana sürümü kapsayamaz; iCUE 5 kurulumcusu Eylül ve Kasım 2026
   koşularında 3221226525 (0xC000041D) çıkış koduyla çökmüştür. iCUE'yi
   yeniden güncellemek için pinini kaldırın (`winget pin remove --id

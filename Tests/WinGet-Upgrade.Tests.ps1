@@ -47,6 +47,65 @@ Describe 'WinGet-Upgrade static hygiene' {
         }
     }
 
+    It 'Uses a per-run scratch file and clears it before each helper call' {
+        # Regression: the fixed %TEMP%\wug_out.tmp leaked across runs and a
+        # stale file made a missing helper read as "No updates available".
+        $script:Text | Should -Match ([regex]::Escape('set "OUT_PREFIX=wug_sc_"'))
+        $script:Text | Should -Match ([regex]::Escape('set "OUT=%TEMP%\%OUT_PREFIX%%RANDOM%_%RANDOM%.tmp"'))
+        $script:Text | Should -Not -Match 'wug_out\.tmp|OUTNAME'
+        foreach ($call in @($script:SourceCall, $script:PinCall, $script:UpgradeCall)) {
+            $start = $script:Text.IndexOf($call)
+            $before = $script:Text.Substring([Math]::Max(0, $start - 120), [Math]::Min(120, $start))
+            $before | Should -Match ([regex]::Escape('del "%OUT%" >nul 2>&1'))
+        }
+        $script:Text | Should -Match ([regex]::Escape('if exist "%OUT%" type "%OUT%" >> "%LOG%" 2>&1'))
+        $script:Text | Should -Not -Match '(?m)^\s*type "%OUT%" >> "%LOG%" 2>&1\s*$'
+        $script:Text | Should -Match ([regex]::Escape('if exist "%OUT%" del "%OUT%" >nul 2>&1'))
+    }
+
+    It 'Fails fast when the streaming helper is missing' {
+        $script:Text | Should -Match ([regex]::Escape('if exist "%~dp0%STREAMHELPER%" goto :HelperReady'))
+        $script:Text | Should -Match ([regex]::Escape('set "MSG_HELPER_MISSING=Required helper not found:"'))
+        $script:Text | Should -Match ([regex]::Escape('if /i "%PROJLANG%"=="TR" set "MSG_HELPER_MISSING=Gerekli yardımcı bulunamadı:"'))
+        $missing = $script:Text.IndexOf('echo %MSG_HELPER_MISSING% %STREAMHELPER%')
+        $source = $script:Text.IndexOf($script:SourceCall)
+        $missing | Should -BeGreaterThan 0
+        $missing | Should -BeLessThan $source
+        $script:Text | Should -Match ([regex]::Escape('>>"%LOG%" echo %MSG_HELPER_MISSING% %STREAMHELPER%'))
+        $exit = $script:Text.IndexOf('set "EXITCODE=1"', $missing)
+        $goto = $script:Text.IndexOf('goto :Finish', $exit)
+        $exit | Should -BeGreaterThan $missing
+        $goto | Should -BeGreaterThan $exit
+        $script:Text | Should -Match ([regex]::Escape('set "S1_RC=SKIPPED"'))
+        $script:Text | Should -Match ([regex]::Escape('set "S2_RC=SKIPPED"'))
+    }
+
+    It 'Reads the result check only when the scratch file exists' {
+        $find = $script:Text.IndexOf('findstr /i /c:"No installed package found"')
+        $find | Should -BeGreaterThan 0
+        $guard = $script:Text.LastIndexOf('if exist "%OUT%" (', $find)
+        $guard | Should -BeGreaterThan 0
+        $script:Text.Substring($guard, $find - $guard) | Should -Not -Match 'goto|:Finish'
+        $script:Text | Should -Not -Match '(?m)^findstr '
+    }
+
+    It 'Blocks the upgrade when the visible iCUE pin fails' {
+        $pin = $script:Text.IndexOf($script:PinCall)
+        $upgrade = $script:Text.IndexOf($script:UpgradeCall)
+        $capture = $script:Text.IndexOf('set "PIN_RC=%ERRORLEVEL%"', $pin)
+        $flag = $script:Text.IndexOf('if not "%PIN_RC%"=="0" set "EXITCODE=1"', $capture)
+        $gate = $script:Text.IndexOf('if not "%PIN_RC%"=="0" goto :PinFailed', $flag)
+        $capture | Should -BeGreaterThan $pin
+        $flag | Should -BeGreaterThan $capture
+        $gate | Should -BeGreaterThan $flag
+        $gate | Should -BeLessThan $upgrade
+        $script:Text | Should -Match ([regex]::Escape(':PinFailed'))
+        $script:Text | Should -Match ([regex]::Escape('set "MSG_PIN_FAILED=iCUE pin did not complete; winget upgrade skipped"'))
+        $script:Text | Should -Match ([regex]::Escape('if /i "%PROJLANG%"=="TR" set "MSG_PIN_FAILED=iCUE sabitlemesi tamamlanmadı; winget yükseltmesi atlandı"'))
+        $script:Text | Should -Match ([regex]::Escape('set "WUG_RESULT=iCUE pin did not complete; winget upgrade skipped"'))
+        $script:Text | Should -Match ([regex]::Escape('if /i "%PROJLANG%"=="TR" if "%WUG_RESULT%"=="iCUE pin did not complete; winget upgrade skipped" set "WUG_DISPLAY=%MSG_PIN_FAILED%"'))
+    }
+
     It 'Exempts Corsair iCUE from winget upgrades with a blocking pin' {
         # Regression: the iCUE installer crashed with exit code 3221226525
         # (0xC000041D) in the September and November 2026 runs, so --all must

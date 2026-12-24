@@ -3,6 +3,10 @@
 # before the command finishes, that stderr is merged, and that the command's
 # exit code is returned unchanged. Never runs winget.
 
+# cmd.exe and .cmd stubs exist only on Windows. CI runs Pester on ubuntu-latest,
+# so this suite is Windows-only while the static tests stay cross-platform.
+$script:HasCmdHost = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+
 BeforeAll {
     $script:HelperPath = Join-Path $PSScriptRoot '..\Tools\Invoke-StreamedCommand.ps1'
     $script:PowerShellExe = (Get-Process -Id $PID).Path
@@ -25,7 +29,7 @@ BeforeAll {
     }
 }
 
-Describe 'Invoke-StreamedCommand' {
+Describe 'Invoke-StreamedCommand' -Skip:(-not $script:HasCmdHost) {
     It 'Streams lines live, merges stderr, and returns the command exit code' {
         $stubDir = Join-Path $TestDrive 'stub dir'
         $null = New-Item -ItemType Directory -Path $stubDir -Force
@@ -48,6 +52,7 @@ Describe 'Invoke-StreamedCommand' {
 
         $arguments = '-NoProfile -File "' + $script:HelperPath + '" -FilePath "' + $stubPath + '" -OutputPath "' + $outputPath + '"'
         $process = New-ChildProcess -Arguments $arguments
+        $released = $false
         try {
             $process.Start() | Should -BeTrue
             $firstTask = $process.StandardOutput.ReadLineAsync()
@@ -74,6 +79,7 @@ Describe 'Invoke-StreamedCommand' {
             $process.HasExited | Should -BeFalse
 
             [IO.File]::WriteAllText($releasePath, 'go', $script:Utf8NoBom)
+            $released = $true
             $rest = $process.StandardOutput.ReadToEnd()
             $stderr = $process.StandardError.ReadToEnd()
             $process.WaitForExit(15000) | Should -BeTrue
@@ -85,7 +91,15 @@ Describe 'Invoke-StreamedCommand' {
             $lines | Should -Contain 'second line'
             [IO.File]::ReadAllLines($outputPath) | Should -Be @('first line', 'error line', 'second line')
         } finally {
-            if (-not $process.HasExited) { $process.Kill() }
+            # Release the stub before killing anything so its loop ends on its
+            # own; otherwise an early assertion failure can leave a cmd process
+            # spinning behind the killed helper.
+            if (-not $released -and -not (Test-Path -LiteralPath $releasePath)) {
+                try { [IO.File]::WriteAllText($releasePath, 'go', $script:Utf8NoBom) } catch { }
+            }
+            if (-not $process.HasExited) {
+                if (-not $process.WaitForExit(5000)) { $process.Kill() }
+            }
             $process.Dispose()
         }
     }

@@ -11,8 +11,10 @@
 A personal Windows maintenance collection: `.bat` launchers that run
 system tools inline, plus one PowerShell HTML report engine
 (`Scripts/Bug-Report.ps1`), one PowerShell package updater
-(`Tools/Update-Components.ps1`), and one PowerShell Brave Internal Nightly
-updater (`Tools/Brave-Internal-Nightly-Updater.ps1`). See [README.md](../README.md)
+(`Tools/Update-Components.ps1`), one PowerShell Brave Internal Nightly
+updater (`Tools/Brave-Internal-Nightly-Updater.ps1`), and the runtime
+streaming helper used by `WinGet-Upgrade.bat`
+(`Tools/Invoke-StreamedCommand.ps1`). See [README.md](../README.md)
 for the script table and [Architecture](Architecture.md) for how they work.
 
 ### Requirements
@@ -160,8 +162,10 @@ comment is left behind. Delete the line to be asked again.
 Kişisel bir Windows bakım koleksiyonu: sistem araçlarını satır içi çalıştıran
 `.bat` başlatıcıları ile bir PowerShell HTML rapor motoru
 (`Scripts/Bug-Report.ps1`), bir PowerShell paket güncelleyici
-(`Tools/Update-Components.ps1`) ve bir PowerShell Brave Internal Nightly
-güncelleyici (`Tools/Brave-Internal-Nightly-Updater.ps1`). Betik tablosu için
+(`Tools/Update-Components.ps1`), bir PowerShell Brave Internal Nightly
+güncelleyici (`Tools/Brave-Internal-Nightly-Updater.ps1`) ve `WinGet-Upgrade.bat`
+tarafından kullanılan çalışma zamanı akış yardımcısı
+(`Tools/Invoke-StreamedCommand.ps1`). Betik tablosu için
 [README.md](../README.md), çalışma biçimi için [Mimari](Architecture.md)
 dosyasına bakın.
 
