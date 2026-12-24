@@ -7,6 +7,7 @@ set "INDEXNAME=index.txt"
 set "TSFORMAT=yyyyMMdd_HHmmss"
 set "TEXTSCRIPT=..\Tools\Get-ProjectText.ps1"
 set "LOGRETENTION=..\Tools\Invoke-LogRetention.ps1"
+set "STREAMHELPER=..\Tools\Invoke-StreamedCommand.ps1"
 set "OUTNAME=wug_out.tmp"
 set "WINGET=winget"
 set "UPGRADE_ARGS=--all --include-unknown --accept-source-agreements --accept-package-agreements"
@@ -82,10 +83,9 @@ echo ^> (1/2) %WINGET% source update
 >>"%LOG%" echo ^> (1/2) %WINGET% source update
 echo %MSG_SOURCE%
 >>"%LOG%" echo %MSG_SOURCE%
-%WINGET% source update > "%OUT%" 2>&1
+"%PSEXE%" -NoProfile -File "%~dp0%STREAMHELPER%" -FilePath "%WINGET%" -Arguments "source update" -OutputPath "%OUT%"
 set "S1_RC=%ERRORLEVEL%"
 if not "%S1_RC%"=="0" set "EXITCODE=1"
-type "%OUT%"
 type "%OUT%" >> "%LOG%" 2>&1
 echo.
 echo. >> "%LOG%"
@@ -101,8 +101,7 @@ rem visible in the log, the absent or future Ids are pinned silently and a
 rem manually installed future major is blocked before --all can attempt it.
 echo ^> %WINGET% pin add %ICUE_FAMILY%.* --blocking (exempt: installer crash 0xC000041D)
 >>"%LOG%" echo ^> %WINGET% pin add %ICUE_FAMILY%.* --blocking (exempt: installer crash 0xC000041D)
-%WINGET% pin add --id %ICUE_PINNED% %PIN_ARGS% > "%OUT%" 2>&1
-type "%OUT%"
+"%PSEXE%" -NoProfile -File "%~dp0%STREAMHELPER%" -FilePath "%WINGET%" -Arguments "pin add --id %ICUE_PINNED% %PIN_ARGS%" -OutputPath "%OUT%"
 type "%OUT%" >> "%LOG%" 2>&1
 for %%V in (%ICUE_OTHER_MAJORS%) do %WINGET% pin add --id %ICUE_FAMILY%.%%V %PIN_ARGS% >nul 2>&1
 echo.
@@ -111,10 +110,9 @@ echo ^> (2/2) %WINGET% upgrade %UPGRADE_ARGS%
 >>"%LOG%" echo ^> (2/2) %WINGET% upgrade %UPGRADE_ARGS%
 echo %MSG_CHECK%
 >>"%LOG%" echo %MSG_CHECK%
-%WINGET% upgrade %UPGRADE_ARGS% > "%OUT%" 2>&1
+"%PSEXE%" -NoProfile -File "%~dp0%STREAMHELPER%" -FilePath "%WINGET%" -Arguments "upgrade %UPGRADE_ARGS%" -OutputPath "%OUT%"
 set "S2_RC=%ERRORLEVEL%"
 if not "%S2_RC%"=="0" set "EXITCODE=1"
-type "%OUT%"
 type "%OUT%" >> "%LOG%" 2>&1
 set "WUG_RESULT=Updates applied"
 if not "%S2_RC%"=="0" set "WUG_RESULT=winget upgrade did not complete"

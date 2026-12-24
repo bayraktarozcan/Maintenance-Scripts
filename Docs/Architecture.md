@@ -26,11 +26,16 @@ Every `.bat` launcher follows the same harness, verified by
 3. Stamp the log file with a UTF-8 BOM and append the run to
    `index.txt` (the per-folder run ledger).
 4. Run each numbered step and mirror it to both console and log. The
-   DISM/SFC/net/winget launchers capture each step in a `%TEMP%` scratch file
-   and `type` it afterwards. `Update-Components.bat` and
-   `Brave-Internal-Nightly-Updater.bat` instead call their engine directly with
-   `-LogPath`; the engine appends every rendered line to the log as it prints
-   it, so output is live and console colors survive.
+   DISM/SFC/net launchers capture each step in a `%TEMP%` scratch file and
+   `type` it afterwards. `WinGet-Upgrade.bat` runs each winget step through
+   `Tools/Invoke-StreamedCommand.ps1`, which prints every line as winget
+   writes it and tees the same lines to the scratch file for the log append
+   and result check; winget omits its own dynamic spinner and progress bar on
+   captured output, while its normal status lines stream.
+   `Update-Components.bat` and `Brave-Internal-Nightly-Updater.bat` instead
+   call their engine directly with `-LogPath`; the engine appends every
+   rendered line to the log as it prints it, so output is live and console
+   colors survive.
 5. Capture the workload exit code(s) and finish with `exit /b %EXITCODE%`,
    so a caller or scheduled task can detect failure. Launchers with several
    steps exit 1 when any step returned a nonzero code. `Update-Components.bat`
@@ -43,8 +48,8 @@ Every `.bat` launcher follows the same harness, verified by
    For download steps, print a visible progress line to both console and log
    before the command: `Downloading: ...` in `Update-Components` and for the
    winget source refresh, or `Checking for available winget packages...` for
-   `winget upgrade --all`, since that command may find nothing. The buffered
-   output would otherwise leave the screen silent. Report the real result
+   `winget upgrade --all`, because winget may take time before its first
+   status line and may find nothing at all. Report the real result
    afterwards: `Update-Components` uses the phase total, `WinGet-Upgrade`
    prints `No updates available` or `Updates applied` from the captured output.
 
@@ -121,6 +126,9 @@ characters stay inside the Turkish lines.
 - `Clear-DnsClientCache.bat` (1 step): `Clear-DnsClientCache`. It prints `Clear-DnsClientCache step finished.` after the cmdlet output and before the exit-code line, so a step with no output is still acknowledged.
 - `WinGet-Upgrade.bat` (2 steps): `winget source update`, then
   `winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements`.
+  Both commands run through `Tools/Invoke-StreamedCommand.ps1`, which prints
+  each status line as winget writes it and tees the same text into the
+  scratch file for the log append and the result check.
   Before step 2 it ensures blocking winget pins on the Corsair iCUE family
   (`Corsair.iCUE.5` visibly, the other plausible major Ids `.3`, `.4`, `.6`–`.9`
   suppressed; pin add is idempotent and only works for installed packages), so
@@ -418,8 +426,13 @@ Her `.bat` başlatıcısı, `Tests/Bug-Report.Tests.ps1`, `Tests/LauncherLanguag
 3. Günlük dosyasına UTF-8 BOM damgala ve koşuyu `index.txt`
    dosyasına işle (klasör başına koşu dökümü).
 4. Numaralı her adımı çalıştır ve hem ekrana hem günlüğe aynala.
-   DISM/SFC/net/winget başlatıcıları her adımı `%TEMP%` altındaki geçici
-   dosyaya yazıp sonra `type` eder. `Update-Components.bat` ve
+   DISM/SFC/net başlatıcıları her adımı `%TEMP%` altındaki geçici
+   dosyaya yazıp sonra `type` eder. `WinGet-Upgrade.bat` her winget adımını
+   `Tools/Invoke-StreamedCommand.ps1` üzerinden koşar; yardımcı winget'in
+   yazdığı her satırı geldiği anda ekrana basar ve aynı satırları günlük
+   eklemesi ile sonuç denetimi için geçici dosyaya da yazar. Winget çıktısı
+   yakalandığında kendi dinamik döndürücüsünü ve ilerleme çubuğunu atlar,
+   normal durum satırları akar. `Update-Components.bat` ve
    `Brave-Internal-Nightly-Updater.bat` bunun yerine motorlarını `-LogPath`
    ile doğrudan çağırır; motor her satırı bastığı anda günlüğe de ekler,
    böylece çıktı canlı akar ve konsol renkleri korunur.
@@ -436,10 +449,10 @@ Her `.bat` başlatıcısı, `Tests/Bug-Report.Tests.ps1`, `Tests/LauncherLanguag
    İndirme adımlarında komuttan önce görünür bir ilerleme satırı hem ekrana
    hem günlüğe yazılır: `Update-Components` ve winget kaynak yenilemesi için
    `Downloading: ...`, `winget upgrade --all` için ise `Checking for available
-   winget packages...`; çünkü bu komut güncelleme bulamayabilir. Tamponlanan
-   çıktı olmasa ekran uzun süre sessiz kalır. Gerçek sonuç komuttan sonra
-   bildirilir: `Update-Components` faz toplamını, `WinGet-Upgrade` yakalanan
-   çıktıya göre `No updates available` veya `Updates applied` satırını basar.
+   winget packages...`; çünkü winget ilk durum satırından önce zaman alabilir
+   ve güncelleme bulamayabilir. Gerçek sonuç komuttan sonra bildirilir:
+   `Update-Components` faz toplamını, `WinGet-Upgrade` yakalanan çıktıya göre
+   `No updates available` veya `Updates applied` satırını basar.
 
 Her başlatıcı kendi günlük klasörünü sınırlı tutar. Açılışta ve koşunun sonunda
 `Tools/Invoke-LogRetention.ps1` çağrılır; bu araç en yeni on günlüğün dışında
@@ -515,6 +528,9 @@ karakterlerin yalnızca Türkçe satırlarda kalması kuralına bağlar.
 - `Clear-DnsClientCache.bat` (1 adım): `Clear-DnsClientCache`. Cmdlet çıktısından sonra, çıkış kodu satırından önce `Clear-DnsClientCache step finished.` satırını basar; çıktı üretilmeyen bir adım da görünür şekilde onaylanır.
 - `WinGet-Upgrade.bat` (2 adım): `winget source update`, sonra
   `winget upgrade --all --include-unknown --accept-source-agreements --accept-package-agreements`.
+  Her iki komut `Tools/Invoke-StreamedCommand.ps1` üzerinden koşar; yardımcı
+  her durum satırını winget yazdığı anda ekrana basar ve aynı metni günlük
+  eklemesi ile sonuç denetimi için geçici dosyaya da yazar.
   İkinci adımdan önce Corsair iCUE ailesi üzerinde engelleyici winget
   pinleri sağlar (`Corsair.iCUE.5` görünür biçimde, öteki olası ana sürüm
   kimlikleri `.3`, `.4`, `.6`–`.9` bastırılmış olarak; pin add yinelenebilir

@@ -7,6 +7,10 @@ BeforeAll {
     $script:BatPath = Join-Path $PSScriptRoot '..\Scripts\WinGet-Upgrade.bat'
     $script:Text = [System.IO.File]::ReadAllText($script:BatPath) -replace "`r`n", "`n"
     $script:Lines = $script:Text -split "`n"
+    $script:HelperPrefix = '"%PSEXE%" -NoProfile -File "%~dp0%STREAMHELPER%" -FilePath "%WINGET%" -Arguments '
+    $script:SourceCall = $script:HelperPrefix + '"source update" -OutputPath "%OUT%"'
+    $script:PinCall = $script:HelperPrefix + '"pin add --id %ICUE_PINNED% %PIN_ARGS%" -OutputPath "%OUT%"'
+    $script:UpgradeCall = $script:HelperPrefix + '"upgrade %UPGRADE_ARGS%" -OutputPath "%OUT%"'
 }
 
 Describe 'WinGet-Upgrade static hygiene' {
@@ -20,7 +24,27 @@ Describe 'WinGet-Upgrade static hygiene' {
 
     It 'Keeps the established upgrade flags' {
         $script:Text | Should -Match ([regex]::Escape('set "UPGRADE_ARGS=--all --include-unknown --accept-source-agreements --accept-package-agreements"'))
-        $script:Text | Should -Match ([regex]::Escape('%WINGET% upgrade %UPGRADE_ARGS% > "%OUT%"'))
+        $script:Text | Should -Match ([regex]::Escape($script:UpgradeCall))
+    }
+
+    It 'Streams every winget step live instead of printing it after it finishes' {
+        # winget writes a line as each package downloads and installs; the
+        # helper prints it at once and tees the same text into %OUT% for the
+        # log append and the result check. A raw redirect plus a later type
+        # would hold the whole install silent until the command exits.
+        $script:Text | Should -Match ([regex]::Escape('set "STREAMHELPER=..\Tools\Invoke-StreamedCommand.ps1"'))
+        Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\Tools\Invoke-StreamedCommand.ps1') -PathType Leaf | Should -BeTrue
+        foreach ($call in @($script:SourceCall, $script:PinCall, $script:UpgradeCall)) {
+            $script:Text | Should -Match ([regex]::Escape($call))
+        }
+        $script:Text | Should -Not -Match '%WINGET%[^\r\n]*> "%OUT%"'
+        $script:Text | Should -Not -Match '(?m)^\s*type "%OUT%"\s*$'
+        # Each call is followed by the log append and exit-code capture.
+        foreach ($call in @($script:SourceCall, $script:PinCall, $script:UpgradeCall)) {
+            $start = $script:Text.IndexOf($call)
+            $append = $script:Text.IndexOf('type "%OUT%" >> "%LOG%" 2>&1', $start)
+            $append | Should -BeGreaterThan $start
+        }
     }
 
     It 'Exempts Corsair iCUE from winget upgrades with a blocking pin' {
@@ -33,11 +57,11 @@ Describe 'WinGet-Upgrade static hygiene' {
         $script:Text | Should -Match ([regex]::Escape('set "ICUE_FAMILY=Corsair.iCUE"'))
         $script:Text | Should -Match ([regex]::Escape('set "ICUE_PINNED=%ICUE_FAMILY%.5"'))
         $script:Text | Should -Match ([regex]::Escape('set "PIN_ARGS=--exact --blocking"'))
-        $script:Text | Should -Match ([regex]::Escape('%WINGET% pin add --id %ICUE_PINNED% %PIN_ARGS%'))
+        $script:Text | Should -Match ([regex]::Escape($script:PinCall))
         $script:Text | Should -Match '0xC000041D'
         $script:Text | Should -Match ([regex]::Escape('>>"%LOG%" echo ^> %WINGET% pin add %ICUE_FAMILY%.* --blocking'))
-        $pin = $script:Text.IndexOf('%WINGET% pin add --id %ICUE_PINNED% %PIN_ARGS%')
-        $upgrade = $script:Text.IndexOf('%WINGET% upgrade %UPGRADE_ARGS% > "%OUT%"')
+        $pin = $script:Text.IndexOf($script:PinCall)
+        $upgrade = $script:Text.IndexOf($script:UpgradeCall)
         $pin | Should -BeGreaterThan 0
         $upgrade | Should -BeGreaterThan $pin
     }
@@ -51,7 +75,7 @@ Describe 'WinGet-Upgrade static hygiene' {
         $loop = 'for %%V in (%ICUE_OTHER_MAJORS%) do %WINGET% pin add --id %ICUE_FAMILY%.%%V %PIN_ARGS% >nul 2>&1'
         $script:Text | Should -Match ([regex]::Escape($loop))
         $loopIndex = $script:Text.IndexOf($loop)
-        $upgrade = $script:Text.IndexOf('%WINGET% upgrade %UPGRADE_ARGS% > "%OUT%"')
+        $upgrade = $script:Text.IndexOf($script:UpgradeCall)
         $loopIndex | Should -BeGreaterThan 0
         $upgrade | Should -BeGreaterThan $loopIndex
     }
@@ -63,8 +87,8 @@ Describe 'WinGet-Upgrade static hygiene' {
         $upgrade.Success | Should -BeTrue
         $script:Text | Should -Match ([regex]::Escape('set "MSG_SOURCE=Downloading: winget source metadata..."'))
         $script:Text | Should -Match ([regex]::Escape('set "MSG_CHECK=Checking for available winget packages..."'))
-        $script:Text.IndexOf('%WINGET% source update > "%OUT%"') | Should -BeGreaterThan $source.Index
-        $script:Text.IndexOf('%WINGET% upgrade %UPGRADE_ARGS% > "%OUT%"') | Should -BeGreaterThan $upgrade.Index
+        $script:Text.IndexOf($script:SourceCall) | Should -BeGreaterThan $source.Index
+        $script:Text.IndexOf($script:UpgradeCall) | Should -BeGreaterThan $upgrade.Index
         $script:Text | Should -Match '>>"%LOG%" echo %MSG_SOURCE%'
         $script:Text | Should -Match '>>"%LOG%" echo %MSG_CHECK%'
     }
@@ -79,7 +103,7 @@ Describe 'WinGet-Upgrade static hygiene' {
         $script:Text | Should -Match ([regex]::Escape('set "WUG_DISPLAY=%WUG_RESULT%"'))
         $script:Text | Should -Match ([regex]::Escape('if /i "%PROJLANG%"=="TR" if "%WUG_RESULT%"=="Updates applied" set "WUG_DISPLAY=%MSG_RESULT_UPDATED%"'))
         $result = $script:Text.IndexOf('echo %WUG_DISPLAY%')
-        $result | Should -BeGreaterThan $script:Text.IndexOf('type "%OUT%"')
+        $result | Should -BeGreaterThan $script:Text.LastIndexOf('type "%OUT%" >> "%LOG%" 2>&1')
         $script:Text | Should -Match '>>"%LOG%" echo %WUG_DISPLAY%'
     }
 }
